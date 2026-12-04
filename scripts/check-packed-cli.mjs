@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,6 +37,9 @@ try {
   assert.equal(tarball.name, 'chvm');
   assert.equal(tarball.version, source.version);
   assert.equal(tarball.filename, `chvm-${source.version}.tgz`);
+  const tarballPath = join(scratch, tarball.filename);
+  const digest = createHash('sha512').update(readFileSync(tarballPath)).digest('base64');
+  assert.equal(tarball.integrity, `sha512-${digest}`, 'Package bytes do not match npm pack integrity');
   const required = ['package.json', 'dist/cli.cjs', 'README.md', 'CHANGELOG.md'];
   const allowed = new Set([...required, 'LICENSE', 'LICENSE.md', 'LICENSE.txt']);
   const members = tarball.files.map(file => file.path);
@@ -48,7 +52,7 @@ try {
     writeFileSync(join(consumer, 'package.json'), JSON.stringify({ private: true }));
     npm(
       ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund',
-        '--no-save', '--no-package-lock', join(scratch, tarball.filename)],
+        '--no-save', '--no-package-lock', tarballPath],
       consumer
     );
 
