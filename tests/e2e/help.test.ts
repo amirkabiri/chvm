@@ -1,60 +1,36 @@
-import { describe, it, expect } from '@jest/globals';
-import { execSync } from 'child_process';
-import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
+import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { createTestDir, cleanupTestDir } from '../helpers/test-utils.js';
+import { runBuiltCli } from '../helpers/run-built-cli.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-const CLI_PATH = join(__dirname, '../../src/cli.cjs');
+describe('chvm help (bundled CLI)', () => {
+  let home: string;
+  beforeEach(() => {
+    home = createTestDir();
+  });
+  afterEach(() => cleanupTestDir(home));
 
-/**
- * Helper function to execute CLI commands
- */
-function runCLI(args = '', options = {}) {
-  const command = `node ${CLI_PATH} ${args}`;
-  try {
-    return execSync(command, {
-      encoding: 'utf8',
-      stdio: 'pipe',
-      ...options,
-    });
-  } catch (error: any) {
-    // Return error output for testing
-    return {
-      stdout: error.stdout?.toString() || '',
-      stderr: error.stderr?.toString() || '',
-      status: error.status,
-      error: true,
-    };
-  }
-}
+  it.each([[], ['help'], ['--help']].map(args => ({ args })))(
+    'shows help for $args',
+    ({ args }) => {
+      const result = runBuiltCli(args, home);
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe('');
+      expect(result.stdout).toContain('Usage: chvm');
+      for (const command of ['ls', 'update', 'install', 'open', 'uninstall']) {
+        expect(result.stdout).toContain(command);
+      }
+    }
+  );
 
-describe('E2E: chvm help', () => {
-  it('should display help when no arguments provided', () => {
-    const output = runCLI('');
-    expect(output).toContain('chvm');
-    expect(output).toContain('Chromium Version Manager');
-    expect(output).toContain('ls');
-    expect(output).toContain('update');
-    expect(output).toContain('install');
-    expect(output).toContain('open');
-    expect(output).toContain('uninstall');
+  it('reports a semantic version', () => {
+    const result = runBuiltCli(['--version'], home);
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim()).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
-  it('should display help with "help" command', () => {
-    const output = runCLI('help');
-    expect(output).toContain('chvm');
-    expect(output).toContain('Usage');
-  });
-
-  it('should display help with "--help" flag', () => {
-    const output = runCLI('--help');
-    expect(output).toContain('chvm');
-    expect(output).toContain('Usage');
-  });
-
-  it('should display version with "--version" flag', () => {
-    const output = runCLI('--version');
-    expect(output).toMatch(/\d+\.\d+\.\d+/);
+  it('rejects an unknown command', () => {
+    const result = runBuiltCli(['unknown-command'], home);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('unknown command');
   });
 });

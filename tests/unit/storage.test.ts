@@ -196,7 +196,7 @@ describe('Unit: storage module', () => {
 
       const installed = await readInstalledVersions(testChvmDir);
 
-      expect(installed).toHaveProperty('92.0.4515.159');
+      expect(installed).toHaveProperty(['92.0.4515.159']);
       expect(installed['92.0.4515.159'].revision).toBe('882387');
       expect(installed['92.0.4515.159'].installedAt).toBeDefined();
     });
@@ -233,8 +233,8 @@ describe('Unit: storage module', () => {
       const installed = await readInstalledVersions(testChvmDir);
 
       expect(Object.keys(installed).length).toBe(2);
-      expect(installed).toHaveProperty('91.0.4472.124');
-      expect(installed).toHaveProperty('92.0.4515.159');
+      expect(installed).toHaveProperty(['91.0.4472.124']);
+      expect(installed).toHaveProperty(['92.0.4515.159']);
     });
   });
 
@@ -265,7 +265,7 @@ describe('Unit: storage module', () => {
 
       const installed = await readInstalledVersions(testChvmDir);
 
-      expect(installed).not.toHaveProperty('92.0.4515.159');
+      expect(installed).not.toHaveProperty(['92.0.4515.159']);
     });
 
     it('should not fail if version does not exist', async () => {
