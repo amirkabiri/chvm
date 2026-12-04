@@ -26,6 +26,26 @@ Gate releases on deterministic checks and an installed tarball smoke test. Keep 
 
 Publish an old-browser performance debugging example, a support matrix backed by real tests, a contribution guide, and useful release notes. Measure legitimate npm downloads and GitHub interest; prioritize onboarding and install success over raw stars.
 
+## Prioritized execution
+
+These four reviewed designs share an artifact identity and separate upstream availability from a verified launch. They are complementary, not four parallel rewrites.
+
+| Priority | Deliverable | Exit criterion |
+| --- | --- | --- |
+| P0 · Release confidence | [Testing roadmap](testing-roadmap.md): add packed npm CLI smoke tests to existing three-OS CI; restore the remaining offline suite; then gate releases on an exact, versioned, tested tarball. | A bad package cannot publish; the tested and published digests match. Existing users keep working. |
+| P0 · Safer core | [Core architecture](core-architecture-roadmap.md): keep TypeScript; add typed IO, state ownership, staging and literal process arguments before changing providers. | Interrupted installs preserve valid state; CLI and JSON compatibility are covered. |
+| P1 · Real Chrome coverage | [Chrome coverage](chrome-coverage-roadmap.md): prove an old and a current full-browser launch per advertised host tuple; ship Chrome for Testing as opt-in and add confirmed older Chromium separately. | Public data clearly shows exact builds, approximate snapshots and unsupported or untested combinations. |
+| P1 · Repro workflow | Prototype downloadable, reviewable repro files and a starter compatibility/performance example against loopback. | A second developer or CI machine can reproduce the same fixture with the same exact browser build without copying any profile. |
+| P2 · Other browsers | [Multi-browser roadmap](multi-browser-roadmap.md): Firefox managed installs, then read-only Edge and Safari discovery, then optional Playwright WebKit. | Each provider has official provenance, clear ownership, safe launch, and verified native coverage. |
+| P3 · Breadth and distribution | Rotate historical build coverage, work down evidence-backed user demand, and revisit standalone Go only if measured requirements justify it. | Expansion improves verified use cases rather than adding untested catalog rows or another binary to maintain. |
+
+### What would make developers choose chvm
+
+- **Make a browser bug portable.** Prototype `chvm repro` as a small, shareable data file: exact provider artifact identity, expected result and a local fixture reference. It must not store credentials, profiles, private URLs, shell commands, or proprietary fixture content automatically. A teammate can inspect it, fetch the official artifact and reproduce the behavior with a clean profile.
+- **Find the regression window.** Once the native smoke path is stable, try a `chvm bisect` for a user-provided local, deterministic compatibility check. Report the last observed passing and first observed failing build, with missing and inconclusive builds explicit. Allow a linear scan when the result is not monotonic; never claim that an untested gap pinpoints a regression.
+- **Earn trust with evidence.** Turn the native results into a public machine-generated compatibility matrix linked to CI logs and a ten-minute reproduction walkthrough. Start with one useful example (a CSS, JS, or performance regression on an old and a current browser), then make it copyable as a reusable CI recipe.
+- **Measure use, not just stars.** Track aggregate npm downloads, external issues arriving with reproducible fixtures, first-run success in our own smoke tests, and repeat contributor adoption. Avoid default telemetry, artificial stars, and unsolicited outreach. Use these signals to decide which three gaps to tackle next.
+
 ## Sources
 
 - [Chrome for Testing](https://developer.chrome.com/docs/automation-and-testing)
