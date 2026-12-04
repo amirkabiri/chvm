@@ -34,6 +34,22 @@ describe('chvm ls (bundled CLI)', () => {
     });
   });
 
+  it('preserves exact version keys in JSON for same-major builds', () => {
+    const other = { ...version, version: '92.0.4515.107' };
+    const available = [version, other];
+    const installed = {
+      [version.version]: { revision: '882387' },
+      [other.version]: { revision: '881234' },
+    };
+    writeFileSync(join(home, 'available.json'), JSON.stringify(available));
+    writeFileSync(join(home, 'installed.json'), JSON.stringify(installed));
+
+    const result = runBuiltCli(['ls', '--json'], home);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(JSON.parse(result.stdout)).toEqual({ available, installed });
+  });
+
   it('marks installed Chromium versions', () => {
     writeFileSync(join(home, 'available.json'), JSON.stringify([version]));
     writeFileSync(
