@@ -71,5 +71,8 @@ describe('chvm uninstall (bundled CLI)', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(`Version "${target}" is not installed.`);
     expect(readFileSync(registry, 'utf8')).toBe(original);
+    for (const dir of existing.dirs) {
+      expect(readFileSync(join(dir, 'fixture.txt'), 'utf8')).toBe(other);
+    }
   });
 });
