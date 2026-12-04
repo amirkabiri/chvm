@@ -6,9 +6,8 @@ import chalk from 'chalk';
 import ora from 'ora';
 import { Command } from 'commander';
 import { getChvmHome, ensureChvmDir } from '../lib/storage.js';
-import fs from 'fs';
+import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'path';
-import { Version } from '../manifest/shared/types';
 
 type ManifestPlatform =
   | 'android'
@@ -49,6 +48,41 @@ function getManifestPlatform(): ManifestPlatform {
   throw new Error(`Your platform is not supported yet: ${platform} ${arch}`);
 }
 
+// Validate the fields the CLI consumes without discarding upstream metadata.
+function isManifest(data: unknown): data is unknown[] {
+  return (
+    Array.isArray(data) &&
+    data.every((entry: unknown) => {
+      if (typeof entry !== 'object' || entry === null) return false;
+      const item = entry as Record<string, unknown>;
+      const revision = item.chromium_main_branch_position;
+      return (
+        typeof item.version === 'string' &&
+        /^\d+\.\d+\.\d+\.\d+$/.test(item.version) &&
+        typeof item.channel === 'string' &&
+        (revision === null ||
+          (typeof revision === 'number' &&
+            Number.isSafeInteger(revision) &&
+            revision > 0))
+      );
+    })
+  );
+}
+
+async function replaceManifest(
+  chvmHome: string,
+  data: unknown[]
+): Promise<void> {
+  const tmpDir = await mkdtemp(join(chvmHome, '.manifest-'));
+  const tmpPath = join(tmpDir, 'available.json');
+  try {
+    await writeFile(tmpPath, JSON.stringify(data, null, 2), 'utf8');
+    await rename(tmpPath, join(chvmHome, 'available.json'));
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 export interface UpdateCommandOptions {
   force?: boolean;
 }
@@ -71,9 +105,10 @@ export async function updateCommand(
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
 
-      const data = (await response.json()) as Version[];
-      const availablePath = join(chvmHome, 'available.json');
-      fs.writeFileSync(availablePath, JSON.stringify(data, null, 2));
+      const data: unknown = await response.json();
+      if (!isManifest(data))
+        throw new Error('Invalid Chromium version manifest');
+      await replaceManifest(chvmHome, data);
       spinner.succeed(
         chalk.green(`Updated! ${data.length} versions available.`)
       );
