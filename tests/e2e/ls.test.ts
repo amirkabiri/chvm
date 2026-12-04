@@ -23,6 +23,13 @@ describe('chvm ls (bundled CLI)', () => {
     expect(result.stdout).toContain('Run "chvm update" first.');
   });
 
+  it('emits empty structured JSON before the first update', () => {
+    const result = runBuiltCli(['ls', '--json'], home);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(JSON.parse(result.stdout)).toEqual({ available: [], installed: {} });
+  });
+
   it('emits structured JSON even when nothing is installed', () => {
     writeFileSync(join(home, 'available.json'), JSON.stringify([version]));
     const result = runBuiltCli(['ls', '--json'], home);
