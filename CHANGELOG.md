@@ -1,3 +1,14 @@
+## [1.2.2](https://github.com/amirkabiri/chvm/compare/v1.2.1...v1.2.2) (2026-12-04)
+
+### 🐛 Bug Fixes
+
+* await manifest fetch in update command ([f432904](https://github.com/amirkabiri/chvm/commit/f432904b6290c176e4fe0616456cab7d3a78ffcb))
+* preserve the manifest cache on failed updates ([c1cb77c](https://github.com/amirkabiri/chvm/commit/c1cb77c6c67ed49de708c3860f0d494dec43b1a6))
+
+### 👷 CI/CD
+
+* use a supported npm CLI for trusted publishing ([0485b65](https://github.com/amirkabiri/chvm/commit/0485b6566cafb6b525f50db9ff7980040ecf73f6))
+
 ## [1.2.1](https://github.com/amirkabiri/chvm/compare/v1.2.0...v1.2.1) (2026-02-13)
 
 ### 📚 Documentation
