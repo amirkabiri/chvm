@@ -15,6 +15,7 @@
     "prebuild": "npm run clean",
     "prepublishOnly": "npm run build",
     "test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest",
+    "test:pack": "node scripts/check-packed-cli.mjs",
     "test:watch": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --watch",
     "test:e2e": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --testMatch='**/tests/e2e/**/*.test.ts'",
     "test:unit": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --testMatch='**/tests/unit/**/*.test.ts'",
