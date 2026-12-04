@@ -34,19 +34,18 @@ jobs:
           node-version: '22'
           cache: 'pnpm'
 
+      - name: Install npm with trusted publishing support
+        run: |
+          npm install --global npm@11.6.2
+          npm --version
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Build
         run: pnpm run build
 
-#      - name: Verify the integrity of provenance attestations and registry signatures for installed dependencies
-#        run: pnpm audit signatures
-
       - name: Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npx semantic-release
-
-
+        run: pnpm exec semantic-release
