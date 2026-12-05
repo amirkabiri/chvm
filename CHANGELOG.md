@@ -1,3 +1,19 @@
+## [1.5.3](https://github.com/amirkabiri/chvm/compare/v1.5.2...v1.5.3) (2026-12-05)
+
+### 📚 Documentation
+
+* publish the Chromium CSS comparison and verified coverage ([#52](https://github.com/amirkabiri/chvm/issues/52)) ([5c023ae](https://github.com/amirkabiri/chvm/commit/5c023aea563b93faa6ace153cd9e92add33e34eb))
+
+### ✅ Tests
+
+* verify official Firefox ESR rendering on Linux x64 ([#51](https://github.com/amirkabiri/chvm/issues/51)) ([0bec948](https://github.com/amirkabiri/chvm/commit/0bec948fd860d6dc3d96752d1a561ea01dd2950b))
+* verify read-only Edge and Safari discovery ([#54](https://github.com/amirkabiri/chvm/issues/54)) ([893ac00](https://github.com/amirkabiri/chvm/commit/893ac008c5cf5a964590cf69333956732f574403))
+
+### 👷 CI/CD
+
+* rehearse the same release tarball across all three OSes ([#56](https://github.com/amirkabiri/chvm/issues/56)) ([d97a81e](https://github.com/amirkabiri/chvm/commit/d97a81e3d4907ff403069a1ebc5d298662851170))
+* restore pages for the already verified npm releases ([#55](https://github.com/amirkabiri/chvm/issues/55)) ([8256dd9](https://github.com/amirkabiri/chvm/commit/8256dd98ee2ec5646ea6c4c397c4b1addbb4cda6))
+
 ## [1.5.2](https://github.com/amirkabiri/chvm/compare/v1.5.1...v1.5.2) (2026-12-05)
 
 ### 🐛 Bug Fixes
