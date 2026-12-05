@@ -1,7 +1,7 @@
 {
   "name": "chvm",
   "version": "1.5.0",
-  "description": "Chromium Version Manager - Manage and run multiple Chromium versions on macOS ARM",
+  "description": "Install pinned Chromium snapshots on Apple Silicon macOS and Windows x64, with a Chrome for Testing preview on Linux x64.",
   "type": "module",
   "main": "./dist/cli.cjs",
   "bin": {
@@ -26,6 +26,9 @@
     "chrome",
     "chromium",
     "version-manager",
+    "browser-testing",
+    "cross-browser-testing",
+    "windows",
     "macos",
     "arm",
     "cli"
