@@ -92,6 +92,8 @@ function stopOwnedBrowser(executable, profile) {
 
 const pkg = process.argv[2];
 assert.ok(pkg, 'Pass the path to the packed offline-installed chvm package');
+const packageInfo = JSON.parse(await readFile(join(pkg, 'package.json'), 'utf8'));
+assert.equal(packageInfo.name, 'chvm');
 const bin = resolve(pkg, 'dist', 'cli.cjs');
 const scratch = await realpath(await mkdtemp(join(process.env.RUNNER_TEMP || tmpdir(), 'chvm interactive ')));
 const home = join(scratch, 'home with spaces');
@@ -150,6 +152,7 @@ try {
   const run = (...args) => execFileSync(process.execPath, [bin, ...args], {
     env, encoding: 'utf8', timeout: 360_000, windowsHide: true,
   });
+  assert.equal(run('--version').trim(), packageInfo.version);
   run('update');
   run('install', revision);
   const record = JSON.parse(run('ls', '--json')).installed[versionLabel];
@@ -233,7 +236,8 @@ try {
     if (!visible) await delay(500);
   }
   assert.ok(visible > 0, 'Fixture rendered but no visible window was confirmed for the managed browser.');
-  const message = 'chvm open launched ' + browserVersion + ' (' + process.platform + '/' + process.arch +
+  const message = 'Packaged chvm ' + packageInfo.version + ' open ' + revision + ' launched Chromium ' +
+    browserVersion + ' (' + process.platform + '/' + process.arch +
     ') with a visible native window and rendered the loopback fixture.';
   console.log(message);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, message + '\n');
