@@ -1,0 +1,47 @@
+name: Docs example download
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'docs/index.html'
+      - 'docs/assets/chvm-example-1.8.0.zip'
+      - '.github/workflows/docs-example-download.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  first-result:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: docs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.0'
+      - name: Unpack the same ZIP linked from the website and run its Playwright example
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" -ne 0
+          grep -Fq 'href="./assets/chvm-example-1.8.0.zip"' docs/index.html
+          dir="$(mktemp -d "$RUNNER_TEMP/chvm example first run.XXXXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          start_ms="$(date +%s%3N)"
+          unzip -q docs/assets/chvm-example-1.8.0.zip -d "$dir"
+          cd "$dir/chvm-example"
+          npm ci --ignore-scripts --no-audit --no-fund --cache "$dir/npm-cache"
+          npm run e2e:playwright | while IFS= read -r line; do
+            printf '%s\n' "$line"
+            if [[ "$line" == '{"phase":"first","runner":"playwright","chvmVersion":"1.8.0","browserVersion":"156.0.8078.80",'* ]]; then
+              echo "First verified result since ZIP extraction started: $(( $(date +%s%3N) - start_ms )) ms"
+              touch "$dir/first-result"
+            fi
+          done
+          test -f "$dir/first-result"
