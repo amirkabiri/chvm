@@ -4,16 +4,28 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    paths:
+      - '.github/workflows/cli-checks.yml'
+      - '.github/workflows/release.yml'
 
-permissions:
-  contents: write
-  issues: write
-  pull-requests: write
-  id-token: write
+permissions: {}
 
 jobs:
+  cli-checks:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cli-checks.yml
+
   release:
     name: Release
+    needs: cli-checks
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      id-token: write
     runs-on: ubuntu-latest
 
     steps:
