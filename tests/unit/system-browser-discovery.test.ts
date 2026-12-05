@@ -109,12 +109,12 @@ describe('system browser discovery (offline fixtures)', () => {
     expect(commands[0].argv).toContain('-NonInteractive');
     expect(commands[0].argv).not.toContain(edge);
     expect(commands[0].env).toEqual({
+      'ProgramFiles(x86)': 'C:\\Program Files (x86)',
       TEMP: 'C:\\Users\\runner\\AppData\\Local\\Temp',
       SystemRoot: 'C:\\Windows',
       windir: 'C:\\Windows',
       SystemDrive: 'C:',
       ComSpec: 'C:\\Windows\\System32\\cmd.exe',
-      OS: 'Windows_NT',
       PATH: 'C:\\Windows\\System32',
       PSModulePath: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules',
       PSExecutionPolicyPreference: 'AllSigned',
