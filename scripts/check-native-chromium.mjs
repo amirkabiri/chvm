@@ -249,12 +249,14 @@ async function smoke(packageDir, scratch) {
   assert.match(manifest.bin?.chvm ?? '', /^(?:\.\/)?dist\/cli\.cjs$/);
   const bin = resolve(packageDir, manifest.bin.chvm);
   const chvmHome = await mkdtemp(join(scratch, 'browser home with spaces-'));
-  const run = (...args) => execFileSync(process.execPath, [bin, ...args], {
+  const runAt = (cwd, ...args) => execFileSync(process.execPath, [bin, ...args], {
+    cwd,
     encoding: 'utf8',
     timeout: 360_000,
     env: { ...process.env, CHVM_HOME: chvmHome, NO_COLOR: '1' },
     windowsHide: true,
   });
+  const run = (...args) => runAt(process.cwd(), ...args);
   assert.equal(run('--version').trim(), manifest.version);
   assert.deepEqual(JSON.parse(run('ls', '--json')), { available: [], installed: {} });
   run('update');
@@ -268,10 +270,11 @@ async function smoke(packageDir, scratch) {
   const installed = JSON.parse(run('ls', '--json')).installed[catalogVersion];
   assert.equal(installed?.revision, revision);
   const independentlyLocated = await realpath(join(installed.path, ...target.executable));
-  const executableOutput = run('which', revision);
+  // An absolute CHVM_HOME is independent of the caller's working directory.
+  const executableOutput = runAt(scratch, 'which', revision);
   assert.equal(executableOutput, independentlyLocated + '\n');
   const executable = executableOutput.slice(0, -1);
-  assert.deepEqual(JSON.parse(run('which', catalogVersion, '--json')), {
+  assert.deepEqual(JSON.parse(runAt(scratch, 'which', catalogVersion, '--json')), {
     schemaVersion: 1,
     provider: 'chromium-snapshot',
     versionLabel: catalogVersion,
