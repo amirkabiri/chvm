@@ -124,11 +124,15 @@ def render(binary, work):
 <script>
 const box = document.querySelector('#target').getBoundingClientRect();
 if (box.width === 192 && box.height === 96) {{
-  const record = new XMLHttpRequest();
-  record.open('POST', '{proof_path}', false);
-  record.send('layout:192x96');
+  const marker = document.createElement('img');
+  marker.width = marker.height = 1;
+  marker.style.position = 'absolute';
+  marker.style.bottom = marker.style.left = '0';
+  document.body.appendChild(marker);
+  marker.src = '{proof_path}';
 }}
 </script>""".encode()
+    marker_body = b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
     evidence = {}
     active = {}
     browser_started = threading.Event()
@@ -137,35 +141,36 @@ if (box.width === 192 && box.height === 96) {{
         def log_message(self, format, *args):
             return
 
-        def do_GET(self):
-            if self.path != fixture_path:
-                self.send_error(404)
-                return
+        def respond(self, payload, mime):
             self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Security-Policy",
                              "default-src 'none'; style-src 'unsafe-inline'; "
-                             "script-src 'unsafe-inline'; connect-src 'self'")
-            self.send_header("Cache-Control", "no-store")
+                             "script-src 'unsafe-inline'; img-src 'self'")
             self.end_headers()
-            self.wfile.write(body)
+            self.wfile.write(payload)
 
-        def do_POST(self):
-            if (self.path != proof_path or self.headers.get("Content-Length") != "13"
-                    or self.rfile.read(13) != b"layout:192x96"):
-                self.send_error(400)
+        def do_GET(self):
+            if self.path == fixture_path:
+                evidence["fixture_http_loaded"] = True
+                self.respond(body, "text/html; charset=utf-8")
+                return
+            if self.path != proof_path:
+                self.send_error(404)
                 return
             if not browser_started.wait(5):
                 self.send_error(503)
                 return
             evidence["layout"] = "192x96 CSS pixels verified"
             evidence["sandbox"] = content_sandbox_evidence(active["pid"], baseline)
-            self.send_response(204)
-            self.end_headers()
+            self.respond(marker_body, "image/svg+xml")
 
     screenshot = work / "fixture.png"
-    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler) as server:
+    log = work / "firefox.log"
+    with (http.server.ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler) as server,
+          log.open("w", encoding="utf-8") as output_file):
         server_thread = threading.Thread(target=server.serve_forever, daemon=True)
         server_thread.start()
         url = f"http://127.0.0.1:{server.server_port}{fixture_path}"
@@ -173,24 +178,28 @@ if (box.width === 192 && box.height === 96) {{
             [str(binary), "--no-remote", "--profile", str(profile), "--headless",
              "--window-size", f"{PAGE_SIZE[0]},{PAGE_SIZE[1]}", "--screenshot",
              str(screenshot), url],
-            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            start_new_session=True,
+            env=env, stdout=output_file, stderr=subprocess.STDOUT, start_new_session=True,
         )
         active["pid"] = proc.pid
         browser_started.set()
         try:
-            output, _ = proc.communicate(timeout=60)
-            require(proc.returncode == 0, "Firefox launch failed:\n" + output)
-        except subprocess.TimeoutExpired:
+            proc.wait(timeout=60)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"Firefox did not exit after 60 seconds (fixture state: {evidence}; "
+                f"PNG present: {screenshot.is_file()}).\n" +
+                log.read_text(encoding="utf-8", errors="replace")[-3000:]
+            ) from exc
+        finally:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            proc.communicate(timeout=5)
-            raise
-        finally:
+            proc.wait(timeout=5)
             server.shutdown()
             server_thread.join()
+    output = log.read_text(encoding="utf-8", errors="replace")[-3000:]
+    require(proc.returncode == 0, "Firefox launch failed:\n" + output)
     require(evidence.get("layout"), "The synthetic page did not confirm CSS layout.")
     require(evidence.get("sandbox"),
             "Could not verify additional seccomp filtering on a Firefox web-content child.\n" + output)
