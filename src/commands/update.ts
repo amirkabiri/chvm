@@ -7,6 +7,7 @@ import ora from 'ora';
 import { Command } from 'commander';
 import { getChvmHome, ensureChvmDir } from '../lib/storage.js';
 import { fetchHttp } from '../lib/http-transport.js';
+import { getPlatformInfo } from '../lib/platform-check.js';
 import { mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'path';
 
@@ -72,14 +73,19 @@ function isManifest(data: unknown): data is unknown[] {
   );
 }
 
-async function freshManifestLength(path: string): Promise<number | undefined> {
+async function freshManifestLength(
+  path: string,
+  requireNonEmpty: boolean
+): Promise<number | undefined> {
   try {
     const file = await stat(path);
     const ageMs = Date.now() - file.mtimeMs;
     if (!file.isFile() || ageMs < 0 || ageMs >= MANIFEST_TTL_MS) return;
 
     const data: unknown = JSON.parse(await readFile(path, 'utf8'));
-    return isManifest(data) ? data.length : undefined;
+    return isManifest(data) && (!requireNonEmpty || data.length > 0)
+      ? data.length
+      : undefined;
   } catch {
     // An absent or unreadable cache must not prevent a refresh.
     return undefined;
@@ -110,9 +116,14 @@ export async function updateCommand(
   try {
     const chvmHome = getChvmHome();
     await ensureChvmDir(chvmHome);
+    const manifestPlatform = getManifestPlatform();
+    const { isSupported: requireNonEmpty } = getPlatformInfo();
 
     if (!options.force) {
-      const length = await freshManifestLength(join(chvmHome, 'available.json'));
+      const length = await freshManifestLength(
+        join(chvmHome, 'available.json'),
+        requireNonEmpty
+      );
       if (length !== undefined) {
         console.log(
           chalk.green(`Using cached list (${length} versions). Use --force to refresh.`)
@@ -125,7 +136,7 @@ export async function updateCommand(
 
     try {
       const response = await fetchHttp(
-        `https://raw.githubusercontent.com/amirkabiri/chvm/refs/heads/main/public/manifest/${getManifestPlatform()}.json`,
+        `https://raw.githubusercontent.com/amirkabiri/chvm/refs/heads/main/public/manifest/${manifestPlatform}.json`,
         options.force ? { headers: { 'Cache-Control': 'no-cache' } } : undefined
       );
 
@@ -136,6 +147,8 @@ export async function updateCommand(
       const data: unknown = await response.json();
       if (!isManifest(data))
         throw new Error('Invalid Chromium version manifest');
+      if (requireNonEmpty && data.length === 0)
+        throw new Error('Empty Chromium version manifest; existing cache left unchanged.');
       await replaceManifest(chvmHome, data);
       spinner.succeed(
         chalk.green(`Updated! ${data.length} versions available.`)
