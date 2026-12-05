@@ -1,3 +1,9 @@
+## [1.2.4](https://github.com/amirkabiri/chvm/compare/v1.2.3...v1.2.4) (2026-12-05)
+
+### 🐛 Bug Fixes
+
+* honor update --force and safely reuse the manifest cache ([#22](https://github.com/amirkabiri/chvm/issues/22)) ([f33095c](https://github.com/amirkabiri/chvm/commit/f33095ce04946ec075ccf5cafeedcbef83dcd2fc))
+
 ## [1.2.3](https://github.com/amirkabiri/chvm/compare/v1.2.2...v1.2.3) (2026-12-05)
 
 ### 🐛 Bug Fixes
