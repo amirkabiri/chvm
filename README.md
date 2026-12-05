@@ -29,7 +29,7 @@ npx --yes chvm@1.5.0 which 158.0.8127.107 --provider chrome-for-testing
 
 ### Try a real CSS fallback
 
-[Compare Chromium 108 and 138](docs/compatibility-color-mix.md) on the same local `color-mix()` fixture. Both snapshots were tested on Apple Silicon and Windows x64. This is a desktop-engine baseline, not a Smart TV device test.
+[Compare Chromium 108 and 138](docs/compatibility-color-mix.md) on the same local `color-mix()` fixture. Both snapshots were tested on Apple Silicon and Windows x64. This is a desktop-engine baseline, not a Smart TV device test. See the [verified browser coverage table](docs/verified-browser-coverage.md) for the tested versions and platforms.
 
 ## Features
 
