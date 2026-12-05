@@ -1,3 +1,9 @@
+## [1.4.0](https://github.com/amirkabiri/chvm/compare/v1.3.2...v1.4.0) (2026-12-05)
+
+### ✨ Features
+
+* locate an exact installed Chromium executable ([#29](https://github.com/amirkabiri/chvm/issues/29)) ([d15e370](https://github.com/amirkabiri/chvm/commit/d15e3702f84036d1ff60f9521d018a90b18f2dfd))
+
 ## [1.3.2](https://github.com/amirkabiri/chvm/compare/v1.3.1...v1.3.2) (2026-12-05)
 
 ### 🐛 Bug Fixes
