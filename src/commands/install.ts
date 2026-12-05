@@ -28,11 +28,15 @@ import {
   calculateDirectorySize,
 } from '../lib/installer.js';
 import { withLock } from '../lib/lock.js';
+import { chromeForTestingProvider, installChromeForTesting } from '../lib/chrome-for-testing.js';
+import { snapshotProvider } from '../lib/installed-executable.js';
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
 
 export interface InstallCommandOptions {
   cache?: boolean;
   quiet?: boolean;
+  // Internal option for a revision already pinned by another command.
+  exactRevision?: boolean;
 }
 
 export interface InstalledBrowser {
@@ -86,7 +90,9 @@ export async function installChromium(
         );
       }
 
-      const resolved = resolveVersion(version, available);
+      const resolved = options.exactRevision
+        ? available.find(item => item.chromium_main_branch_position?.toString() === version)
+        : resolveVersion(version, available);
 
       if (!resolved) {
         throw new Error(
@@ -214,9 +220,21 @@ export async function installChromium(
 
 export async function installCommand(
   version: string,
-  options: InstallCommandOptions
+  options: InstallCommandOptions & { provider?: string }
 ): Promise<void> {
   try {
+    const provider = options.provider ?? snapshotProvider;
+    if (provider === chromeForTestingProvider) {
+      if (options.cache === false) {
+        throw new Error('The Chrome for Testing preview does not support --no-cache. Use a fresh CHVM_HOME.');
+      }
+      const result = await installChromeForTesting(version, getChvmHome());
+      if (!options.quiet) console.log('Installed Chrome for Testing ' + result.versionLabel + ' at ' + result.executablePath);
+      return;
+    }
+    if (provider !== snapshotProvider) {
+      throw new Error('Unsupported provider. Use chromium-snapshot or chrome-for-testing.');
+    }
     await installChromium(version, options);
   } catch (error) {
     console.error(chalk.red(`Error: ${(error as Error).message}`));
@@ -228,7 +246,8 @@ export function registerInstallCommand(program: Command): void {
   program
     .command('install <version>')
     .alias('i')
-    .description('Install a specific Chromium version')
+    .description('Install an exact browser build (Chromium snapshots by default)')
+    .option('--provider <name>', 'Browser provider (chromium-snapshot or chrome-for-testing)', snapshotProvider)
     .option('--no-cache', 'Skip cache and download fresh')
     .option('--quiet', 'Minimal output')
     .action(installCommand);
