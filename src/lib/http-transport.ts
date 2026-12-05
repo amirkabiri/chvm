@@ -83,7 +83,7 @@ function httpUrl(input: string, base?: URL): URL {
 /** GET catalog, metadata, or archive content using chvm's environment policy. */
 export async function fetchHttp(
   input: string,
-  init?: Pick<RequestInit, 'headers'>
+  init?: Pick<RequestInit, 'headers' | 'signal'> & { rejectRedirects?: boolean }
 ): Promise<Response> {
   let url = httpUrl(input);
   const headers = new Headers(init?.headers);
@@ -93,7 +93,7 @@ export async function fetchHttp(
     // Pass an explicit dispatcher even for bypasses so runtime-wide Node
     // proxy settings cannot override chvm's selection.
     const dispatcher = proxy ? proxyDispatcher(proxy) : directAgent;
-    const options = { headers, redirect: 'manual' as const, dispatcher };
+    const options = { headers, redirect: 'manual' as const, dispatcher, signal: init?.signal };
     let response: Response;
     try {
       response = await fetch(url.href, options);
@@ -105,6 +105,7 @@ export async function fetchHttp(
     const location = response.headers.get('location');
     if (!REDIRECT_CODES.has(response.status) || location === null) return response;
     await response.body?.cancel().catch(() => {});
+    if (init?.rejectRedirects) throw new Error('Refusing a redirect for a pinned HTTP request.');
     if (hops >= MAX_REDIRECTS) throw new Error('Too many HTTP redirects.');
     const next = httpUrl(location, url);
     if (url.protocol === 'https:' && next.protocol !== 'https:') {

@@ -1,0 +1,94 @@
+name: Managed Chrome for Testing smoke
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/managed-chrome-for-testing.yml'
+      - 'scripts/managed-cft-lab/**'
+      - 'src/lib/chrome-for-testing.ts'
+      - 'src/lib/http-transport.ts'
+      - 'src/commands/install.ts'
+      - 'src/commands/which.ts'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: managed-cft-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    name: Packed CLI and two runners on Linux x64
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.0'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Install Chrome for Testing via the packed CLI and verify its locator
+        id: managed
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" -ne 0
+          lab="$(mktemp -d "${RUNNER_TEMP}/chvm-managed-cft.XXXXXXXX")"
+          echo "LAB_DIR=$lab" >> "$GITHUB_ENV"
+          mkdir "$lab/consumer" "$lab/runner"
+          cp scripts/managed-cft-lab/* "$lab/runner/"
+          printf '{"private":true}\n' > "$lab/consumer/package.json"
+          npm pack --offline --ignore-scripts --pack-destination "$lab"
+          packages=("$lab"/chvm-*.tgz)
+          test "${#packages[@]}" = 1
+          npm install --offline --ignore-scripts --no-audit --no-fund --no-save \
+            --no-package-lock --prefix "$lab/consumer" "${packages[0]}"
+          export CHVM_HOME="$lab/home with spaces"
+          chvm="$lab/consumer/node_modules/.bin/chvm"
+          version=158.0.8127.107
+          "$chvm" install "$version" --provider chrome-for-testing
+          browser="$("$chvm" which "$version" --provider chrome-for-testing)"
+          test "$browser" = "$CHVM_HOME/providers/chrome-for-testing/linux64/$version/chrome-linux64/chrome"
+          test ! -e "$CHVM_HOME/installed.json"
+          test ! -e "$CHVM_HOME/available.json"
+          test ! -e "$CHVM_HOME/installs"
+          "$chvm" which "$version" --provider chrome-for-testing --json
+          echo "LAB_CHROME=$browser" >> "$GITHUB_ENV"
+      - name: Install isolated pinned runner dependencies
+        id: runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$LAB_DIR/runner"
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Playwright renders and interacts with the managed Chrome
+        if: steps.runner.outcome == 'success' && !cancelled()
+        shell: bash
+        run: |
+          cd "$LAB_DIR/runner"
+          node run.mjs playwright
+      - name: Cypress renders and interacts with the managed Chrome
+        if: steps.runner.outcome == 'success' && !cancelled()
+        shell: bash
+        run: |
+          cd "$LAB_DIR/runner"
+          export XDG_CONFIG_HOME="$LAB_DIR/xdg-config" XDG_CACHE_HOME="$LAB_DIR/xdg-cache"
+          export CYPRESS_CACHE_FOLDER="$LAB_DIR/cypress-cache"
+          mkdir "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+          node node_modules/cypress/bin/cypress install
+          node run.mjs cypress
+      - name: Remove the disposable browser and test profiles
+        if: always() && env.LAB_DIR != ''
+        shell: bash
+        run: rm -rf -- "$LAB_DIR"
