@@ -8,7 +8,7 @@ export type SystemBrowserProvider = 'edge-system' | 'safari-system' | 'safari-tp
 type BinaryArch = 'arm64' | 'x64';
 type Reason = 'path-unreadable' | 'metadata-unavailable' | 'identity-unverified' |
   'architecture-unverified' | 'signature-unverified' | 'metadata-command-failed' |
-  'version-read-failed' | 'signature-command-failed' | 'publisher-unverified' |
+  'version-read-failed' | 'signature-command-failed' | 'publisher-unverified' | 'metadata-timeout' |
   'signature-module-unavailable' | 'signature-path-unavailable';
 
 export type SystemBrowserObservation =
@@ -53,9 +53,10 @@ const fsIO: BrowserDiscoveryIO = {
   async run(executable, argv, env) {
     const result = await run(executable, argv, {
       env,
+      cwd: process.platform === 'win32' ? windowsSystem32 : '/',
       encoding: 'utf8',
       maxBuffer: 512 * 1024,
-      timeout: 12_000,
+      timeout: 20_000,
       windowsHide: true,
     });
     return result.stdout;
@@ -68,15 +69,19 @@ const windowsRoot = 'C:\\Windows';
 const windowsSystem32 = win32.join(windowsRoot, 'System32');
 const windowsPowerShell = win32.join(windowsSystem32, 'WindowsPowerShell', 'v1.0');
 const powershellExe = win32.join(windowsPowerShell, 'powershell.exe');
-const windowsRuntimeKeys = [
-  'ALLUSERSPROFILE', 'APPDATA', 'COMPUTERNAME', 'HOMEDRIVE', 'HOMEPATH',
-  'LOCALAPPDATA', 'ProgramData', 'TEMP', 'TMP', 'USERDOMAIN', 'USERNAME', 'USERPROFILE',
-] as const;
+const fixedShellKeys = new Set([
+  'SYSTEMROOT', 'WINDIR', 'SYSTEMDRIVE', 'COMSPEC', 'PATH', 'PSMODULEPATH',
+  'CHVM_SYSTEM_PROBE_TARGET', 'DEVPATH', '__COMPAT_LAYER',
+]);
 
 function powershellEnvironment(host: DiscoveryHost, path: string): NodeJS.ProcessEnv {
-  const runtimeContext = Object.fromEntries(windowsRuntimeKeys.flatMap(key => {
-    const value = host.env[key];
-    return typeof value === 'string' ? [[key, value]] : [];
+  // Preserve normal Windows sign-in/trust context. In particular, do not
+  // change the user's PowerShell execution policy. Keep user-controlled
+  // executable/module search and CLR loader/profiler hooks out of the child.
+  const runtimeContext = Object.fromEntries(Object.entries(host.env).filter(([key, value]) => {
+    const upper = key.toUpperCase();
+    return typeof value === 'string' && !fixedShellKeys.has(upper) &&
+      !/^(COR_|CORECLR_|COMPLUS_|DOTNET_|APPDOMAIN_MANAGER_)/.test(upper);
   }));
   return {
     ...runtimeContext,
@@ -84,11 +89,8 @@ function powershellEnvironment(host: DiscoveryHost, path: string): NodeJS.Proces
     windir: windowsRoot,
     SystemDrive: 'C:',
     ComSpec: win32.join(windowsSystem32, 'cmd.exe'),
-    OS: 'Windows_NT',
     PATH: windowsSystem32,
     PSModulePath: win32.join(windowsPowerShell, 'Modules'),
-    // Respect the caller's execution policy without inventing or overriding one.
-    PSExecutionPolicyPreference: host.env.PSExecutionPolicyPreference,
     CHVM_SYSTEM_PROBE_TARGET: path,
   };
 }
@@ -234,7 +236,10 @@ async function probeEdge(io: BrowserDiscoveryIO, host: DiscoveryHost): Promise<S
         ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', edgeMetadata],
         powershellEnvironment(host, path),
       );
-    } catch {
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'killed' in error && error.killed) {
+        return 'metadata-timeout';
+      }
       return 'metadata-command-failed';
     }
     const info = parseObject(stdout);
