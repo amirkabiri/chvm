@@ -33,6 +33,8 @@ import { isMacOSArm, isWindows } from '../lib/platform-check.js';
 export interface InstallCommandOptions {
   cache?: boolean;
   quiet?: boolean;
+  // Internal option for a revision already pinned by another command.
+  exactRevision?: boolean;
 }
 
 export interface InstalledBrowser {
@@ -86,7 +88,9 @@ export async function installChromium(
         );
       }
 
-      const resolved = resolveVersion(version, available);
+      const resolved = options.exactRevision
+        ? available.find(item => item.chromium_main_branch_position?.toString() === version)
+        : resolveVersion(version, available);
 
       if (!resolved) {
         throw new Error(
