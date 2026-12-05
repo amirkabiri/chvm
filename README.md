@@ -11,7 +11,7 @@ Same local page, two results. The diagram uses [measured browser output](https:/
 | What you want to try | Verified host | Start here |
 | --- | --- | --- |
 | See the same CSS behave differently in two exact Chromium builds | Apple Silicon macOS or Windows x64 | [Run the Chromium 108 vs. 138 comparison](https://github.com/amirkabiri/chvm/blob/main/docs/compatibility-color-mix.md) |
-| Use one exact Chrome build in a runnable Playwright Test or Cypress project | Ubuntu 22.04 x64 | [Copy the pinned npm example](https://github.com/amirkabiri/chvm/tree/main/examples/e2e-pinned-chrome) |
+| Compare Chrome 156 and 158 in a runnable Playwright Test or Cypress project | Ubuntu 22.04 x64 | [Copy the pinned npm example](https://github.com/amirkabiri/chvm/tree/main/examples/e2e-pinned-chrome) |
 
 Both use a local fixture and keep the browser separate from your everyday profile. Check [verified browser coverage](https://github.com/amirkabiri/chvm/blob/main/docs/verified-browser-coverage.md) before trying another platform or build. If a verified path behaves differently, [report the version and result](https://github.com/amirkabiri/chvm/issues/new?template=browser-compatibility.yml) without posting local paths or raw logs.
 
@@ -31,16 +31,17 @@ For a bare `chvm` command, run `npm install --global chvm`. Use `chvm ls --json`
 
 ### Chrome for Testing preview on Linux x64
 
-This installs one exact full Chrome build, independently of the Chromium snapshot catalog:
+Install either reviewed Chrome for Testing build independently of the Chromium snapshot catalog:
 
 ```text
-npx --yes chvm@1.5.0 install 158.0.8127.107 --provider chrome-for-testing
-npx --yes chvm@1.5.0 which 158.0.8127.107 --provider chrome-for-testing
+npx --yes chvm@1.8.0 install 156.0.8078.80 --provider chrome-for-testing
+npx --yes chvm@1.8.0 install 158.0.8127.107 --provider chrome-for-testing
+npx --yes chvm@1.8.0 which 156.0.8078.80 --provider chrome-for-testing
 ```
 
-[Copy the runnable Playwright Test and Cypress example](examples/e2e-pinned-chrome/README.md) to try this with **published chvm 1.7.1** and a pinned browser on Ubuntu 22.04 x64. The example needs no chvm source build.
+[Copy the runnable Playwright Test and Cypress example](https://github.com/amirkabiri/chvm/tree/main/examples/e2e-pinned-chrome) to compare native HTML-in-Canvas with a fallback on Ubuntu 22.04 x64. Both builds render the same pixel through different paths. The example installs its locked chvm release from npm and needs no source build.
 
-[Managed runner CI](https://github.com/amirkabiri/chvm/actions/runs/47523751933) verified Playwright and Cypress with the path returned by `chvm which` on Ubuntu x64. For a non-runner-specific example, the [Jellyfin browser smoke case study](https://github.com/amirkabiri/chvm/blob/main/docs/external-browser-smoke.md) shows how an existing test accepts the executable path without rebuilding chvm. This preview does not support other builds, platforms, `chvm open`, or `chvm uninstall` for this provider.
+[Managed runner CI](https://github.com/amirkabiri/chvm/actions/runs/47573367436) checks both exact paths from `chvm which` on Ubuntu 22.04 x64. For a non-runner-specific example, the [Jellyfin browser smoke case study](https://github.com/amirkabiri/chvm/blob/main/docs/external-browser-smoke.md) shows how an existing test accepts the executable path without rebuilding chvm. This preview does not support other builds, platforms, `chvm open`, or `chvm uninstall` for this provider.
 
 ### Firefox ESR preview on Linux x64
 
