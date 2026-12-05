@@ -107,6 +107,38 @@ describe('chvm update (bundled CLI, offline)', () => {
     }
   );
 
+  const expectedNonEmpty =
+    (process.platform === 'darwin' && process.arch === 'arm64') ||
+    (process.platform === 'win32' && process.arch === 'x64');
+
+  it('retains the cache on HTTP 200 with no versions only on managed hosts', () => {
+    const original = JSON.stringify([version]);
+    writeFileSync(cache, original);
+    const result = runUpdate('async () => Response.json([])', '--force');
+
+    if (expectedNonEmpty) {
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('Empty Chromium version manifest');
+      expect(readFileSync(cache, 'utf8')).toBe(original);
+    } else {
+      expect(result.status).toBe(0);
+      expect(JSON.parse(readFileSync(cache, 'utf8'))).toEqual([]);
+    }
+  });
+
+  it('refreshes a fresh empty cache on managed hosts only', () => {
+    writeFileSync(cache, '[]');
+    const result = runUpdate(refresh);
+    expect(result.status).toBe(0);
+
+    if (expectedNonEmpty) {
+      expect(JSON.parse(readFileSync(cache, 'utf8'))).toEqual([updatedVersion]);
+    } else {
+      expect(result.stdout).toContain('Using cached list (0 versions)');
+      expect(JSON.parse(readFileSync(cache, 'utf8'))).toEqual([]);
+    }
+  });
+
   it('reports an HTTP failure without overwriting the cache', () => {
     writeFileSync(cache, JSON.stringify([version]));
     setCacheTime(-2);
