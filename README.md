@@ -20,7 +20,7 @@ Add this alias to your `~/.zshrc` or `~/.bashrc` to make it permanent.
 
 ```bash
 # Update available versions list
-chvm update # will take a few minutes
+chvm update # fetch the available versions
 
 # List versions
 chvm ls
@@ -49,7 +49,7 @@ chvm uninstall 92.0.4515.159
 
 | Command                                | Description                                                    |
 | -------------------------------------- | -------------------------------------------------------------- |
-| `chvm update [--force]`                | Update list of available versions                              |
+| `chvm update [--force]`                | Refresh available versions; reuse a valid local cache for one hour unless `--force` is set |
 | `chvm ls [--json]`                     | List available and installed versions                          |
 | `chvm install <version>`               | Install a version (version number, revision, or latest/oldest) |
 | `chvm open <version> [--disable-cors]` | Open a version (auto-installs if needed)                       |
