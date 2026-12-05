@@ -1,3 +1,9 @@
+## [1.5.1](https://github.com/amirkabiri/chvm/compare/v1.5.0...v1.5.1) (2026-12-05)
+
+### 📚 Documentation
+
+* verify the pinned Windows and macOS quick start ([#45](https://github.com/amirkabiri/chvm/issues/45)) ([600f258](https://github.com/amirkabiri/chvm/commit/600f25808be884bf2b69c1c2d82eeb1fbb2d22c3))
+
 ## [1.5.0](https://github.com/amirkabiri/chvm/compare/v1.4.3...v1.5.0) (2026-12-05)
 
 ### ✨ Features
