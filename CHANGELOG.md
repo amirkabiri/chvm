@@ -1,3 +1,9 @@
+## [1.3.2](https://github.com/amirkabiri/chvm/compare/v1.3.1...v1.3.2) (2026-12-05)
+
+### 🐛 Bug Fixes
+
+* retain a valid catalog when a managed-platform response is empty ([#28](https://github.com/amirkabiri/chvm/issues/28)) ([a39f2a0](https://github.com/amirkabiri/chvm/commit/a39f2a0d6b906903d3dcad8b415c154334e73c04))
+
 ## [1.3.1](https://github.com/amirkabiri/chvm/compare/v1.3.0...v1.3.1) (2026-12-05)
 
 ### 📚 Documentation
