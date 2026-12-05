@@ -62,6 +62,13 @@ const fsIO: BrowserDiscoveryIO = {
   },
 };
 
+// Proof scope: a standard C:\\Windows installation. Never choose an executable
+// or PowerShell module search path from inherited environment variables.
+const windowsRoot = 'C:\\Windows';
+const windowsSystem32 = win32.join(windowsRoot, 'System32');
+const windowsPowerShell = win32.join(windowsSystem32, 'WindowsPowerShell', 'v1.0');
+const powershellExe = win32.join(windowsPowerShell, 'powershell.exe');
+
 const stableEdgeRelativePath = ['Microsoft', 'Edge', 'Application', 'msedge.exe'];
 const nativeMachCpu: Record<number, BinaryArch> = {
   0x01000007: 'x64',
@@ -190,19 +197,24 @@ async function probeEdge(io: BrowserDiscoveryIO, host: DiscoveryHost): Promise<S
     return [path.toLowerCase(), path] as const;
   })).values()];
   const systemRoot = host.env.SystemRoot;
-  if (!windowsFixedRoot(systemRoot) || candidates.length === 0) {
+  if (systemRoot?.toLowerCase() !== windowsRoot.toLowerCase() || candidates.length === 0) {
     return { provider: 'edge-system', state: 'unverified', reasons: ['path-unreadable'] };
   }
-  const powershell = win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   return examine(io, 'edge-system', candidates, async path => {
     if (!windowsFixedRoot(path)) return 'path-unreadable';
     if (!await peX64(io, path)) return 'architecture-unverified';
     let stdout: string;
     try {
       stdout = await io.run(
-        powershell,
+        powershellExe,
         ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', edgeMetadata],
-        { ...host.env, CHVM_SYSTEM_PROBE_TARGET: path },
+        {
+          SystemRoot: windowsRoot,
+          windir: windowsRoot,
+          PATH: windowsSystem32,
+          PSModulePath: win32.join(windowsPowerShell, 'Modules'),
+          CHVM_SYSTEM_PROBE_TARGET: path,
+        },
       );
     } catch {
       return 'metadata-command-failed';
