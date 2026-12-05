@@ -87,7 +87,13 @@ export async function installChromium(
       const installed = await readInstalledVersions(chvmHome);
       const installKey = resolved.version || revision;
       if (Object.hasOwn(installed, installKey)) {
-        const { path } = installed[installKey];
+        const existing = installed[installKey];
+        if (existing?.revision !== revision) {
+          throw new Error(
+            `Installed version ${displayVersion} records a different revision; refusing to replace it. Uninstall it explicitly before installing revision ${revision}.`
+          );
+        }
+        const { path } = existing;
         if (typeof path !== 'string' || !path) {
           throw new Error(`Installed version ${displayVersion} has no browser path.`);
         }
