@@ -21,8 +21,12 @@ concurrency:
 jobs:
   browser:
     if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
-    name: Packed CLI and two runners on Linux x64
-    runs-on: ubuntu-22.04
+    name: Packed CLI and two runners on ${{ matrix.runner }} x64
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -37,6 +41,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - name: Install Ubuntu 24.04 browser runtime libraries
+        if: matrix.runner == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libgtk-3-0t64 libasound2t64
       - name: Install Chrome for Testing via the packed CLI and verify its locator
         id: managed
         shell: bash
