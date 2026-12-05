@@ -64,10 +64,20 @@ argv, env, HTTP, disk, archive metadata (untrusted)
 | Probe | Observed default behavior or planned handling |
 | --- | --- |
 | V8 `JSON.parse`, directly measured | Both normal controls resolved `1048383`. Repeated catalog label, repeated `revision`, and escape-equivalent repeated `revision` silently selected `1465706`. Case-only `Revision` left the required key missing; a variant alongside the canonical spelling survived as an extra member. A plain parse plus a later duplicate check cannot recover the original members. |
-| Go | [The v1 compatibility API permits duplicates and does case-insensitive matching](https://go.dev/doc/jsonv2-migration); the explicit [v2 API in Go 1.27](https://go.dev/doc/go1.27#encoding-json) rejects duplicates by default and matches exact case. Case-only variants beside an exact key still need application policy if ignoring other unknown fields. Measure both APIs separately, pinned to the same toolchain. |
-| Rust | [Serde's ordinary map deserializer inserts successive entries into a map](https://docs.rs/serde/latest/src/serde/core/de/impls.rs.html); a typed record can reject repeated known fields, but a generic map is not a duplicate check for registry labels. Test a checked map visitor plus a typed record, not just a strongly typed struct after parsing. |
+| Go 1.27.4, measured | [The v1 API](https://go.dev/doc/jsonv2-migration) selected the final value for all duplicate cases and accepted both case-variant cases. The explicit [v2 API](https://go.dev/doc/go1.27#encoding-json) rejected all three duplicate cases but did not reject an unmatched case-only field by itself. The checked probe adds ASCII case-collision and required-field checks and passes 7/7. |
+| Rust 1.100.1 / Serde JSON 1.0.149, measured | The generic `Value` selected the last member in all three duplicate cases. The checked probe adds a recursive member visitor before map insertion, plus the same requiredness and ASCII case policy. It passes 7/7. [Serde map deserialization](https://docs.rs/serde/latest/src/serde/core/de/impls.rs.html) |
 
-Report three independent columns: decoder rejection or normalization on raw bytes; domain validation on decoded values; compiler or lint enforcement for internal state transitions. Check any TypeScript parser dependency on Node 20 as well as the regular toolchain. The V8 probe does not prove either Go or Rust implementation passed; their executable prototypes are outstanding.
+The Node-side probe uses a `jsonc-parser` 3.3.1 property visitor before native parsing and adds the same requiredness/case policy. It passed 7/7 on Node 20.20.2 and 24.22.3. This only establishes a possible boundary in the current stack; it does not add a production dependency. All three probes were run on Linux x64 using the same raw registry strings. None implements full `chvm which`, checks real executable paths, or measures compiler enforcement, startup or distribution yet.
+
+Reproduce from `docs/type-safety-fixtures`:
+
+```sh
+(cd node && npm ci --ignore-scripts && node parity.mjs)
+(cd go && GOTOOLCHAIN=local GOPROXY=off go run parity.go)
+(cd rust && cargo fetch --locked && cargo run --offline --locked)
+```
+
+Keep decoder behavior, domain validation and compiler/lint enforcement as separate results in the next experiment.
 
 ## Decision experiment and roadmap
 
