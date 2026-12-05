@@ -1,0 +1,86 @@
+name: External webOS app compatibility canary
+on:
+  pull_request:
+    paths:
+      - .github/workflows/research-jellyfin-webos.yml
+  workflow_dispatch:
+permissions: {}
+jobs:
+  external-smoke:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.0'
+      - name: Fetch the reviewed external fixture and the exact published chvm
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          test "$(uname -m)" = x86_64
+          . /etc/os-release
+          test "$VERSION_ID" = 22.04
+          d="$(mktemp -d "$RUNNER_TEMP/external browser fixture.XXXXXXXX")"
+          echo "WORK=$d" >> "$GITHUB_ENV"
+          mkdir "$d/app" "$d/consumer" "$d/home" "$d/tmp"
+          pin=dd3d88d9273d03a486a05c2b7558b8cede6214f9
+          git init --quiet "$d/source"
+          git -C "$d/source" -c credential.helper= fetch --quiet --no-tags --depth 1 https://github.com/skarm/jellyfin-webos.git "$pin"
+          test "$(git -C "$d/source" rev-parse FETCH_HEAD)" = "$pin"
+          git -C "$d/source" ls-tree -r "$pin" -- frontend tests/browser-smoke.js tests/client-fixture.js | awk '$1 != "100644" { bad=1 } END { exit (bad || NR!=22) }'
+          git -C "$d/source" archive --format=tar "$pin" -- frontend tests/browser-smoke.js tests/client-fixture.js > "$d/fixture.tar"
+          printf '%s  %s\n' f6c5a0e90e692229362fd56110bfb7b621b274b2ad45bee84f724715f9cea537 "$d/fixture.tar" | sha256sum --check --strict
+          tar -xf "$d/fixture.tar" -C "$d/app"
+          echo "Reviewed fixture source commit: $pin"
+          curl --proto '=https' -fsS --max-time 45 https://registry.npmjs.org/chvm/-/chvm-1.7.1.tgz -o "$d/chvm.tgz"
+          got="sha512-$(openssl dgst -sha512 -binary "$d/chvm.tgz" | openssl base64 -A)"
+          test "$got" = 'sha512-7ZaKWXh5tJ3mIbQeW8s7V28pHwqTZYX7WPZ7uofU1OZZort3iyTHAGoQzXF3ehj53HJkIhIGvo4B5g8NiAdE1Q=='
+          npm install --offline --ignore-scripts --no-audit --no-fund --no-save --no-package-lock --prefix "$d/consumer" "$d/chvm.tgz"
+          cli="$d/consumer/node_modules/.bin/chvm"
+          test "$("$cli" --version)" = 1.7.1
+          export CHVM_HOME="$d/browser home"
+          "$cli" install 158.0.8127.107 --provider chrome-for-testing
+          browser="$("$cli" which 158.0.8127.107 --provider chrome-for-testing)"
+          test "$browser" = "$CHVM_HOME/providers/chrome-for-testing/linux64/158.0.8127.107/chrome-linux64/chrome"
+          file -b "$browser" | grep -E 'ELF 64-bit .*x86-64'
+          echo "BROWSER=$browser" >> "$GITHUB_ENV"
+      - name: Verify stock sandbox and run unchanged external smoke with loopback only
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo unshare --net /bin/bash -ceu '
+            ip link set lo up
+            test "$(ls /sys/class/net)" = lo
+            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
+              env -i PATH="$3:/usr/bin:/bin" LANG=C.UTF-8 HOME="$4/home" TMPDIR="$4/tmp" \
+              JELLYFIN_WEBOS_CHROME="$5" WORK="$4" /bin/bash -ceu "$6"
+          ' sh "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")" "$WORK" "$BROWSER" '
+            set -o pipefail
+            test "$(id -u)" -ne 0
+            echo "Sandbox preflight with the same managed executable:"
+            timeout 30 "$JELLYFIN_WEBOS_CHROME" --headless=new --no-first-run \
+              --user-data-dir="$TMPDIR/sandbox-preflight" --dump-dom chrome://sandbox/ \
+              > "$WORK/sandbox.html"
+            grep -qi "adequately sandboxed" "$WORK/sandbox.html"
+            cd "$WORK/app"
+            timeout --kill-after=5 180 node tests/browser-smoke.js | tee "$WORK/smoke.log" &
+            test_pid=$!
+            trap "kill \"$test_pid\" 2>/dev/null || true" EXIT
+            version=
+            for attempt in $(seq 1 60); do
+              for active in "$TMPDIR"/jellyfin-webos-smoke-*/DevToolsActivePort; do
+                test -f "$active" || continue
+                port="$(head -1 "$active")"
+                [[ "$port" =~ ^[0-9]+$ ]] || continue
+                version="$(curl --noproxy "*" -fsS --max-time 2 "http://127.0.0.1:$port/json/version" | jq -er .Browser)" || continue
+              done
+              test -z "$version" || break
+              sleep .25
+            done
+            test "$version" = Chrome/158.0.8127.107
+            printf "External smoke live browser: %s\n" "$version"
+            wait "$test_pid"
+            grep -q "^Browser smoke passed:" "$WORK/smoke.log"
+          '
