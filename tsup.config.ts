@@ -13,5 +13,6 @@ export default defineConfig({
     'ora',
     'proper-lockfile',
     'adm-zip',
+    'undici',
   ],
 });

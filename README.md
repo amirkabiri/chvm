@@ -46,6 +46,14 @@ Copy a full `version` value from the `available` list and use it in place of `<v
 | `chvm open <version> [--disable-cors]` | Open a version (auto-installs if needed)                       |
 | `chvm uninstall <version> [--force]`   | Uninstall a version                                            |
 
+## Proxies in CI
+
+chvm reads `HTTPS_PROXY` for HTTPS requests and `HTTP_PROXY` for HTTP requests, then falls back to `ALL_PROXY`. Set an explicit `http://` or `https://` proxy URL. SOCKS is not supported. Lowercase settings take precedence when both spellings are set and the environment distinguishes them.
+
+`NO_PROXY` (or `no_proxy`) bypasses the proxy for matching hosts. Use a comma-separated list. An exact hostname matches only that name; `.example.com` or `*.example.com` also matches its subdomains. An optional `:port` narrows a match, and `*` bypasses all proxies. chvm applies these rules again after redirects.
+
+This applies to chvm catalog, metadata, and archive requests, not Chromium’s own traffic or downloads made by Playwright or Cypress. Proxy failures never trigger a direct retry, TLS is still verified, and proxy credentials aren’t printed in errors.
+
 ## License
 
 MIT

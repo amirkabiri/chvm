@@ -32,12 +32,15 @@ describe('chvm update (bundled CLI, offline)', () => {
 
   function runUpdate(mockFetch: string, ...args: string[]) {
     writeFileSync(preload, `globalThis.fetch = ${mockFetch};\n`);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+      !/^(?:https?_proxy|all_proxy|no_proxy)$/i.test(key)
+    ));
     const result = spawnSync(
       process.execPath,
       ['--require', preload, cli, 'update', ...args],
       {
         encoding: 'utf8',
-        env: { ...process.env, CHVM_HOME: home, NO_COLOR: '1' },
+        env: { ...env, CHVM_HOME: home, NO_COLOR: '1' },
         timeout: 10_000,
       }
     );

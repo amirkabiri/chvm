@@ -4,6 +4,7 @@
 
 import { createWriteStream, existsSync, statSync } from 'fs';
 import { getChromiumPlatformPrefix } from './platform-check.js';
+import { fetchHttp } from './http-transport.js';
 
 export interface RevisionMetadata {
   items: Array<{
@@ -55,11 +56,11 @@ export async function fetchRevisionMetadata(
     'items(kind,mediaLink,metadata,name,size,updated),kind,prefixes,nextPageToken'
   );
 
-  const response = await fetch(url.toString());
+  const response = await fetchHttp(url.toString());
 
   if (!response.ok) {
     throw new Error(
-      `Failed to fetch metadata for revision ${revision}: ${response.statusText} (${response.status})`
+      `Failed to fetch metadata for revision ${revision}: HTTP ${response.status}`
     );
   }
 
@@ -77,10 +78,10 @@ export async function downloadWithProgress(
   outputPath: string,
   onProgress?: (progress: DownloadProgress) => void
 ): Promise<void> {
-  const response = await fetch(url);
+  const response = await fetchHttp(url);
 
   if (!response.ok) {
-    throw new Error(`Failed to download: ${response.statusText}`);
+    throw new Error(`Failed to download: HTTP ${response.status}`);
   }
 
   const totalSize = parseInt(response.headers.get('content-length') || '0', 10);
@@ -153,10 +154,10 @@ export async function retryFetch<T>(
 export async function streamDownload(
   url: string
 ): Promise<ReadableStream<Uint8Array> | null> {
-  const response = await fetch(url);
+  const response = await fetchHttp(url);
 
   if (!response.ok) {
-    throw new Error(`Failed to download: ${response.statusText}`);
+    throw new Error(`Failed to download: HTTP ${response.status}`);
   }
 
   return response.body;

@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer as createProxy } from 'node:http';
+import { createServer as createOrigin } from 'node:https';
+import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const project = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const work = await mkdtemp(join(tmpdir(), 'chvm-packed-proxy-'));
+const servers = [];
+const sockets = new Set();
+const version = [{ version: '123.0.0.1', channel: 'Stable', chromium_main_branch_position: 123 }];
+const targetHost = 'raw.githubusercontent.com';
+const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  !/^(?:https?_proxy|all_proxy|no_proxy|node_(?:options|use_env_proxy|extra_ca_certs|tls_reject_unauthorized))$/i.test(key)
+));
+
+function track(socket) {
+  sockets.add(socket);
+  socket.once('close', () => sockets.delete(socket));
+}
+
+async function listen(server) {
+  servers.push(server);
+  server.on('connection', track);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return server.address().port;
+}
+
+try {
+  const [pack] = JSON.parse(execFileSync('npm', [
+    'pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', work,
+  ], { cwd: project, encoding: 'utf8' }));
+  execFileSync('npm', [
+    'install', '--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--prefix', work,
+    join(work, pack.filename),
+  ], { cwd: work, stdio: 'pipe' });
+
+  const cert = join(work, 'fixture.pem');
+  const key = join(work, 'fixture.key');
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+    '-subj', `/CN=${targetHost}`, '-addext', `subjectAltName=DNS:${targetHost}`,
+    '-keyout', key, '-out', cert,
+  ], { stdio: 'pipe' });
+  const preload = join(work, 'block-public-dns.cjs');
+  // Misrouting must not contact GitHub or any other public host in this test.
+  await writeFile(preload, `
+    const dns = require('node:dns');
+    const { isIP } = require('node:net');
+    const lookup = dns.lookup;
+    dns.lookup = (name, ...args) => {
+      if (name === 'localhost' || isIP(name)) return lookup(name, ...args);
+      const callback = args.at(-1);
+      queueMicrotask(() => callback(new Error('Public DNS disabled in loopback fixture')));
+    };
+  `);
+  const home = join(work, 'home');
+  const requested = [];
+  const received = [];
+  const auth = 'Basic ' + Buffer.from('fixture-user:fixture-pass').toString('base64');
+  const originPort = await listen(createOrigin({ cert: await readFile(cert), key: await readFile(key) },
+    (req, res) => {
+      received.push({ url: req.url, cache: req.headers['cache-control'], auth: req.headers['proxy-authorization'] });
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(version));
+    }));
+  const proxy = createProxy((_req, res) => res.writeHead(405).end());
+  proxy.on('connect', (req, socket, initial) => {
+    requested.push({ authority: req.url, auth: req.headers['proxy-authorization'] });
+    if (req.url !== `${targetHost}:443` || req.headers['proxy-authorization'] !== auth) {
+      socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+      return;
+    }
+    const upstream = connect({ host: '127.0.0.1', port: originPort });
+    track(upstream);
+    upstream.once('error', () => socket.destroy());
+    socket.once('error', () => upstream.destroy());
+    upstream.once('connect', () => {
+      socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (initial.length) upstream.write(initial);
+      upstream.pipe(socket).pipe(upstream);
+    });
+  });
+  const proxyPort = await listen(proxy);
+  const cli = join(work, 'node_modules', '.bin', 'chvm');
+  const env = {
+    ...cleanEnv,
+    ALL_PROXY: `http://fixture-user:fixture-pass@127.0.0.1:${proxyPort}`,
+    CHVM_HOME: home,
+    NODE_OPTIONS: `--require="${preload}"`,
+    NO_COLOR: '1',
+  };
+  const run = (extraEnv = {}) => promisify(execFile)(cli, ['update', '--force'], {
+    cwd: work, env: { ...env, ...extraEnv }, timeout: 10_000,
+  });
+  // Confirm that the self-signed origin is rejected without the fixture CA.
+  await assert.rejects(run(), error =>
+    error.code === 1 && /through the configured proxy failed/.test(error.stderr) &&
+    !/fixture-user|fixture-pass/.test(error.stderr)
+  );
+  assert.equal(received.length, 0);
+  await run({ NODE_EXTRA_CA_CERTS: cert });
+  assert.deepEqual(requested.at(-1), { authority: `${targetHost}:443`, auth });
+  assert.equal(received.length, 1);
+  assert.match(received[0].url, /^\/amirkabiri\/chvm\/.*\/manifest\//);
+  assert.equal(received[0].cache, 'no-cache');
+  assert.equal(received[0].auth, undefined);
+  assert.deepEqual(JSON.parse(await readFile(join(home, 'available.json'), 'utf8')), version);
+  console.log(`Packed chvm used ALL_PROXY with normal TLS validation (Node ${process.version}).`);
+} finally {
+  for (const socket of sockets) socket.destroy();
+  await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
+  await rm(work, { force: true, recursive: true });
+}
