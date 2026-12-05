@@ -1,0 +1,42 @@
+import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { readdirSync } from 'node:fs';
+import { createTestDir, cleanupTestDir } from '../helpers/test-utils.js';
+import { runBuiltCli } from '../helpers/run-built-cli.js';
+
+describe('detect (bundled CLI)', () => {
+  let home: string;
+  beforeEach(() => { home = createTestDir(); });
+  afterEach(() => cleanupTestDir(home));
+
+  it('documents read-only host scope and JSON output', () => {
+    const result = runBuiltCli(['detect', '--help'], home);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toContain('Windows x64');
+    expect(result.stdout).toContain('macOS ARM64');
+    expect(result.stdout).toContain('--json');
+    expect(result.stdout).toContain('have not been launched');
+    expect(readdirSync(home)).toEqual([]);
+  });
+
+  // Do not inspect runner applications in the ordinary cross-platform suite.
+  // Native positive checks use the separately guarded discovery workflow.
+  if (!((process.platform === 'win32' && process.arch === 'x64') ||
+        (process.platform === 'darwin' && process.arch === 'arm64'))) {
+    it('reports an unsupported host as an empty, successful inventory', () => {
+      const result = runBuiltCli(['detect', '--json'], home);
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe('');
+      expect(JSON.parse(result.stdout)).toEqual({
+        schemaVersion: 1,
+        kind: 'system-browser-discovery',
+        hostSupported: false,
+        target: {
+          platform: process.platform, arch: process.arch, osRelease: expect.any(String),
+        },
+        observations: [],
+      });
+      expect(readdirSync(home)).toEqual([]);
+    });
+  }
+});

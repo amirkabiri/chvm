@@ -1,3 +1,9 @@
+## [1.6.0](https://github.com/amirkabiri/chvm/compare/v1.5.3...v1.6.0) (2026-12-05)
+
+### ✨ Features
+
+* report preinstalled Edge and Safari without launching them ([#58](https://github.com/amirkabiri/chvm/issues/58)) ([5a0ce67](https://github.com/amirkabiri/chvm/commit/5a0ce675e21ecafe00b2278edd8326f4d797fcb8))
+
 ## [1.5.3](https://github.com/amirkabiri/chvm/compare/v1.5.2...v1.5.3) (2026-12-05)
 
 ### 📚 Documentation
