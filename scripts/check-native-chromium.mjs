@@ -248,7 +248,7 @@ async function smoke(packageDir, scratch) {
   assert.equal(manifest.name, 'chvm');
   assert.match(manifest.bin?.chvm ?? '', /^(?:\.\/)?dist\/cli\.cjs$/);
   const bin = resolve(packageDir, manifest.bin.chvm);
-  const chvmHome = await mkdtemp(join(scratch, 'browser-home-'));
+  const chvmHome = await mkdtemp(join(scratch, 'browser home with spaces-'));
   const run = (...args) => execFileSync(process.execPath, [bin, ...args], {
     encoding: 'utf8',
     timeout: 360_000,
@@ -267,7 +267,17 @@ async function smoke(packageDir, scratch) {
 
   const installed = JSON.parse(run('ls', '--json')).installed[catalogVersion];
   assert.equal(installed?.revision, revision);
-  const executable = await realpath(join(installed.path, ...target.executable));
+  const independentlyLocated = await realpath(join(installed.path, ...target.executable));
+  const executableOutput = run('which', revision);
+  assert.equal(executableOutput, independentlyLocated + '\n');
+  const executable = executableOutput.slice(0, -1);
+  assert.deepEqual(JSON.parse(run('which', catalogVersion, '--json')), {
+    schemaVersion: 1,
+    provider: 'chromium-snapshot',
+    versionLabel: catalogVersion,
+    revision,
+    executablePath: independentlyLocated,
+  });
   const installations = await realpath(join(chvmHome, 'installs'));
   const fromInstall = relative(installations, executable);
   assert.ok(fromInstall && fromInstall !== '..' && !fromInstall.startsWith('..' + sep) && !isAbsolute(fromInstall),
@@ -275,7 +285,7 @@ async function smoke(packageDir, scratch) {
   const executableArch = await executableArchitectures(executable);
   assert.ok(executableArch.includes(process.arch), 'Downloaded executable has no matching native slice');
   const profile = await mkdtemp(join(scratch, 'isolated-profile-'));
-  console.log('Packaged CLI installed the browser. Launching with a disposable profile and local-only fixture.');
+  console.log('Packaged CLI which returned the independently verified executable. Launching with a disposable profile and local-only fixture.');
   const observed = await observeBrowser(executable, profile, target);
   const evidence = { host, packageVersion: manifest.version, revision, catalogVersion, asset: target.asset,
     executableArch, observed };
@@ -289,6 +299,7 @@ async function smoke(packageDir, scratch) {
       '- Browser-reported full version: ' + observed.fullVersion,
       '- Browser-reported architecture: ' + observed.hints.architecture + '/' + observed.hints.bitness,
       '- Executable architectures: ' + executableArch.join(', '),
+      '- Exact path from chvm which: passed',
       '- Loopback HTML/JS/layout: passed',
       '',
     ].join('\n'));
