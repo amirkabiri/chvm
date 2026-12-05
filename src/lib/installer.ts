@@ -124,7 +124,7 @@ export async function atomicInstall(
 
 export async function verifyAppBundle(
   appPath: string,
-  { requireFullBrowser = false } = {}
+  { requireFullBrowser = false, repairMacExecutableMode = false } = {}
 ): Promise<boolean> {
   const candidates = isMacOSArm()
     ? [join(appPath, 'Contents', 'MacOS', 'Chromium')]
@@ -138,7 +138,13 @@ export async function verifyAppBundle(
 
   for (const executable of candidates) {
     try {
-      if (!(await fs.lstat(executable)).isFile()) continue;
+      const stats = await fs.lstat(executable);
+      if (!stats.isFile()) continue;
+      if (isMacOSArm() && repairMacExecutableMode && !(stats.mode & 0o100)) {
+        // Some snapshots omit the executable bit. Repair only the actual
+        // staged Chromium file, not other files or links in the app bundle.
+        await fs.chmod(executable, (stats.mode & 0o777) | 0o100);
+      }
       await fs.access(executable, constants.X_OK);
       return true;
     } catch {
