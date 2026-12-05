@@ -3,8 +3,7 @@
  */
 
 import chalk from 'chalk';
-import { exec, spawn } from 'child_process';
-import { promisify } from 'util';
+import { exec } from 'child_process';
 import fs from 'fs/promises';
 import { existsSync } from 'fs';
 import { join } from 'path';
@@ -15,11 +14,10 @@ import {
   readAvailableVersions,
   readInstalledVersions,
 } from '../lib/storage.js';
-import { resolveVersion } from '../lib/mapping.js';
+import { prepareVersionToOpen } from '../lib/prepare-open.js';
+import { installChromium } from './install.js';
 import { resolveWindowsAppPath } from '../lib/installer.js';
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
-
-const execAsync = promisify(exec);
 
 export interface OpenCommandOptions {
   disableCors?: boolean;
@@ -34,43 +32,15 @@ export async function openCommand(
     await ensureChvmDir(chvmHome);
 
     const installed = await readInstalledVersions(chvmHome);
-    const available = await readAvailableVersions(chvmHome);
-
-    let versionToOpen: { version: string; path: string } | null = null;
-
-    // Try to find in installed (check both version and revision)
-    if (installed[version]) {
-      versionToOpen = { version, ...installed[version] };
-    } else {
-      // Try to resolve and install
-      const resolved = resolveVersion(version, available);
-      if (!resolved) {
-        throw new Error(
-          `Version "${version}" not found. Run "chvm ls" to see available versions.`
-        );
+    const versionToOpen = await prepareVersionToOpen(
+      version,
+      installed,
+      () => readAvailableVersions(chvmHome),
+      async exactVersion => {
+        console.log(chalk.blue(`${exactVersion} not installed. Installing...`));
+        return installChromium(exactVersion, {});
       }
-
-      const revision = String(resolved.chromium_main_branch_position!);
-      const installKey = resolved.version;
-
-      if (!installed[installKey]) {
-        console.log(
-          chalk.blue(`${resolved.version} not installed. Installing...`)
-        );
-        // Use revision for install if no version
-        await execAsync(`node ${process.argv[1]} install ${revision}`);
-
-        // Reload installed versions
-        const reloaded = await readInstalledVersions(chvmHome);
-        versionToOpen = { version: installKey, ...reloaded[installKey] };
-      } else {
-        versionToOpen = { version: installKey, ...installed[installKey] };
-      }
-    }
-
-    if (!versionToOpen) {
-      throw new Error('Failed to prepare version for opening');
-    }
+    );
 
     if (options.disableCors) {
       console.log(
