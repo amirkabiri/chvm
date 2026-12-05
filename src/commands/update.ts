@@ -6,8 +6,10 @@ import chalk from 'chalk';
 import ora from 'ora';
 import { Command } from 'commander';
 import { getChvmHome, ensureChvmDir } from '../lib/storage.js';
-import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'path';
+
+const MANIFEST_TTL_MS = 60 * 60 * 1000;
 
 type ManifestPlatform =
   | 'android'
@@ -69,6 +71,20 @@ function isManifest(data: unknown): data is unknown[] {
   );
 }
 
+async function freshManifestLength(path: string): Promise<number | undefined> {
+  try {
+    const file = await stat(path);
+    const ageMs = Date.now() - file.mtimeMs;
+    if (!file.isFile() || ageMs < 0 || ageMs >= MANIFEST_TTL_MS) return;
+
+    const data: unknown = JSON.parse(await readFile(path, 'utf8'));
+    return isManifest(data) ? data.length : undefined;
+  } catch {
+    // An absent or unreadable cache must not prevent a refresh.
+    return undefined;
+  }
+}
+
 async function replaceManifest(
   chvmHome: string,
   data: unknown[]
@@ -94,11 +110,22 @@ export async function updateCommand(
     const chvmHome = getChvmHome();
     await ensureChvmDir(chvmHome);
 
+    if (!options.force) {
+      const length = await freshManifestLength(join(chvmHome, 'available.json'));
+      if (length !== undefined) {
+        console.log(
+          chalk.green(`Using cached list (${length} versions). Use --force to refresh.`)
+        );
+        return;
+      }
+    }
+
     const spinner = ora('Fetching available Chromium versions...').start();
 
     try {
       const response = await fetch(
-        `https://raw.githubusercontent.com/amirkabiri/chvm/refs/heads/main/public/manifest/${getManifestPlatform()}.json`
+        `https://raw.githubusercontent.com/amirkabiri/chvm/refs/heads/main/public/manifest/${getManifestPlatform()}.json`,
+        { cache: options.force ? 'no-store' : 'default' }
       );
 
       if (!response.ok) {
