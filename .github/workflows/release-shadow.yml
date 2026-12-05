@@ -141,6 +141,6 @@ jobs:
           test "$PLAN_RESULT" = success
           case "$OUTCOME:$SMOKE_RESULT" in
             candidate:success) echo 'The staged archive passed all three installer checks.' ;;
-            none:skipped) echo 'No candidate; no archive or package was published.' ;;
+            none:skipped) echo 'Staging found no candidate and produced no archive. This workflow cannot publish.' ;;
             *) printf 'Unexpected staging status: %s:%s\n' "$OUTCOME" "$SMOKE_RESULT" >&2; exit 1 ;;
           esac
