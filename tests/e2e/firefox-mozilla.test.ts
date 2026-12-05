@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runBuiltCli } from '../helpers/run-built-cli.js';
@@ -85,6 +85,16 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
     expect(result.stderr).toContain('Unsafe Mozilla Firefox storage directory');
     expect(existsSync(requests)).toBe(false);
     expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
+  (supported ? it : it.skip)('rejects shared writable storage before touching the network', () => {
+    mkdirSync(home);
+    chmodSync(home, 0o777);
+    const result = offlineInstall('wrong-digest');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Unsafe Mozilla Firefox storage directory');
+    expect(existsSync(requests)).toBe(false);
+    expect(readdirSync(home)).toEqual([]);
   });
 
   it('never resolves latest or touches storage for a non-exact selector', () => {
