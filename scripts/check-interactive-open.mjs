@@ -52,21 +52,30 @@ function runWinProbe(executable, terminalCommand) {
   }).trim();
 }
 
-function visibleWindowCount(executable, profile) {
+const probeSource = [
+  'import CoreGraphics',
+  'import Foundation',
+  'let pids = Set(CommandLine.arguments.dropFirst().compactMap { Int($0) })',
+  'let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []',
+  'let count = windows.filter { window in',
+  '  guard let owner = window[kCGWindowOwnerPID as String] as? NSNumber,',
+  '        pids.contains(owner.intValue),',
+  '        (window[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,',
+  '        let bounds = window[kCGWindowBounds as String] as? [String: Any],',
+  '        let width = bounds["Width"] as? NSNumber,',
+  '        let height = bounds["Height"] as? NSNumber else { return false }',
+  '  return width.doubleValue > 100 && height.doubleValue > 100',
+  '}.count',
+  'print(count)',
+].join('\n');
+
+function visibleWindowCount(executable, profile, macProbe) {
   if (windows) {
     return Number(runWinProbe(executable, '@($owned | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }).Count'));
   }
   const pids = ownedMacPids(executable, profile);
   if (!pids.length) return 0;
-  const script = [
-    "ObjC.import('CoreGraphics');",
-    'function run(argv) {',
-    '  const windows = ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(17, 0));',
-    '  const owned = windows.filter(w => argv.indexOf(String(w.kCGWindowOwnerPID)) !== -1);',
-    '  return String(owned.filter(w => w.kCGWindowLayer === 0 && w.kCGWindowBounds.Width > 100 && w.kCGWindowBounds.Height > 100).length);',
-    '}',
-  ].join('\n');
-  return Number(execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script, ...pids.map(String)], {
+  return Number(execFileSync(macProbe, pids.map(String), {
     encoding: 'utf8', timeout: 5000,
   }).trim());
 }
@@ -152,6 +161,14 @@ try {
   // Remove only this private test's cached manifest to exercise the offline installed path.
   await rm(join(home, 'available.json'));
 
+  let macProbe;
+  if (mac) {
+    // Use the typed CoreGraphics API instead of interpreting a bridged CFArray.
+    const source = join(scratch, 'visible-window.swift');
+    macProbe = join(scratch, 'visible-window');
+    await writeFile(source, probeSource);
+    await call('/usr/bin/swiftc', [source, '-o', macProbe], { timeout: 60_000 });
+  }
   const proxyPort = await listen(denyProxy);
   const pagePort = await listen(web);
   const expectedArgs = mac
@@ -209,9 +226,10 @@ try {
   assert.equal(rendered.hints.bitness, '64');
   assert.equal(rendered.hints.fullVersionList.find(entry => entry.brand === 'Chromium')?.version, browserVersion);
 
+  console.log('Interactive Chromium returned the expected browser version, architecture and loopback layout.');
   let visible = 0;
   for (let attempt = 0; attempt < 10 && !visible; attempt++) {
-    visible = visibleWindowCount(executable, profile);
+    visible = visibleWindowCount(executable, profile, macProbe);
     if (!visible) await delay(500);
   }
   assert.ok(visible > 0, 'Fixture rendered but no visible window was confirmed for the managed browser.');
