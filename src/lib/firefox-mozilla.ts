@@ -242,7 +242,7 @@ async function extractVerifiedArchive(archive: string, payload: string): Promise
 
   await gnuTar([
     '--extract', '--xz', '--file=' + archive, '--directory=' + payload,
-    '--no-same-owner', '--no-same-permissions', '--no-overwrite-dir', '--keep-old-files',
+    '--no-same-owner', '--no-same-permissions', '--keep-old-files',
     '--no-acls', '--no-selinux', '--no-xattrs',
   ], 'extract');
 
