@@ -8,7 +8,8 @@ export type SystemBrowserProvider = 'edge-system' | 'safari-system' | 'safari-tp
 type BinaryArch = 'arm64' | 'x64';
 type Reason = 'path-unreadable' | 'metadata-unavailable' | 'identity-unverified' |
   'architecture-unverified' | 'signature-unverified' | 'metadata-command-failed' |
-  'version-read-failed' | 'signature-command-failed' | 'publisher-unverified';
+  'version-read-failed' | 'signature-command-failed' | 'publisher-unverified' |
+  'signature-module-unavailable' | 'signature-path-unavailable';
 
 export type SystemBrowserObservation =
   | { provider: SystemBrowserProvider; state: 'not-found' }
@@ -166,9 +167,17 @@ try {
   $fileVersion = '{0}.{1}.{2}.{3}' -f $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart
 } catch { Write-Output '{"failed":"version"}'; exit 0 }
 try {
-  $sig = Get-AuthenticodeSignature -LiteralPath $target -ErrorAction Stop
+  Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
+} catch { Write-Output '{"failed":"module"}'; exit 0 }
+try {
+  $sig = Microsoft.PowerShell.Security\\Get-AuthenticodeSignature -LiteralPath $target -ErrorAction Stop
   $subject = if ($null -ne $sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }
-} catch { Write-Output '{"failed":"signature"}'; exit 0 }
+} catch {
+  if ($_.CategoryInfo.Category -eq [System.Management.Automation.ErrorCategory]::ObjectNotFound) {
+    Write-Output '{"failed":"path"}'
+  } else { Write-Output '{"failed":"signature"}' }
+  exit 0
+}
 @{ product = $info.ProductName; version = $productVersion; build = $fileVersion; status = [string]$sig.Status; subject = $subject } | ConvertTo-Json -Compress`,
   'utf16le',
 ).toString('base64');
@@ -200,6 +209,8 @@ async function probeEdge(io: BrowserDiscoveryIO, host: DiscoveryHost): Promise<S
     }
     const info = parseObject(stdout);
     if (info.failed === 'version') return 'version-read-failed';
+    if (info.failed === 'module') return 'signature-module-unavailable';
+    if (info.failed === 'path') return 'signature-path-unavailable';
     if (info.failed === 'signature') return 'signature-command-failed';
     if (info.status !== 'Valid') return 'signature-unverified';
     if (info.subject !== microsoftSubject) return 'publisher-unverified';
