@@ -8,6 +8,8 @@ on:
     paths:
       - '.github/workflows/cli-checks.yml'
       - '.github/workflows/release.yml'
+      - '.releaserc.json'
+      - 'scripts/release/**'
 
 permissions: {}
 
@@ -16,6 +18,31 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/cli-checks.yml
+
+  rehearsal:
+    name: Rehearse versioned npm artifact
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - run: npm install --global npm@11.6.2
+      - run: pnpm install --frozen-lockfile
+      - name: Rehearse with no registry writes or Git tag
+        run: |
+          npm version 0.0.0-rehearsal --no-git-tag-version --ignore-scripts
+          node scripts/release/rehearse-npm-artifact.mjs
 
   release:
     name: Release
@@ -53,9 +80,6 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-
-      - name: Build
-        run: pnpm run build
 
       - name: Release
         env:

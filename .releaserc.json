@@ -45,7 +45,8 @@
         "changelogFile": "CHANGELOG.md"
       }
     ],
-    ["@semantic-release/npm"],
+    ["@semantic-release/npm", { "npmPublish": false }],
+    ["./scripts/release/npm-artifact.mjs"],
     [
       "@semantic-release/github",
       {
