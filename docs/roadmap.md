@@ -2,7 +2,7 @@
 
 ## Product direction evidence
 
-- [Who needs chvm and the four-week adoption test](user-needs-and-growth.md)
+- [Who needs chvm and the adoption test](user-needs-and-growth.md)
 - [Practices from successful GitHub projects](github-project-benchmark.md)
 - [Browser tooling and competitor benchmark](competitor-benchmark.md)
 
