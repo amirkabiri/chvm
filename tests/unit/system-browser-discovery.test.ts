@@ -68,7 +68,7 @@ function fixtures({
 
 const edgeVersion = {
   product: 'Microsoft Edge', version: '158.0.4370.61', build: '158.0.4370.61',
-  signer: 'Microsoft Corporation', status: 'Valid',
+  subject: 'CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US', status: 'Valid',
 };
 
 function appleInfo(id: string, file: string) {
@@ -107,7 +107,7 @@ describe('system browser discovery (offline fixtures)', () => {
 
   it('fails closed on a mismatched signer or product', async () => {
     for (const [changes, reason] of [
-      [{ signer: 'Other Publisher' }, 'signature-unverified'],
+      [{ subject: 'CN=Other Publisher, O=Other Publisher' }, 'signature-unverified'],
       [{ status: 'HashMismatch' }, 'signature-unverified'],
       [{ product: 'Other Product' }, 'identity-unverified'],
       [{ version: 'offline' }, 'metadata-unavailable'],
