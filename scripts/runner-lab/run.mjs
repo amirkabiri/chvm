@@ -87,7 +87,14 @@ try {
       'node_modules/cypress/bin/cypress', 'run', '--e2e', '--headless', '--browser', binary,
     ], {
       stdio: 'inherit',
-      env: { ...process.env, LAB_CHROME: binary, LAB_ORIGIN: base, LAB_CHROME_VERSION: version },
+      env: {
+        ...process.env,
+        LAB_CHROME: binary,
+        LAB_ORIGIN: base,
+        LAB_CHROME_VERSION: version,
+        DEBUG: 'cypress:server:browsers:chrome,cypress:server:browsers:browser-cri-client,cypress:launcher:browsers',
+        CYPRESS_BROWSER_CONNECT_TIMEOUT: '25000',
+      },
     });
     const [status] = await once(child, 'exit');
     assert.equal(status, 0, 'Cypress smoke failed');
