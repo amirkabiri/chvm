@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 export type SystemBrowserProvider = 'edge-system' | 'safari-system' | 'safari-tp';
 type BinaryArch = 'arm64' | 'x64';
 type Reason = 'path-unreadable' | 'metadata-unavailable' | 'identity-unverified' |
-  'architecture-unverified' | 'signature-unverified' | 'metadata-command-failed';
+  'architecture-unverified' | 'signature-unverified' | 'metadata-command-failed' | 'version-read-failed';
 
 export type SystemBrowserObservation =
   | { provider: SystemBrowserProvider; state: 'not-found' }
@@ -156,15 +156,18 @@ async function examine(
 // The candidate path is data in the child environment, not PowerShell source.
 const edgeMetadata = Buffer.from(
   `$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding
 $target = $env:CHVM_SYSTEM_PROBE_TARGET
-$info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($target)
-$productVersion = '{0}.{1}.{2}.{3}' -f $info.ProductMajorPart, $info.ProductMinorPart, $info.ProductBuildPart, $info.ProductPrivatePart
-$fileVersion = '{0}.{1}.{2}.{3}' -f $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart
-$sig = Get-AuthenticodeSignature -LiteralPath $target
-$signer = if ($null -ne $sig.SignerCertificate) {
-  $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
-} else { '' }
+try {
+  $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($target)
+  $productVersion = '{0}.{1}.{2}.{3}' -f $info.ProductMajorPart, $info.ProductMinorPart, $info.ProductBuildPart, $info.ProductPrivatePart
+  $fileVersion = '{0}.{1}.{2}.{3}' -f $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart
+} catch { Write-Output '{"failed":"version"}'; exit 0 }
+try {
+  $sig = Get-AuthenticodeSignature -LiteralPath $target
+  $signer = if ($null -ne $sig.SignerCertificate) {
+    $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+  } else { '' }
+} catch { Write-Output '{"failed":"signature"}'; exit 0 }
 @{ product = $info.ProductName; version = $productVersion; build = $fileVersion; status = [string]$sig.Status; signer = $signer } | ConvertTo-Json -Compress`,
   'utf16le',
 ).toString('base64');
@@ -195,6 +198,8 @@ async function probeEdge(io: BrowserDiscoveryIO, host: DiscoveryHost): Promise<S
       return 'metadata-command-failed';
     }
     const info = parseObject(stdout);
+    if (info.failed === 'version') return 'version-read-failed';
+    if (info.failed === 'signature') return 'signature-unverified';
     if (info.status !== 'Valid' || info.signer !== 'Microsoft Corporation') return 'signature-unverified';
     if (info.product !== 'Microsoft Edge') return 'identity-unverified';
     if (!numericVersion(info.version) || !numericVersion(info.build) ||
