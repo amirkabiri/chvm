@@ -94,7 +94,11 @@ describe('system browser discovery (offline fixtures)', () => {
       binaries: { [edge]: pe() },
       invoke: async () => JSON.stringify(edgeVersion),
     });
-    const host = { ...winHost, env: { ...winHost.env, PSModulePath: 'C:\\untrusted-modules' } };
+    const host = { ...winHost, env: {
+      ...winHost.env, TEMP: 'C:\\Users\\runner\\AppData\\Local\\Temp',
+      PSModulePath: 'C:\\untrusted-modules', COR_ENABLE_PROFILING: '1',
+      PSExecutionPolicyPreference: 'AllSigned',
+    } };
     expect((await discoverSystemBrowsers(host, io)).observations).toEqual([{
       provider: 'edge-system', state: 'found', path: edge, version: '158.0.4370.61',
       build: '158.0.4370.61', artifactArchitectures: ['x64'],
@@ -105,10 +109,15 @@ describe('system browser discovery (offline fixtures)', () => {
     expect(commands[0].argv).toContain('-NonInteractive');
     expect(commands[0].argv).not.toContain(edge);
     expect(commands[0].env).toEqual({
+      TEMP: 'C:\\Users\\runner\\AppData\\Local\\Temp',
       SystemRoot: 'C:\\Windows',
       windir: 'C:\\Windows',
+      SystemDrive: 'C:',
+      ComSpec: 'C:\\Windows\\System32\\cmd.exe',
+      OS: 'Windows_NT',
       PATH: 'C:\\Windows\\System32',
       PSModulePath: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules',
+      PSExecutionPolicyPreference: 'AllSigned',
       CHVM_SYSTEM_PROBE_TARGET: edge,
     });
   });
