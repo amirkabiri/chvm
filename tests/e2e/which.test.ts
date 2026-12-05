@@ -119,8 +119,8 @@ describe('chvm which (bundled CLI, offline)', () => {
     expect(result.stderr).toContain('support only macOS Apple Silicon and Windows x64');
   });
 
-  it('rejects a different provider instead of substituting Chromium', () => {
-    const result = runBuiltCli(['which', revisionA, '--provider', 'chrome-for-testing'], home);
+  it('rejects an unknown provider instead of substituting Chromium', () => {
+    const result = runBuiltCli(['which', revisionA, '--provider', 'unknown-provider'], home);
     expect(result.status).toBe(1);
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('Unsupported provider');
