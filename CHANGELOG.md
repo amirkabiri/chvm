@@ -1,3 +1,9 @@
+## [1.7.1](https://github.com/amirkabiri/chvm/compare/v1.7.0...v1.7.1) (2026-12-05)
+
+### 📚 Documentation
+
+* document released Firefox and system-browser commands ([#61](https://github.com/amirkabiri/chvm/issues/61)) ([6384a3f](https://github.com/amirkabiri/chvm/commit/6384a3fefb63921a32f66be2552cfdc0a06d9b78))
+
 ## [1.7.0](https://github.com/amirkabiri/chvm/compare/v1.6.0...v1.7.0) (2026-12-05)
 
 ### ✨ Features
