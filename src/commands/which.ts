@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { findInstalledExecutable, snapshotProvider } from '../lib/installed-executable.js';
 import { chromeForTestingProvider, findChromeForTesting } from '../lib/chrome-for-testing.js';
+import { firefoxMozillaProvider, findFirefoxMozilla } from '../lib/firefox-mozilla.js';
 import { getChvmHome, readInstalledVersions } from '../lib/storage.js';
 
 interface WhichOptions {
@@ -13,7 +14,7 @@ export function registerWhichCommand(program: Command): void {
     .command('which <version>')
     .description('Print the executable path of an exact installed browser')
     .option('--json', 'Print a schemaVersion 1 JSON object')
-    .option('--provider <name>', 'Browser provider (chromium-snapshot or chrome-for-testing)', snapshotProvider)
+    .option('--provider <name>', 'Browser provider (chromium-snapshot, chrome-for-testing, or firefox-mozilla)', snapshotProvider)
     .action(async (version: string, options: WhichOptions) => {
       try {
         const home = getChvmHome();
@@ -22,8 +23,13 @@ export function registerWhichCommand(program: Command): void {
           console.log(options.json ? JSON.stringify(result) : result.executablePath);
           return;
         }
+        if (options.provider === firefoxMozillaProvider) {
+          const result = await findFirefoxMozilla(version, home);
+          console.log(options.json ? JSON.stringify(result) : result.executablePath);
+          return;
+        }
         if (options.provider !== snapshotProvider) {
-          throw new Error('Unsupported provider. Use chromium-snapshot or chrome-for-testing.');
+          throw new Error('Unsupported provider. Use chromium-snapshot, chrome-for-testing, or firefox-mozilla.');
         }
         const installed = await readInstalledVersions(home).catch(() => {
           throw new Error('Could not read the installed Chromium registry.');

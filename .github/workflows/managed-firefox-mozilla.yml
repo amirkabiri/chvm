@@ -1,0 +1,99 @@
+name: Managed Firefox Mozilla smoke
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/managed-firefox-mozilla.yml'
+      - 'src/lib/firefox-mozilla.ts'
+      - 'src/lib/http-transport.ts'
+      - 'src/commands/install.ts'
+      - 'src/commands/which.ts'
+      - 'tests/smoke/firefox_linux_loopback.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: managed-firefox-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  firefox:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    name: Managed Firefox ESR 140.0 via the packed CLI (Ubuntu 22.04 x64)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Install runtime and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libgtk-3-0 libdbus-glib-1-2 libasound2 python3-pil xz-utils
+      - name: Pack, install, and locate the verified Mozilla build
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          test "$(uname -m)" = x86_64
+          lab="$(mktemp -d "$RUNNER_TEMP/chvm-managed-firefox.XXXXXXXX")"
+          echo "FX_LAB=$lab" >> "$GITHUB_ENV"
+          install -d "$lab/consumer"
+          npm pack --offline --ignore-scripts --pack-destination "$lab"
+          packages=("$lab"/chvm-*.tgz)
+          test "${#packages[@]}" = 1
+          npm install --offline --ignore-scripts --no-audit --no-fund --no-save \
+            --no-package-lock --prefix "$lab/consumer" "${packages[0]}"
+          export CHVM_HOME="$lab/home with spaces"
+          cli="$lab/consumer/node_modules/.bin/chvm"
+          if "$cli" which latest --provider firefox-mozilla; then exit 1; fi
+          test ! -e "$CHVM_HOME"
+          if "$cli" install 140.0esr --provider firefox-mozilla --no-cache; then exit 1; fi
+          test ! -e "$CHVM_HOME"
+          "$cli" install 140.0esr --provider firefox-mozilla
+          browser="$("$cli" which 140.0esr --provider firefox-mozilla)"
+          test "$browser" = "$CHVM_HOME/providers/firefox-mozilla/linux64/140.0esr/firefox/firefox"
+          test ! -e "$CHVM_HOME/installed.json"
+          test ! -e "$CHVM_HOME/available.json"
+          test ! -e "$CHVM_HOME/installs"
+          test ! -e "$CHVM_HOME/providers/chrome-for-testing"
+          "$cli" which 140.0esr --provider firefox-mozilla --json | python3 -c '
+          import json, sys
+          obj = json.load(sys.stdin)
+          assert obj == {"schemaVersion": 1, "provider": "firefox-mozilla", "versionLabel": "140.0esr",
+                         "buildId": "20250617121454", "executablePath": sys.argv[1]}
+          ' "$browser"
+          echo "FX_BROWSER=$browser" >> "$GITHUB_ENV"
+          echo "FX_CHVM_HOME=$CHVM_HOME" >> "$GITHUB_ENV"
+      - name: Independently verify the pinned Mozilla input for the test record
+        run: |
+          archive="$FX_LAB/firefox-140.0esr.tar.xz"
+          curl --proto '=https' --fail --silent --show-error --retry 2 --max-time 180 \
+            --output "$archive" 'https://archive.mozilla.org/pub/firefox/releases/140.0esr/linux-x86_64/en-US/firefox-140.0esr.tar.xz'
+          printf '%s  %s\n' '275b6a15b61553469d18cf5ec9d3571e2e82c1e661702a83a695f13b94d80543' "$archive" | sha256sum --check --strict
+      - name: Reuse the installed build offline and render with Firefox sandbox intact
+        shell: bash
+        run: |
+          sudo unshare --net -- /bin/bash -ceu '
+            ip link set lo up
+            runuser -u "$1" -- env -i HOME="$2" PATH="$3:/usr/bin:/bin" LANG=C.UTF-8 CHVM_HOME="$4" \
+              "$5" install 140.0esr --provider firefox-mozilla --quiet
+            exec runuser -u "$1" -- env -i HOME="$2" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+              /usr/bin/python3 "$6" "$7" "$8" --managed-by-chvm
+          ' sh "$(id -un)" "$HOME" "$(dirname "$(command -v node)")" "$FX_CHVM_HOME" \
+            "$FX_LAB/consumer/node_modules/.bin/chvm" "$GITHUB_WORKSPACE/tests/smoke/firefox_linux_loopback.py" \
+            "$FX_BROWSER" "$FX_LAB/firefox-140.0esr.tar.xz"
