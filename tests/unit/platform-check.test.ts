@@ -1,81 +1,48 @@
-import { describe, it, expect } from '@jest/globals';
+import { afterEach, describe, expect, it } from '@jest/globals';
+import {
+  getChromiumPlatformPrefix,
+  getPlatformInfo,
+  isMacOSArm,
+  isWindows,
+} from '../../src/lib/platform-check.js';
 
-describe('Unit: platform-check module', () => {
-  describe('checkPlatform', () => {
-    it('should not throw on macOS ARM', async () => {
-      const { checkPlatform } = await import('../../src/lib/platform-check.js');
+interface Target {
+  platform: NodeJS.Platform;
+  arch: NodeJS.Architecture;
+  prefix: 'Mac_Arm' | 'Win_x64' | null;
+}
 
-      // If running on actual macOS ARM, should not throw
-      if (process.platform === 'darwin' && process.arch === 'arm64') {
-        expect(() => checkPlatform()).not.toThrow();
-      }
-    });
+const targets: Target[] = [
+  { platform: 'darwin', arch: 'arm64', prefix: 'Mac_Arm' },
+  { platform: 'win32', arch: 'x64', prefix: 'Win_x64' },
+  { platform: 'darwin', arch: 'x64', prefix: null },
+  { platform: 'win32', arch: 'arm64', prefix: null },
+  { platform: 'win32', arch: 'ia32', prefix: null },
+  { platform: 'linux', arch: 'x64', prefix: null },
+  { platform: 'linux', arch: 'arm64', prefix: null },
+];
 
-    it('should throw on non-macOS platforms', async () => {
-      const { checkPlatform } = await import('../../src/lib/platform-check.js');
-
-      // If not on macOS ARM, should throw
-      if (process.platform !== 'darwin' || process.arch !== 'arm64') {
-        expect(() => checkPlatform()).toThrow(/macOS.*ARM|Apple Silicon/i);
-      }
-    });
-
-    it('should provide helpful error message', async () => {
-      const { checkPlatform } = await import('../../src/lib/platform-check.js');
-
-      if (process.platform !== 'darwin' || process.arch !== 'arm64') {
-        try {
-          checkPlatform();
-          expect(true).toBe(false); // Should not reach here
-        } catch (error) {
-          expect((error as Error).message).toMatch(/macOS/i);
-          expect((error as Error).message).toMatch(/ARM|Apple Silicon/i);
-        }
-      }
-    });
+describe('managed Chromium snapshot targets (simulated platform values)', () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  const originalArch = Object.getOwnPropertyDescriptor(process, 'arch')!;
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', originalPlatform);
+    Object.defineProperty(process, 'arch', originalArch);
   });
 
-  describe('getPlatformInfo', () => {
-    it('should return current platform information', async () => {
-      const { getPlatformInfo } = await import(
-        '../../src/lib/platform-check.js'
-      );
+  it.each(targets)('reports managed support and snapshot prefix for $platform/$arch', ({
+    platform, arch, prefix,
+  }) => {
+    Object.defineProperty(process, 'platform', { ...originalPlatform, value: platform });
+    Object.defineProperty(process, 'arch', { ...originalArch, value: arch });
 
-      const info = getPlatformInfo();
-
-      expect(info).toHaveProperty('platform');
-      expect(info).toHaveProperty('arch');
-      expect(info).toHaveProperty('isSupported');
-
-      expect(typeof info.platform).toBe('string');
-      expect(typeof info.arch).toBe('string');
-      expect(typeof info.isSupported).toBe('boolean');
-    });
-
-    it('should mark macOS ARM as supported', async () => {
-      const { getPlatformInfo } = await import(
-        '../../src/lib/platform-check.js'
-      );
-
-      const info = getPlatformInfo();
-
-      if (info.platform === 'darwin' && info.arch === 'arm64') {
-        expect(info.isSupported).toBe(true);
-      } else {
-        expect(info.isSupported).toBe(false);
-      }
-    });
-  });
-
-  describe('isMacOSArm', () => {
-    it('should correctly identify macOS ARM', async () => {
-      const { isMacOSArm } = await import('../../src/lib/platform-check.js');
-
-      const result = isMacOSArm();
-
-      const expected =
-        process.platform === 'darwin' && process.arch === 'arm64';
-      expect(result).toBe(expected);
-    });
+    expect(getPlatformInfo()).toEqual({ platform, arch, isSupported: prefix !== null });
+    expect(isMacOSArm()).toBe(prefix === 'Mac_Arm');
+    expect(isWindows()).toBe(prefix === 'Win_x64');
+    if (prefix) {
+      expect(getChromiumPlatformPrefix()).toBe(prefix);
+    } else {
+      expect(() => getChromiumPlatformPrefix()).toThrow(`Unsupported platform: ${platform} ${arch}`);
+    }
   });
 });
