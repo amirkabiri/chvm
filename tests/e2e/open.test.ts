@@ -97,7 +97,7 @@ describe('chvm open (bundled CLI, offline)', () => {
   const macArm = process.platform === 'darwin' && process.arch === 'arm64';
   const winX64 = process.platform === 'win32' && process.arch === 'x64';
 
-  (macArm || winX64 ? it : it.skip)('passes a space-containing profile as one literal native argument', () => {
+  (macArm || winX64 ? it : it.skip)('passes literal native arguments and propagates a launch error', () => {
     const spacedHome = join(home, 'home with spaces');
     const app = join(spacedHome, 'installs', macArm ? 'Chromium Test.app' : 'Chrome Test');
     const executable = macArm ? join(app, 'Contents', 'MacOS', 'Chromium') : join(app, 'chrome.exe');
@@ -113,21 +113,26 @@ describe('chvm open (bundled CLI, offline)', () => {
       "const { EventEmitter } = require('node:events');",
       "const record = (kind, file, args, options) => fs.writeFileSync(process.env.CHVM_TEST_LAUNCH_JSON,",
       "  JSON.stringify({ kind, file, args, options }));",
+      "const failure = process.env.CHVM_TEST_LAUNCH_FAIL === '1' ? new Error('controlled launch failure') : null;",
       "child.execFile = (file, args, options, callback) => {",
-      "  record('execFile', file, args, options); queueMicrotask(() => callback(null));",
+      "  record('execFile', file, args, options); queueMicrotask(() => callback(failure));",
       "};",
       "child.spawn = (file, args, options) => {",
       "  record('spawn', file, args, options); const result = new EventEmitter();",
-      "  result.unref = () => {}; queueMicrotask(() => result.emit('spawn')); return result;",
+      "  result.unref = () => {}; queueMicrotask(() => failure ? result.emit('error', failure) : result.emit('spawn')); return result;",
       "};",
       "child.exec = () => { throw new Error('must not start a shell'); };",
     ].join('\n'));
     const cli = fileURLToPath(new URL('../../dist/cli.cjs', import.meta.url));
-    const result = spawnSync(process.execPath, ['--require', preload, cli, 'open', String(oldRevision)], {
+    const runLaunch = (fail = false) => spawnSync(process.execPath, ['--require', preload, cli, 'open', String(oldRevision)], {
       encoding: 'utf8',
-      env: { ...process.env, CHVM_HOME: spacedHome, CHVM_TEST_LAUNCH_JSON: capturedPath, NO_COLOR: '1' },
+      env: {
+        ...process.env, CHVM_HOME: spacedHome, CHVM_TEST_LAUNCH_JSON: capturedPath,
+        CHVM_TEST_LAUNCH_FAIL: fail ? '1' : '0', NO_COLOR: '1',
+      },
       timeout: 10_000,
     });
+    const result = runLaunch();
     if (result.error) throw result.error;
     const profile = '--user-data-dir=' + join(spacedHome, 'profiles', version);
     expect(result.status).toBe(0);
@@ -144,5 +149,11 @@ describe('chvm open (bundled CLI, offline)', () => {
       args: [profile],
       options: { detached: true, shell: false, stdio: 'ignore' },
     });
+
+    const failure = runLaunch(true);
+    if (failure.error) throw failure.error;
+    expect(failure.status).toBe(1);
+    expect(failure.stderr).toContain('Error: controlled launch failure');
+    expect(failure.stderr.match(/Error:/g)).toHaveLength(1);
   });
 });
