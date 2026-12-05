@@ -16,7 +16,7 @@ describe('chvm help (bundled CLI)', () => {
       expect(result.status).toBe(0);
       expect(result.stderr).toBe('');
       expect(result.stdout).toContain('Usage: chvm');
-      for (const command of ['ls', 'update', 'install', 'open', 'uninstall']) {
+      for (const command of ['ls', 'update', 'install', 'open', 'uninstall', 'which']) {
         expect(result.stdout).toContain(command);
       }
     }
