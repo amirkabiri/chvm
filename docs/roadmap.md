@@ -32,7 +32,7 @@ Gate releases on deterministic checks and an installed tarball smoke test. Keep 
 
 ## Adoption
 
-Publish an old-browser performance debugging example, a support matrix backed by real tests, a contribution guide, and useful release notes. Measure legitimate npm downloads and GitHub interest; prioritize onboarding and install success over raw stars.
+Follow the [adoption roadmap](adoption-roadmap.md) for work order, activation and repeat-use targets, and stop rules. Prioritize reproducible install and test success over raw stars. Keep product experiments grounded in public or opt-in, sanitized evidence.
 
 ## Prioritized execution
 
