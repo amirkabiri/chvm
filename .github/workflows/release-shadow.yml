@@ -1,14 +1,16 @@
 name: Real-history exact release shadow
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    paths:
-      - '.github/workflows/release-shadow.yml'
-      - 'scripts/release/plan-real-artifact.mjs'
-      - 'scripts/release/accept-prepared-candidate.mjs'
-      - 'scripts/release/release-freshness*.mjs'
+  workflow_call:
+    outputs:
+      outcome:
+        value: ${{ jobs.plan.outputs.outcome }}
+      version:
+        value: ${{ jobs.plan.outputs.version }}
+      integrity:
+        value: ${{ jobs.plan.outputs.integrity }}
+      artifact_id:
+        value: ${{ jobs.plan.outputs.artifact_id }}
   workflow_dispatch:
     inputs:
       history_mode:
@@ -32,6 +34,7 @@ jobs:
       outcome: ${{ steps.shadow.outputs.outcome }}
       version: ${{ steps.shadow.outputs.version }}
       integrity: ${{ steps.shadow.outputs.integrity }}
+      artifact_id: ${{ steps.bundle.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,6 +76,7 @@ jobs:
           case "$kind" in
             candidate)
               test -s "$output/release-candidate.tgz"
+              test -s "$output/release-freshness.json"
               test "$(jq -er .sourceSha "$output/descriptor.json")" = "$source"
               printf 'version=%s\nintegrity=%s\n' \
                 "$(jq -er .version "$output/descriptor.json")" \
@@ -82,12 +86,14 @@ jobs:
               test "$synthetic" = false
               test ! -e "$output/release-candidate.tgz"
               test ! -e "$output/descriptor.json"
+              test ! -e "$output/release-freshness.json"
               echo "No release candidate from actual main history at $source."
               ;;
             *) printf 'Unexpected plan outcome: %s\n' "$kind" >&2; exit 1;;
           esac
           printf 'outcome=%s\n' "$kind" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
+        id: bundle
         if: steps.shadow.outputs.outcome == 'candidate'
         with:
           name: shadow-release-candidate
@@ -114,7 +120,7 @@ jobs:
       - run: npm install --global npm@11.6.2
       - uses: actions/download-artifact@v4
         with:
-          name: shadow-release-candidate
+          artifact-ids: ${{ needs.plan.outputs.artifact_id }}
           path: ${{ runner.temp }}/release-shadow
       - name: Smoke-test the exact real-history candidate offline
         shell: pwsh
