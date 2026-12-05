@@ -193,7 +193,7 @@ async function observeBrowser(executable, profile, target) {
       '--no-first-run',
       '--no-default-browser-check',
       '--proxy-server=http://127.0.0.1:' + proxyPort,
-      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
       'http://127.0.0.1:' + pagePort + '/fixture/' + nonce,
     ], {
       detached: process.platform !== 'win32',
