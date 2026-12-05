@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 export type SystemBrowserProvider = 'edge-system' | 'safari-system' | 'safari-tp';
 type BinaryArch = 'arm64' | 'x64';
 type Reason = 'path-unreadable' | 'metadata-unavailable' | 'identity-unverified' |
-  'architecture-unverified' | 'signature-unverified';
+  'architecture-unverified' | 'signature-unverified' | 'metadata-command-failed';
 
 export type SystemBrowserObservation =
   | { provider: SystemBrowserProvider; state: 'not-found' }
@@ -159,11 +159,13 @@ const edgeMetadata = Buffer.from(
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding
 $target = $env:CHVM_SYSTEM_PROBE_TARGET
 $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($target)
+$productVersion = '{0}.{1}.{2}.{3}' -f $info.ProductMajorPart, $info.ProductMinorPart, $info.ProductBuildPart, $info.ProductPrivatePart
+$fileVersion = '{0}.{1}.{2}.{3}' -f $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart
 $sig = Get-AuthenticodeSignature -LiteralPath $target
 $signer = if ($null -ne $sig.SignerCertificate) {
   $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
 } else { '' }
-@{ product = $info.ProductName; version = $info.ProductVersion; build = $info.FileVersion; status = [string]$sig.Status; signer = $signer } | ConvertTo-Json -Compress`,
+@{ product = $info.ProductName; version = $productVersion; build = $fileVersion; status = [string]$sig.Status; signer = $signer } | ConvertTo-Json -Compress`,
   'utf16le',
 ).toString('base64');
 
@@ -182,14 +184,21 @@ async function probeEdge(io: BrowserDiscoveryIO, host: DiscoveryHost): Promise<S
   return examine(io, 'edge-system', candidates, async path => {
     if (!windowsFixedRoot(path)) return 'path-unreadable';
     if (!await peX64(io, path)) return 'architecture-unverified';
-    const info = parseObject(await io.run(
-      powershell,
-      ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', edgeMetadata],
-      { ...host.env, CHVM_SYSTEM_PROBE_TARGET: path },
-    ));
+    let stdout: string;
+    try {
+      stdout = await io.run(
+        powershell,
+        ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', edgeMetadata],
+        { ...host.env, CHVM_SYSTEM_PROBE_TARGET: path },
+      );
+    } catch {
+      return 'metadata-command-failed';
+    }
+    const info = parseObject(stdout);
     if (info.status !== 'Valid' || info.signer !== 'Microsoft Corporation') return 'signature-unverified';
     if (info.product !== 'Microsoft Edge') return 'identity-unverified';
-    if (!numericVersion(info.version) || !numericVersion(info.build)) return 'metadata-unavailable';
+    if (!numericVersion(info.version) || !numericVersion(info.build) ||
+        info.version === '0.0.0.0' || info.build === '0.0.0.0') return 'metadata-unavailable';
     return { path, version: info.version, build: info.build, artifactArchitectures: ['x64'] };
   });
 }
