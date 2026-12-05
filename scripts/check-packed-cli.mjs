@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const script = fileURLToPath(import.meta.url);
 const repo = fileURLToPath(new URL('../', import.meta.url));
+const args = process.argv.slice(2);
 const scratch = mkdtempSync(join(tmpdir(), 'chvm-packed-'));
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
 const parse = output => JSON.parse(output.trim());
@@ -30,48 +32,85 @@ try {
       },
     });
 
-  const source = readJson(join(repo, 'package.json'));
-  const packed = parse(npm(['pack', '--ignore-scripts', '--json', '--pack-destination', scratch], repo));
-  assert.equal(packed.length, 1);
-  const [tarball] = packed;
-  assert.equal(tarball.name, 'chvm');
-  assert.equal(tarball.version, source.version);
-  assert.equal(tarball.filename, `chvm-${source.version}.tgz`);
-  const tarballPath = join(scratch, tarball.filename);
-  const digest = createHash('sha512').update(readFileSync(tarballPath)).digest('base64');
-  assert.equal(tarball.integrity, `sha512-${digest}`, 'Package bytes do not match npm pack integrity');
-  const required = ['package.json', 'dist/cli.cjs', 'README.md', 'CHANGELOG.md'];
-  const allowed = new Set([...required, 'LICENSE', 'LICENSE.md', 'LICENSE.txt']);
-  const members = tarball.files.map(file => file.path);
-  for (const file of required) assert.ok(members.includes(file), `Missing package file: ${file}`);
-  for (const file of members) assert.ok(allowed.has(file), `Unexpected package file: ${file}`);
+  if (args.length === 0) {
+    // Presubmit builds an artifact once, then exercises the same path as release CI.
+    const source = readJson(join(repo, 'package.json'));
+    const packed = parse(npm(['pack', '--offline', '--ignore-scripts', '--json',
+      '--pack-destination', scratch], repo));
+    assert.equal(packed.length, 1);
+    const [candidate] = packed;
+    assert.equal(candidate.name, 'chvm');
+    assert.equal(candidate.version, source.version);
+    assert.equal(candidate.filename, `chvm-${source.version}.tgz`);
 
-  for (const label of ['consumer', 'consumer with spaces']) {
-    const consumer = join(scratch, label);
-    mkdirSync(consumer);
-    writeFileSync(join(consumer, 'package.json'), JSON.stringify({ private: true }));
-    npm(
-      ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund',
-        '--no-save', '--no-package-lock', tarballPath],
-      consumer
+    const supplied = join(scratch, 'release candidate.tgz');
+    copyFileSync(join(scratch, candidate.filename), supplied);
+    const runVerifier = integrity => execFileSync(
+      process.execPath, [script, supplied, source.version, integrity],
+      { cwd: scratch, encoding: 'utf8', timeout: 120_000 }
     );
+    const changed = join(scratch, 'changed candidate.tgz');
+    copyFileSync(supplied, changed);
+    appendFileSync(changed, ' changed');
+    const negative = spawnSync(process.execPath,
+      [script, changed, source.version, candidate.integrity],
+      { cwd: scratch, encoding: 'utf8', timeout: 120_000 }
+    );
+    assert.ifError(negative.error);
+    assert.equal(negative.status, 1, 'Verifier must reject modified package bytes');
+    assert.match(negative.stderr, /Candidate SHA-512 does not match/);
+    console.log('Rejected a release candidate with a mismatched SHA-512.');
+    process.stdout.write(runVerifier(candidate.integrity));
+  } else {
+    assert.equal(args.length, 3,
+      'Usage: npm run test:pack -- <tarball> <expected version> <sha512 integrity>');
+    const [path, expectedVersion, expectedIntegrity] = args;
+    const tarballPath = resolve(path);
+    const digest = createHash('sha512').update(readFileSync(tarballPath)).digest('base64');
+    assert.equal(`sha512-${digest}`, expectedIntegrity,
+      'Candidate SHA-512 does not match the expected release artifact');
 
-    const installed = join(consumer, 'node_modules', 'chvm');
-    const manifest = readJson(join(installed, 'package.json'));
-    assert.equal(manifest.name, 'chvm');
-    assert.equal(manifest.version, source.version);
-    assert.ok(['dist/cli.cjs', './dist/cli.cjs'].includes(manifest.bin?.chvm), 'Unexpected chvm bin target');
-    assert.ok(existsSync(join(installed, 'dist', 'cli.cjs')), 'Missing installed CLI');
-    const shim = process.platform === 'win32' ? 'chvm.cmd' : 'chvm';
-    assert.ok(existsSync(join(consumer, 'node_modules', '.bin', shim)), 'Missing npm bin shim');
+    // Inspect the supplied file without packing a source tree or running scripts.
+    const packed = parse(npm(['pack', '--dry-run', '--offline', '--ignore-scripts',
+      '--json', tarballPath], scratch));
+    assert.equal(packed.length, 1);
+    const [tarball] = packed;
+    assert.equal(tarball.name, 'chvm');
+    assert.equal(tarball.version, expectedVersion);
+    assert.equal(tarball.integrity, expectedIntegrity, 'npm inspected different tarball bytes');
+    const required = ['package.json', 'dist/cli.cjs', 'README.md', 'CHANGELOG.md'];
+    const allowed = new Set([...required, 'LICENSE', 'LICENSE.md', 'LICENSE.txt']);
+    const members = tarball.files.map(file => file.path);
+    for (const file of required) assert.ok(members.includes(file), `Missing package file: ${file}`);
+    for (const file of members) assert.ok(allowed.has(file), `Unexpected package file: ${file}`);
 
-    const home = join(consumer, 'isolated browser home');
-    const run = (...args) =>
-      npm(['exec', '--offline', '--yes=false', '--', 'chvm', ...args], consumer, { CHVM_HOME: home });
-    assert.equal(run('--version').trim(), source.version);
-    assert.match(run('--help'), /Usage: chvm/);
-    assert.deepEqual(parse(run('ls', '--json')), { available: [], installed: {} });
-    console.log(`Verified installed chvm@${source.version} in ${label}`);
+    for (const label of ['consumer', 'consumer with spaces']) {
+      const consumer = join(scratch, label);
+      mkdirSync(consumer);
+      writeFileSync(join(consumer, 'package.json'), JSON.stringify({ private: true }));
+      npm(
+        ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund',
+          '--no-save', '--no-package-lock', tarballPath],
+        consumer
+      );
+
+      const installed = join(consumer, 'node_modules', 'chvm');
+      const manifest = readJson(join(installed, 'package.json'));
+      assert.equal(manifest.name, 'chvm');
+      assert.equal(manifest.version, expectedVersion);
+      assert.ok(['dist/cli.cjs', './dist/cli.cjs'].includes(manifest.bin?.chvm), 'Unexpected chvm bin target');
+      assert.ok(existsSync(join(installed, 'dist', 'cli.cjs')), 'Missing installed CLI');
+      const shim = process.platform === 'win32' ? 'chvm.cmd' : 'chvm';
+      assert.ok(existsSync(join(consumer, 'node_modules', '.bin', shim)), 'Missing npm bin shim');
+
+      const home = join(consumer, 'isolated browser home');
+      const run = (...args) =>
+        npm(['exec', '--offline', '--yes=false', '--', 'chvm', ...args], consumer, { CHVM_HOME: home });
+      assert.equal(run('--version').trim(), expectedVersion);
+      assert.match(run('--help'), /Usage: chvm/);
+      assert.deepEqual(parse(run('ls', '--json')), { available: [], installed: {} });
+      console.log(`Verified installed chvm@${expectedVersion} in ${label}`);
+    }
   }
 } finally {
   rmSync(scratch, { recursive: true, force: true });
