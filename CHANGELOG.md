@@ -1,3 +1,9 @@
+## [1.3.0](https://github.com/amirkabiri/chvm/compare/v1.2.5...v1.3.0) (2026-12-05)
+
+### ✨ Features
+
+* respect proxy settings for chvm HTTP requests ([#26](https://github.com/amirkabiri/chvm/issues/26)) ([5faefaa](https://github.com/amirkabiri/chvm/commit/5faefaa39b1f914a9abfb5cdada79c344cd61ff3)), closes [#20](https://github.com/amirkabiri/chvm/issues/20)
+
 ## [1.2.5](https://github.com/amirkabiri/chvm/compare/v1.2.4...v1.2.5) (2026-12-05)
 
 ### 📚 Documentation
