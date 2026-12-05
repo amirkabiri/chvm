@@ -1,367 +1,182 @@
-import { describe, it, expect } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import {
+  compareVersions,
+  fetchRevisions,
+  fetchVersionMapping,
+  mergeRevisionsWithVersions,
+  resolveVersion,
+  type Revision,
+  type VersionMapping,
+} from '../../src/lib/mapping.js';
+import type { Version } from '../../src/manifest/shared/types.js';
 
-describe('Unit: mapping module', () => {
-  describe('fetchRevisions', () => {
-    it('should fetch revisions from Google Storage API', async () => {
-      const { fetchRevisions } = await import('../../src/lib/mapping.js');
+const snapshotEndpoint = 'https://snapshots.example.test/objects';
+const releasesEndpoint = 'https://releases.example.test/fetch_releases';
 
-      // This is a real API call - in production we might want to mock this
-      // For now, we test that it returns the expected structure
-      const revisions = await fetchRevisions({ limit: 5 });
+function version(
+  label: string,
+  milestone: number,
+  revision: Version['chromium_main_branch_position']
+): Version {
+  return {
+    version: label,
+    milestone,
+    chromium_main_branch_position: revision,
+    channel: 'Stable',
+    platform: 'Mac',
+    hashes: {
+      angle: '', chromium: '', devtools: '', pdfium: '',
+      skia: '', v8: '', webrtc: '',
+    },
+    previous_version: '',
+    time: 0,
+  };
+}
 
-      expect(Array.isArray(revisions)).toBe(true);
+describe('mapping provider adapters (mocked fetch, no network)', () => {
+  let fetchMock: jest.SpiedFunction<typeof fetch>;
 
-      if (revisions.length > 0) {
-        const revision = revisions[0];
-        expect(revision).toHaveProperty('revision');
-        expect(typeof revision.revision).toBe('string');
-      }
-    }, 30000); // 30s timeout for network
+  beforeEach(() => {
+    jest.replaceProperty(process, 'env', { ...process.env, no_proxy: '*' });
+    fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('Unexpected request in offline mapping test');
+    });
+  });
+  afterEach(() => { jest.restoreAllMocks(); });
 
-    it('should handle pagination with pageToken', async () => {
-      const { fetchRevisions } = await import('../../src/lib/mapping.js');
+  it('sends the Mac snapshot prefix and follows the page token until the limit is met', async () => {
+    fetchMock
+      .mockResolvedValueOnce(Response.json({
+        prefixes: ['Mac_Arm/1465705/', 'Mac_Arm/not-a-revision/'],
+        nextPageToken: 'next page/+',
+      }))
+      .mockResolvedValueOnce(Response.json({
+        prefixes: ['Mac_Arm/1465706/', 'Mac_Arm/1465707/'],
+        nextPageToken: 'unused',
+      }));
 
-      const result = await fetchRevisions({ limit: 5 });
+    await expect(fetchRevisions({ baseUrl: snapshotEndpoint, limit: 2 })).resolves.toEqual([
+      { revision: '1465705', platform: 'Mac_Arm' },
+      { revision: '1465706', platform: 'Mac_Arm' },
+    ]);
 
-      expect(result).toBeDefined();
-      // Should return array even if empty
-      expect(Array.isArray(result)).toBe(true);
-    }, 30000);
-
-    it('should handle network errors gracefully', async () => {
-      const { fetchRevisions } = await import('../../src/lib/mapping.js');
-
-      // Test with invalid base URL or bad network
-      await expect(
-        fetchRevisions({ baseUrl: 'http://invalid-domain-xyz-123.com' })
-      ).rejects.toThrow();
-    }, 30000);
+    const requests = fetchMock.mock.calls.map(([input]) => new URL(String(input)));
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(request.origin + request.pathname).toBe(snapshotEndpoint);
+      expect(request.searchParams.get('delimiter')).toBe('/');
+      expect(request.searchParams.get('prefix')).toBe('Mac_Arm/');
+    }
+    expect(requests[0].searchParams.has('pageToken')).toBe(false);
+    expect(requests[1].searchParams.get('pageToken')).toBe('next page/+');
   });
 
-  describe('fetchVersionMapping', () => {
-    it('should fetch version mappings from Chromium Dash', async () => {
-      const { fetchVersionMapping } = await import('../../src/lib/mapping.js');
-
-      const mappings = await fetchVersionMapping({
-        channel: 'Stable',
-        platform: 'Mac',
-        limit: 5,
-      });
-
-      expect(Array.isArray(mappings)).toBe(true);
-
-      if (mappings.length > 0) {
-        const mapping = mappings[0];
-        expect(mapping).toHaveProperty('version');
-        expect(mapping).toHaveProperty('chromium_main_branch_position');
-      }
-    }, 30000);
-
-    it('should support different channels', async () => {
-      const { fetchVersionMapping } = await import('../../src/lib/mapping.js');
-
-      const channels = ['Stable', 'Beta', 'Dev', 'Canary'];
-
-      for (const channel of channels) {
-        const mappings = await fetchVersionMapping({
-          channel,
-          platform: 'Mac',
-          limit: 2,
-        });
-
-        expect(Array.isArray(mappings)).toBe(true);
-      }
-    }, 60000);
-
-    it('should handle API errors gracefully', async () => {
-      const { fetchVersionMapping } = await import('../../src/lib/mapping.js');
-
-      await expect(
-        fetchVersionMapping({ baseUrl: 'http://invalid-domain-xyz-123.com' })
-      ).rejects.toThrow();
-    }, 30000);
+  it('returns no revisions for a successful page with no prefixes', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({}));
+    await expect(fetchRevisions({ baseUrl: snapshotEndpoint })).resolves.toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  describe('mergeRevisionsWithVersions', () => {
-    it('should merge revisions with version mappings', async () => {
-      const { mergeRevisionsWithVersions } = await import(
-        '../../src/lib/mapping.js'
-      );
+  it('surfaces an upstream snapshot error without another request', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await expect(fetchRevisions({ baseUrl: snapshotEndpoint })).rejects.toThrow(
+      'Failed to fetch revisions: HTTP 503'
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 
-      const revisions = [
-        { revision: '882387', platform: 'Mac_Arm' },
-        { revision: '911515', platform: 'Mac_Arm' },
-      ];
+  it('sends the selected release channel, platform, page size, and offset', async () => {
+    const payload: VersionMapping[] = [{
+      version: '138.0.7204.185',
+      channel: 'Beta',
+      platform: 'Windows',
+      chromium_main_branch_position: 1465706,
+    }];
+    fetchMock.mockResolvedValueOnce(Response.json(payload));
 
-      const versionMappings = [
-        {
-          version: '92.0.4515.159',
-          chromium_main_branch_position: 882387,
-          channel: 'Stable',
-          platform: 'Mac',
-        },
-        {
-          version: '93.0.4577.82',
-          chromium_main_branch_position: 911515,
-          channel: 'Stable',
-          platform: 'Mac',
-        },
-      ];
+    await expect(fetchVersionMapping({
+      baseUrl: releasesEndpoint,
+      channel: 'Beta',
+      platform: 'Windows',
+      limit: 5,
+      offset: 10,
+    })).resolves.toEqual(payload);
 
-      const merged = mergeRevisionsWithVersions(revisions, versionMappings);
-
-      expect(Array.isArray(merged)).toBe(true);
-      expect(merged.length).toBeGreaterThan(0);
-
-      const withVersion = merged.find(m => m.version);
-      expect(withVersion).toBeDefined();
-      expect(withVersion?.version).toMatch(/\d+\.\d+\.\d+/);
-    });
-
-    it('should handle revisions without version mappings', async () => {
-      const { mergeRevisionsWithVersions } = await import(
-        '../../src/lib/mapping.js'
-      );
-
-      const revisions = [{ revision: '999999', platform: 'Mac_Arm' }];
-
-      const versionMappings: Array<{
-        version: string;
-        chromium_main_branch_position: number;
-        channel: string;
-        platform: string;
-      }> = [];
-
-      const merged = mergeRevisionsWithVersions(revisions, versionMappings);
-
-      expect(merged.length).toBe(1);
-      expect(merged[0].revision).toBe('999999');
-      // Should still include revision even without version
-    });
-
-    it('should deduplicate entries', async () => {
-      const { mergeRevisionsWithVersions } = await import(
-        '../../src/lib/mapping.js'
-      );
-
-      const revisions = [
-        { revision: '882387', platform: 'Mac_Arm' },
-        { revision: '882387', platform: 'Mac_Arm' },
-      ];
-
-      const versionMappings = [
-        {
-          version: '92.0.4515.159',
-          chromium_main_branch_position: 882387,
-          channel: 'Stable',
-          platform: 'Mac',
-        },
-      ];
-
-      const merged = mergeRevisionsWithVersions(revisions, versionMappings);
-
-      // Should not have duplicates
-      const revisionCounts: Record<string, number> = merged.reduce(
-        (acc: Record<string, number>, item) => {
-          acc[item.revision] = (acc[item.revision] || 0) + 1;
-          return acc;
-        },
-        {}
-      );
-
-      expect(revisionCounts['882387']).toBeLessThanOrEqual(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const request = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(request.origin + request.pathname).toBe(releasesEndpoint);
+    expect(Object.fromEntries(request.searchParams)).toEqual({
+      channel: 'Beta',
+      platform: 'Windows',
+      num: '5',
+      offset: '10',
     });
   });
 
-  describe('resolveVersion', () => {
-    it('should resolve "latest" to highest version', async () => {
-      const { resolveVersion } = await import('../../src/lib/mapping.js');
-
-      const available = [
-        {
-          version: '92.0.4515.159',
-          revision: '882387',
-          channel: 'Stable',
-          platform: 'Mac_Arm',
-          hasVersion: true,
-        },
-        {
-          version: '93.0.4577.82',
-          revision: '911515',
-          channel: 'Stable',
-          platform: 'Mac_Arm',
-          hasVersion: true,
-        },
-        {
-          version: '91.0.4472.124',
-          revision: '870763',
-          channel: 'Stable',
-          platform: 'Mac_Arm',
-          hasVersion: true,
-        },
-      ];
-
-      const resolved = resolveVersion('latest', available);
-
-      expect(resolved).toBeDefined();
-      expect(resolved?.version).toBe('93.0.4577.82');
-    });
-
-    it('should resolve "oldest" to lowest version', async () => {
-      const { resolveVersion } = await import('../../src/lib/mapping.js');
-
-      const available = [
-        {
-          version: '92.0.4515.159',
-          revision: '882387',
-          channel: 'Stable',
-          platform: 'Mac_Arm',
-          hasVersion: true,
-        },
-        {
-          version: '93.0.4577.82',
-          revision: '911515',
-          channel: 'Stable',
-          platform: 'Mac_Arm',
-          hasVersion: true,
-        },
-        {
-          version: '91.0.4472.124',
-          revision: '870763',
-          channel: 'Stable',
-          platform: 'Mac_Arm',
-          hasVersion: true,
-        },
-      ];
-
-      const resolved = resolveVersion('oldest', available);
-
-      expect(resolved).toBeDefined();
-      expect(resolved?.version).toBe('91.0.4472.124');
-    });
-
-    it('should resolve exact version number', async () => {
-      const { resolveVersion } = await import('../../src/lib/mapping.js');
-
-      const available = [
-        {
-          version: '92.0.4515.159',
-          revision: '882387',
-          channel: 'Stable',
-          platform: 'Mac_Arm',
-          hasVersion: true,
-        },
-        {
-          version: '93.0.4577.82',
-          revision: '911515',
-          channel: 'Stable',
-          platform: 'Mac_Arm',
-          hasVersion: true,
-        },
-      ];
-
-      const resolved = resolveVersion('92.0.4515.159', available);
-
-      expect(resolved).toBeDefined();
-      expect(resolved?.version).toBe('92.0.4515.159');
-      expect(resolved?.revision).toBe('882387');
-    });
-
-    it('should resolve by revision number', async () => {
-      const { resolveVersion } = await import('../../src/lib/mapping.js');
-
-      const available = [
-        {
-          version: '92.0.4515.159',
-          revision: '882387',
-          channel: 'Stable',
-          platform: 'Mac_Arm',
-          hasVersion: true,
-        },
-        {
-          version: '93.0.4577.82',
-          revision: '911515',
-          channel: 'Stable',
-          platform: 'Mac_Arm',
-          hasVersion: true,
-        },
-      ];
-
-      const resolved = resolveVersion('882387', available);
-
-      expect(resolved).toBeDefined();
-      expect(resolved?.revision).toBe('882387');
-      expect(resolved?.version).toBe('92.0.4515.159');
-    });
-
-    it('should support partial version matching', async () => {
-      const { resolveVersion } = await import('../../src/lib/mapping.js');
-
-      const available = [
-        {
-          version: '92.0.4515.159',
-          revision: '882387',
-          channel: 'Stable',
-          platform: 'Mac_Arm',
-          hasVersion: true,
-        },
-        {
-          version: '93.0.4577.82',
-          revision: '911515',
-          channel: 'Stable',
-          platform: 'Mac_Arm',
-          hasVersion: true,
-        },
-      ];
-
-      const resolved = resolveVersion('92', available);
-
-      expect(resolved).toBeDefined();
-      expect(resolved?.version).toContain('92');
-    });
-
-    it('should return null for non-existent version', async () => {
-      const { resolveVersion } = await import('../../src/lib/mapping.js');
-
-      const available = [
-        {
-          version: '92.0.4515.159',
-          revision: '882387',
-          channel: 'Stable',
-          platform: 'Mac_Arm',
-          hasVersion: true,
-        },
-      ];
-
-      const resolved = resolveVersion('999.0.0.0', available);
-
-      expect(resolved).toBeNull();
-    });
+  it('returns no release mappings for a successful non-array response', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ releases: [] }));
+    await expect(fetchVersionMapping({ baseUrl: releasesEndpoint })).resolves.toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  describe('compareVersions', () => {
-    it('should compare version strings correctly', async () => {
-      const { compareVersions } = await import('../../src/lib/mapping.js');
+  it('surfaces an upstream release mapping error', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 429 }));
+    await expect(fetchVersionMapping({ baseUrl: releasesEndpoint })).rejects.toThrow(
+      'Failed to fetch version mapping: HTTP 429'
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
 
-      expect(compareVersions('92.0.4515.159', '93.0.4577.82')).toBeLessThan(0);
-      expect(compareVersions('93.0.4577.82', '92.0.4515.159')).toBeGreaterThan(
-        0
-      );
-      expect(compareVersions('92.0.4515.159', '92.0.4515.159')).toBe(0);
-    });
+describe('catalog mapping', () => {
+  const newest = version('139.0.7258.3', 139, 1478000);
+  const named = version('138.0.7204.185', 138, 1465706);
+  const patch = version('138.0.7204.10', 138, 1465705);
+  const oldest = version('137.0.7151.120', 137, null);
+  const catalog = [newest, named, patch, oldest];
 
-    it('should handle different version depths', async () => {
-      const { compareVersions } = await import('../../src/lib/mapping.js');
+  it('joins known branch positions and leaves unmatched snapshot entries out', () => {
+    const revisions: Revision[] = [
+      { revision: '1465706', platform: 'Mac_Arm' },
+      { revision: '1465705', platform: 'Mac_Arm' },
+    ];
+    const mappings: VersionMapping[] = [
+      { version: named.version, channel: 'Stable', platform: 'Mac', chromium_main_branch_position: 1465706 },
+      { version: '138.0.7204.50', channel: 'Beta', chromium_main_branch_position: 1465707 },
+    ];
 
-      expect(compareVersions('92.0', '92.0.0.1')).toBeLessThan(0);
-      expect(compareVersions('92.0.0.1', '92.0')).toBeGreaterThan(0);
-    });
+    expect(mergeRevisionsWithVersions(revisions, mappings)).toEqual([
+      { version: '138.0.7204.185', revision: '1465706', channel: 'Stable', platform: 'Mac_Arm', hasVersion: true },
+    ]);
+  });
 
-    it('should handle numeric comparison correctly', async () => {
-      const { compareVersions } = await import('../../src/lib/mapping.js');
+  it('resolves latest and oldest in a newest-first catalog', () => {
+    expect(resolveVersion('latest', catalog)).toBe(newest);
+    expect(resolveVersion('oldest', catalog)).toBe(oldest);
+  });
 
-      expect(compareVersions('9.0.0.0', '10.0.0.0')).toBeLessThan(0);
-      expect(compareVersions('100.0.0.0', '99.0.0.0')).toBeGreaterThan(0);
-    });
+  it('prefers the full version over a prefix match', () => {
+    expect(resolveVersion(patch.version, catalog)).toBe(patch);
+    expect(resolveVersion('138', catalog)).toBe(named);
+    expect(resolveVersion('138.0.7204', catalog)).toBe(named);
+  });
+
+  it('resolves a complete positive branch position, not its prefix', () => {
+    expect(resolveVersion('1465706', catalog)).toBe(named);
+    expect(resolveVersion('146570', catalog)).toBeNull();
+    expect(resolveVersion('0', catalog)).toBeNull();
+  });
+
+  it('returns no result for unknown selectors or an empty catalog', () => {
+    expect(resolveVersion('999.0.0.0', catalog)).toBeNull();
+    expect(resolveVersion('latest', [])).toBeNull();
+    expect(resolveVersion('oldest', [])).toBeNull();
+  });
+
+  it('compares numeric components rather than using lexicographic order', () => {
+    expect(compareVersions('9.0.0.0', '10.0.0.0')).toBeLessThan(0);
+    expect(compareVersions('138.0.7204.185', '138.0.7204.10')).toBeGreaterThan(0);
+    expect(compareVersions('138.0.7204.0', '138.0.7204')).toBe(0);
+    expect(compareVersions('138.0.7204', '138.0.7204.1')).toBeLessThan(0);
   });
 });
