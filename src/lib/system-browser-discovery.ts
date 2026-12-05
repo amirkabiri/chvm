@@ -65,6 +65,8 @@ const nativeMachCpu: Record<number, BinaryArch> = {
   0x01000007: 'x64',
   0x0100000c: 'arm64',
 };
+// The exact observed vendor leaf subject is deliberately narrow for this proof.
+const microsoftSubject = 'CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US';
 const versionPattern = /^\d+(?:\.\d+){0,7}$/;
 
 async function peX64(io: BrowserDiscoveryIO, path: string): Promise<boolean> {
@@ -164,11 +166,9 @@ try {
 } catch { Write-Output '{"failed":"version"}'; exit 0 }
 try {
   $sig = Get-AuthenticodeSignature -LiteralPath $target
-  $signer = if ($null -ne $sig.SignerCertificate) {
-    $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
-  } else { '' }
+  $subject = if ($null -ne $sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }
 } catch { Write-Output '{"failed":"signature"}'; exit 0 }
-@{ product = $info.ProductName; version = $productVersion; build = $fileVersion; status = [string]$sig.Status; signer = $signer } | ConvertTo-Json -Compress`,
+@{ product = $info.ProductName; version = $productVersion; build = $fileVersion; status = [string]$sig.Status; subject = $subject } | ConvertTo-Json -Compress`,
   'utf16le',
 ).toString('base64');
 
@@ -200,7 +200,7 @@ async function probeEdge(io: BrowserDiscoveryIO, host: DiscoveryHost): Promise<S
     const info = parseObject(stdout);
     if (info.failed === 'version') return 'version-read-failed';
     if (info.failed === 'signature') return 'signature-unverified';
-    if (info.status !== 'Valid' || info.signer !== 'Microsoft Corporation') return 'signature-unverified';
+    if (info.status !== 'Valid' || info.subject !== microsoftSubject) return 'signature-unverified';
     if (info.product !== 'Microsoft Edge') return 'identity-unverified';
     if (!numericVersion(info.version) || !numericVersion(info.build) ||
         info.version === '0.0.0.0' || info.build === '0.0.0.0') return 'metadata-unavailable';
