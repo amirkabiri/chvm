@@ -12,6 +12,7 @@ import {
   registerInstallCommand,
   registerOpenCommand,
   registerUninstallCommand,
+  registerWhichCommand,
 } from './commands/index.js';
 import packageJson from '../package.json';
 
@@ -38,6 +39,7 @@ registerUpdateCommand(program);
 registerInstallCommand(program);
 registerOpenCommand(program);
 registerUninstallCommand(program);
+registerWhichCommand(program);
 
 // Show help if no command provided
 if (process.argv.length === 2) {
