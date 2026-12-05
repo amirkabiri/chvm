@@ -1,0 +1,44 @@
+name: System browser discovery proof
+
+on:
+  pull_request:
+    paths:
+      - 'src/lib/system-browser-discovery.ts'
+      - 'tests/unit/system-browser-discovery.test.ts'
+      - 'tests/smoke/system-browser-discovery.ts'
+      - '.github/workflows/system-browser-discovery.yml'
+  push:
+    branches: [maint/system-browser-discovery]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  discovery:
+    name: Read-only discovery (${{ matrix.host }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            host: win32/x64
+          - runner: macos-15
+            host: darwin/arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc -p tsconfig.test.json --noEmit
+      - run: pnpm test --runInBand --runTestsByPath tests/unit/system-browser-discovery.test.ts
+      - name: Inspect preinstalled vendor metadata without starting a browser
+        run: pnpm exec tsx tests/smoke/system-browser-discovery.ts "${{ matrix.host }}"
