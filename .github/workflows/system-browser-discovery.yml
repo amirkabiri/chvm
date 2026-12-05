@@ -12,8 +12,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: system-browser-discovery-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   discovery:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     name: Read-only discovery (${{ matrix.host }})
     strategy:
       fail-fast: false
