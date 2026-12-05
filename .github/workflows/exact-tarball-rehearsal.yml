@@ -1,0 +1,88 @@
+name: Exact tarball matrix rehearsal
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/exact-tarball-rehearsal.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
+      integrity: ${{ steps.pack.outputs.integrity }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - run: npm install --global npm@11.6.2
+      - run: pnpm install --frozen-lockfile
+      - name: Prepare one post-version tarball
+        id: pack
+        run: |
+          npm version 0.0.0-rehearsal --no-git-tag-version --ignore-scripts
+          node --input-type=module <<'EOF'
+          import { appendFile, copyFile, mkdir, rm } from 'node:fs/promises';
+          import { join } from 'node:path';
+          import { prepareArtifact } from './scripts/release/npm-artifact.mjs';
+          const candidate = await prepareArtifact(process.cwd(), '0.0.0-rehearsal');
+          try {
+            const output = join(process.env.RUNNER_TEMP, 'exact-candidate');
+            await mkdir(output);
+            await copyFile(candidate.path, join(output, 'release-candidate.tgz'));
+            await appendFile(process.env.GITHUB_OUTPUT,
+              'version=' + candidate.version + '\n' +
+              'integrity=' + candidate.integrity + '\n');
+          } finally {
+            await rm(candidate.directory, { recursive: true, force: true });
+          }
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exact-release-candidate
+          path: ${{ runner.temp }}/exact-candidate/release-candidate.tgz
+          if-no-files-found: error
+          retention-days: 2
+
+  smoke:
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --global npm@11.6.2
+      - uses: actions/download-artifact@v4
+        with:
+          name: exact-release-candidate
+          path: ${{ runner.temp }}/exact-candidate
+      - name: Offline-install the same bytes, with no rebuild or publish
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: ${{ needs.pack.outputs.version }}
+          EXPECTED_INTEGRITY: ${{ needs.pack.outputs.integrity }}
+        run: |
+          $candidate = Join-Path $env:RUNNER_TEMP 'exact-candidate/release-candidate.tgz'
+          npm run test:pack -- $candidate $env:EXPECTED_VERSION $env:EXPECTED_INTEGRITY
+          if ($LASTEXITCODE -ne 0) { throw 'Exact release candidate smoke failed' }
