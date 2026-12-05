@@ -33,7 +33,7 @@ jobs:
       - run: pnpm build
       - run: npm run test:pack
       # This first offline lane does not claim browser runtime coverage.
-      - run: pnpm test --runInBand --runTestsByPath tests/e2e/update.test.ts tests/e2e/help.test.ts tests/e2e/ls.test.ts tests/unit/storage.test.ts tests/e2e/uninstall.test.ts tests/unit/prepare-open.test.ts tests/e2e/open.test.ts tests/unit/http-transport.test.ts
+      - run: pnpm test --runInBand --runTestsByPath tests/e2e/update.test.ts tests/e2e/help.test.ts tests/e2e/ls.test.ts tests/unit/storage.test.ts tests/e2e/uninstall.test.ts tests/unit/prepare-open.test.ts tests/e2e/open.test.ts tests/unit/http-transport.test.ts tests/e2e/which.test.ts
       - uses: actions/setup-node@v4
         if: runner.os == 'Linux'
         with:
