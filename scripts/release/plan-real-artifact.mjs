@@ -11,6 +11,7 @@ import semanticRelease from 'semantic-release';
 import { prepare as prepareChangelog } from '@semantic-release/changelog';
 import { prepare as prepareNpm } from '@semantic-release/npm';
 import { prepareArtifact, integrityFor } from './npm-artifact.mjs';
+import { captureReleaseFreshness, readReleaseRefs } from './release-freshness.mjs';
 import {
   acceptPreparedCandidate, describePreparedContext, materializeCandidateAssets,
 } from './accept-prepared-candidate.mjs';
@@ -169,6 +170,8 @@ try {
       descriptor: { ...descriptor, integrity: changedReadmeIntegrity },
     }), /README.md in archive does not match/);
     console.log('Pre-tag rehearsal accepted the prepared archive and rejected stale descriptors, changed notes, changed bytes and a different packaged README.');
+    const refs = captureReleaseFreshness(readReleaseRefs(work, mirror, localOnly), descriptor);
+    writeFileSync(join(output, 'release-freshness.json'), JSON.stringify(refs, null, 2) + '\n');
     writeFileSync(join(output, 'descriptor.json'), JSON.stringify(descriptor, null, 2) + '\n');
     outcome = { schemaVersion: 1, kind: 'candidate', sourceSha };
     console.log('Shadow plan produced ' + descriptor.version + ' and ' + descriptor.integrity);
