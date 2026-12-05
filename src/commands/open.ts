@@ -36,9 +36,9 @@ export async function openCommand(
       version,
       installed,
       () => readAvailableVersions(chvmHome),
-      async exactVersion => {
-        console.log(chalk.blue(`${exactVersion} not installed. Installing...`));
-        return installChromium(exactVersion, {});
+      async (selector, installOptions) => {
+        console.log(chalk.blue(`${selector} not installed. Installing...`));
+        return installChromium(selector, installOptions ?? {});
       }
     );
 

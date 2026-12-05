@@ -1,3 +1,14 @@
+## [1.4.3](https://github.com/amirkabiri/chvm/compare/v1.4.2...v1.4.3) (2026-12-05)
+
+### 🐛 Bug Fixes
+
+* preserve exact Chromium revisions through open ([#42](https://github.com/amirkabiri/chvm/issues/42)) ([516271a](https://github.com/amirkabiri/chvm/commit/516271a2a6f8ce09b6694c60c08050d9cdab9fc3)), closes [#31](https://github.com/amirkabiri/chvm/issues/31)
+
+### 👷 CI/CD
+
+* discover and type-check the entire offline test suite ([#39](https://github.com/amirkabiri/chvm/issues/39)) ([f7e6317](https://github.com/amirkabiri/chvm/commit/f7e63170d856fdb260455da5278f6570a107f170))
+* publish the verified versioned npm tarball by file path ([#41](https://github.com/amirkabiri/chvm/issues/41)) ([1c2b668](https://github.com/amirkabiri/chvm/commit/1c2b66899fed670367c7ed831e6bd00156a95f0d)), closes [#12](https://github.com/amirkabiri/chvm/issues/12)
+
 ## [1.4.2](https://github.com/amirkabiri/chvm/compare/v1.4.1...v1.4.2) (2026-12-05)
 
 ### 🐛 Bug Fixes
