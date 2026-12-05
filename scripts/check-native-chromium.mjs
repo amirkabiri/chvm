@@ -1,0 +1,274 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { appendFile, mkdtemp, open, readFile, realpath, rm } from 'node:fs/promises';
+import http from 'node:http';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const revision = '1465706';
+const catalogVersion = '138.0.7204.185';
+const targets = {
+  'darwin-arm64': {
+    runnerArch: 'ARM64', clientArch: 'arm',
+    asset: 'Mac_Arm/1465706/chrome-mac.zip',
+    executable: ['Contents', 'MacOS', 'Chromium'],
+  },
+  'win32-x64': {
+    runnerArch: 'X64', clientArch: 'x86',
+    asset: 'Win_x64/1465706/chrome-win.zip',
+    executable: ['chrome.exe'],
+  },
+};
+
+function fixture(nonce) {
+  return [
+    '<!doctype html><html lang="en"><meta charset="utf-8"><title>chvm smoke</title>',
+    '<style nonce="' + nonce + '">#probe { display: block; width: 120px; }</style>',
+    '<body><div id="probe"></div>',
+    '<script nonce="' + nonce + '">',
+    '(async () => {',
+    '  const probe = document.getElementById("probe");',
+    '  probe.textContent = "chvm native smoke rendered";',
+    '  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));',
+    '  const width = probe.getBoundingClientRect().width;',
+    '  try {',
+    '    const hints = await navigator.userAgentData.getHighEntropyValues(',
+    '      ["architecture", "bitness", "fullVersionList", "uaFullVersion", "wow64"]);',
+    '    await fetch("/evidence/' + nonce + '", { method: "POST",',
+    '      headers: { "Content-Type": "application/json" },',
+    '      body: JSON.stringify({ width, text: probe.textContent, hints, userAgent: navigator.userAgent }) });',
+    '  } catch (error) {',
+    '    await fetch("/evidence/' + nonce + '", { method: "POST",',
+    '      body: JSON.stringify({ error: String(error) }) });',
+    '  }',
+    '})();',
+    '</script></body></html>',
+  ].join('\n');
+}
+
+async function listen(server) {
+  await new Promise((accept, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', accept);
+  });
+  return server.address().port;
+}
+
+function childExited(child) {
+  return child.exitCode !== null || child.signalCode !== null;
+}
+
+async function stopBrowser(browser) {
+  if (!browser?.pid) return;
+  if (process.platform === 'win32') {
+    if (!childExited(browser)) {
+      const taskkill = join(process.env.SystemRoot, 'System32', 'taskkill.exe');
+      try {
+        execFileSync(taskkill, ['/PID', String(browser.pid), '/T', '/F'], {
+          timeout: 5_000, stdio: 'ignore', windowsHide: true,
+        });
+      } catch (error) {
+        if (!childExited(browser)) throw error;
+      }
+    }
+  } else {
+    try {
+      process.kill(-browser.pid, 'SIGKILL');
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error;
+    }
+  }
+  for (let i = 0; i < 20 && !childExited(browser); i++) await sleep(100);
+  assert.ok(childExited(browser), 'Chromium process did not exit after cleanup');
+}
+
+async function executableArchitectures(executable) {
+  if (process.platform === 'darwin') {
+    return execFileSync('/usr/bin/lipo', ['-archs', executable], {
+      encoding: 'utf8', timeout: 10_000,
+    }).trim().split(/\s+/);
+  }
+  const pe = await open(executable, 'r');
+  try {
+    const dos = Buffer.alloc(64);
+    const header = Buffer.alloc(6);
+    assert.equal((await pe.read(dos, 0, dos.length, 0)).bytesRead, dos.length);
+    assert.equal(dos.toString('ascii', 0, 2), 'MZ');
+    assert.equal((await pe.read(header, 0, header.length, dos.readUInt32LE(60))).bytesRead, header.length);
+    assert.equal(header.toString('hex', 0, 4), '50450000', 'Expected a PE executable');
+    assert.equal(header.readUInt16LE(4), 0x8664, 'PE machine must be AMD64');
+    return ['x64'];
+  } finally {
+    await pe.close();
+  }
+}
+
+function validateRender(result, target) {
+  assert.ok(!result.error, 'Fixture could not report browser metadata: ' + result.error);
+  assert.equal(result.text, 'chvm native smoke rendered');
+  assert.equal(result.width, 120, 'Browser must calculate the fixture layout');
+  assert.equal(result.hints?.architecture, target.clientArch, 'Unexpected browser-reported architecture');
+  assert.equal(result.hints?.bitness, '64', 'Browser must be 64-bit');
+  assert.notEqual(result.hints?.wow64, true, 'Browser is running under WOW64');
+  const fullVersion = result.hints.fullVersionList?.find(entry => entry.brand === 'Chromium')?.version
+    ?? result.hints.uaFullVersion;
+  assert.match(fullVersion ?? '', /^\d+\.\d+\.\d+\.\d+$/, 'Browser did not report a full version');
+  return { fullVersion, userAgent: result.userAgent, hints: result.hints, layoutWidth: result.width };
+}
+
+async function observeBrowser(executable, profile, target) {
+  const nonce = randomBytes(24).toString('hex');
+  // Reject all proxied traffic locally. Chromium's implicit loopback bypass permits
+  // the local fixture; there is no configured proxy fallback to DIRECT.
+  const denyProxy = net.createServer(socket => socket.destroy());
+  let receive;
+  let rejectEvidence;
+  const evidence = new Promise((resolve, reject) => {
+    receive = resolve;
+    rejectEvidence = reject;
+  });
+  const localPage = http.createServer((request, response) => {
+    if (request.method === 'GET' && request.url === '/fixture/' + nonce) {
+      response.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Content-Security-Policy': "default-src 'none'; script-src 'nonce-" + nonce +
+          "'; style-src 'nonce-" + nonce + "'; connect-src 'self'",
+      });
+      response.end(fixture(nonce));
+    } else if (request.method === 'POST' && request.url === '/evidence/' + nonce) {
+      let body = '';
+      request.setEncoding('utf8');
+      request.on('data', chunk => {
+        body += chunk;
+        if (body.length > 16_384) request.destroy();
+      });
+      request.on('end', () => {
+        response.writeHead(204).end();
+        try {
+          receive(validateRender(JSON.parse(body), target));
+        } catch (error) {
+          rejectEvidence(error);
+        }
+      });
+    } else {
+      response.writeHead(404).end();
+    }
+  });
+
+  let browser;
+  let deadline;
+  let stderr = '';
+  try {
+    const proxyPort = await listen(denyProxy);
+    const pagePort = await listen(localPage);
+    browser = spawn(executable, [
+      '--headless=new',
+      '--user-data-dir=' + profile,
+      '--disable-background-networking',
+      '--disable-component-update',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--proxy-server=http://127.0.0.1:' + proxyPort,
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',
+      'http://127.0.0.1:' + pagePort + '/fixture/' + nonce,
+    ], {
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'ignore', 'pipe'],
+      windowsHide: true,
+    });
+    browser.stderr.setEncoding('utf8');
+    browser.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-6_000); });
+    const exited = new Promise((_, reject) => {
+      browser.once('error', reject);
+      browser.once('exit', (code, signal) => {
+        reject(new Error('Chromium exited before fixture evidence: ' + (signal ?? code)));
+      });
+    });
+    const timeout = new Promise((_, reject) => {
+      deadline = setTimeout(() => reject(new Error('Chromium did not render the loopback fixture in 60 seconds')), 60_000);
+    });
+    return await Promise.race([evidence, exited, timeout]);
+  } catch (error) {
+    if (stderr) console.error('Chromium stderr:\n' + stderr);
+    throw error;
+  } finally {
+    clearTimeout(deadline);
+    try {
+      await stopBrowser(browser);
+    } finally {
+      localPage.closeAllConnections();
+      localPage.close();
+      denyProxy.close();
+    }
+  }
+}
+
+async function smoke(packageDir, scratch) {
+  const host = process.platform + '-' + process.arch;
+  const target = targets[host];
+  assert.ok(target, 'Unsupported native smoke host: ' + host);
+  assert.equal(process.env.RUNNER_ARCH, target.runnerArch, 'Runner is not the required architecture');
+
+  const manifest = JSON.parse(await readFile(join(packageDir, 'package.json'), 'utf8'));
+  assert.equal(manifest.name, 'chvm');
+  assert.match(manifest.bin?.chvm ?? '', /^(?:\.\/)?dist\/cli\.cjs$/);
+  const bin = resolve(packageDir, manifest.bin.chvm);
+  const chvmHome = await mkdtemp(join(scratch, 'browser-home-'));
+  const run = (...args) => execFileSync(process.execPath, [bin, ...args], {
+    encoding: 'utf8',
+    timeout: 360_000,
+    env: { ...process.env, CHVM_HOME: chvmHome, NO_COLOR: '1' },
+    windowsHide: true,
+  });
+  assert.equal(run('--version').trim(), manifest.version);
+  assert.deepEqual(JSON.parse(run('ls', '--json')), { available: [], installed: {} });
+  run('update');
+  const selected = JSON.parse(run('ls', '--json')).available.find(
+    entry => String(entry.chromium_main_branch_position) === revision
+  );
+  assert.equal(selected?.version, catalogVersion, 'Pinned revision is missing or its catalog label changed');
+  console.log('Resolved catalog label ' + catalogVersion + ' to snapshot revision ' + revision + '. Downloading.');
+  run('install', revision);
+
+  const installed = JSON.parse(run('ls', '--json')).installed[catalogVersion];
+  assert.equal(installed?.revision, revision);
+  const executable = await realpath(join(installed.path, ...target.executable));
+  const installations = await realpath(join(chvmHome, 'installs'));
+  const fromInstall = relative(installations, executable);
+  assert.ok(fromInstall && fromInstall !== '..' && !fromInstall.startsWith('..' + sep) && !isAbsolute(fromInstall),
+    'Executable is not in the fresh chvm install directory');
+  const executableArch = await executableArchitectures(executable);
+  assert.ok(executableArch.includes(process.arch), 'Downloaded executable has no matching native slice');
+  const profile = await mkdtemp(join(scratch, 'isolated-profile-'));
+  console.log('Packaged CLI installed the browser. Launching with a disposable profile and local-only fixture.');
+  const observed = await observeBrowser(executable, profile, target);
+  const evidence = { host, packageVersion: manifest.version, revision, catalogVersion, asset: target.asset,
+    executableArch, observed };
+  console.log(JSON.stringify(evidence, null, 2));
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    await appendFile(process.env.GITHUB_STEP_SUMMARY, [
+      '### Chromium native smoke: ' + host,
+      '- Packaged CLI: ' + manifest.version,
+      '- Snapshot object: ' + target.asset,
+      '- Catalog label: ' + catalogVersion,
+      '- Browser-reported full version: ' + observed.fullVersion,
+      '- Browser-reported architecture: ' + observed.hints.architecture + '/' + observed.hints.bitness,
+      '- Executable architectures: ' + executableArch.join(', '),
+      '- Loopback HTML/JS/layout: passed',
+      '',
+    ].join('\n'));
+  }
+}
+
+const packageDir = process.argv[2];
+assert.ok(packageDir, 'Pass the path of the packed-and-installed chvm package');
+const scratch = await mkdtemp(join(tmpdir(), 'chvm-native-'));
+try {
+  await smoke(packageDir, scratch);
+} finally {
+  await rm(scratch, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
+}
