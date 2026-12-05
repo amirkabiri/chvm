@@ -1,3 +1,9 @@
+## [1.7.0](https://github.com/amirkabiri/chvm/compare/v1.6.0...v1.7.0) (2026-12-05)
+
+### ✨ Features
+
+* preview managed Firefox ESR on Linux x64 ([#57](https://github.com/amirkabiri/chvm/issues/57)) ([f1e9670](https://github.com/amirkabiri/chvm/commit/f1e9670f2b9ee71c672e829447a11519ccb49fba))
+
 ## [1.6.0](https://github.com/amirkabiri/chvm/compare/v1.5.3...v1.6.0) (2026-12-05)
 
 ### ✨ Features
