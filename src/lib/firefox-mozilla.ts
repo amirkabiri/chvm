@@ -185,7 +185,7 @@ async function downloadVerifiedArchive(path: string): Promise<void> {
   }
 }
 
-const listingRow = /^-([r-][w-][x-]){3}\s+\d+\/\d+\s+(\d+)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+(firefox\/[A-Za-z0-9_.+/-]+)$/;
+const listingRow = /^-(?:[r-][w-][x-])(?:[r-]-[x-]){2}\s+\d+\/\d+\s+(\d+)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+(firefox\/[A-Za-z0-9_.+/-]+)$/;
 export function parseMozillaTarListing(listing: string): Map<string, number> {
   const rows = listing.endsWith('\n') ? listing.slice(0, -1).split('\n') : listing.split('\n');
   const inventory = new Map<string, number>();
@@ -193,7 +193,7 @@ export function parseMozillaTarListing(listing: string): Map<string, number> {
   for (const row of rows) {
     const hit = listingRow.exec(row);
     if (!hit) throw new Error('Unexpected file type, mode, or name in the pinned Mozilla archive.');
-    const [,, encodedSize, name] = hit;
+    const [, encodedSize, name] = hit;
     const parts = name.split('/');
     const size = Number(encodedSize);
     if (parts.some(item => !item || item === '.' || item === '..') ||
@@ -241,6 +241,14 @@ async function extractVerifiedArchive(archive: string, payload: string): Promise
     throw new Error('The Mozilla archive inventory does not match the exact reviewed artifact.');
   }
 
+  const directories = new Set<string>();
+  for (const file of expected.keys()) {
+    for (let parent = dirname(file); parent !== '.'; parent = dirname(parent)) directories.add(parent);
+  }
+  // The reviewed archive contains only files. Precreate its inferred directories
+  // privately so GNU tar does not create group-writable parents under a permissive umask.
+  for (const directory of directories) await mkdir(join(payload, directory), { recursive: true, mode: 0o700 });
+
   await gnuTar([
     '--extract', '--xz', '--file=' + archive, '--directory=' + payload,
     '--no-same-owner', '--no-same-permissions', '--keep-old-files',
@@ -248,10 +256,6 @@ async function extractVerifiedArchive(archive: string, payload: string): Promise
   ], 'extract');
 
   const remaining = new Map(expected);
-  const directories = new Set<string>();
-  for (const file of expected.keys()) {
-    for (let parent = dirname(file); parent !== '.'; parent = dirname(parent)) directories.add(parent);
-  }
   async function verify(dir: string): Promise<void> {
     for (const item of await readdir(dir)) {
       const file = join(dir, item);
