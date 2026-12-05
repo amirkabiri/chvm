@@ -29,6 +29,17 @@ Copy a full `version` value from the `available` list and use it in place of `<v
 
 `latest` selects the newest entry in your current chvm catalog, not the latest public release of Google Chrome. A catalog entry is not a guarantee that its snapshot will launch on your OS. Use old snapshots with isolated test profiles and local fixtures, not for everyday browsing.
 
+### A verified snapshot for local testing
+
+On Apple Silicon macOS and Windows x64, this installs the snapshot tested by [native CI](https://github.com/amirkabiri/chvm/actions/runs/47497169010):
+
+```bash
+chvm update
+chvm install 1465706
+```
+
+The catalog labels revision `1465706` as `138.0.7204.185`; the snapshot binary reports Chromium `138.0.7204.0`. Use the revision to reproduce the exact artifact. CI verified that the packaged CLI installed the snapshot and that the binary rendered a local page with a disposable profile. It did not verify the interactive `chvm open` command.
+
 ## Features
 
 - ✅ Install and manage multiple Chromium versions
