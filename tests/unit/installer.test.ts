@@ -1,342 +1,188 @@
-import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
-import fs from 'fs';
-import os from 'os';
-import { join } from 'path';
-import { fileURLToPath } from 'url';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import AdmZip from 'adm-zip';
+import { existsSync } from 'node:fs';
+import fs from 'fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import {
+  atomicInstall,
+  calculateDirectorySize,
+  cleanupTempDirectory,
+  extractZip,
+  moveDirectory,
+  verifyAppBundle,
+} from '../../src/lib/installer.js';
 
-const __filename = fileURLToPath(import.meta.url);
+const host = `${process.platform}/${process.arch}`;
+const mac = host === 'darwin/arm64';
+const windows = host === 'win32/x64';
+const fixtureText = 'fixture data only; never executed';
 
-let testDir: string;
+describe(`installer with generated local fixtures (${host})`, () => {
+  let home: string;
 
-describe('Unit: installer module', () => {
-  beforeEach(() => {
-    testDir = fs.mkdtempSync(join(os.tmpdir(), 'chvm-installer-test-'));
+  beforeEach(async () => {
+    home = await fs.mkdtemp(join(tmpdir(), 'chvm-installer-'));
   });
 
-  afterEach(() => {
-    if (testDir && fs.existsSync(testDir)) {
-      fs.rmSync(testDir, { recursive: true, force: true });
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await fs.rm(home, { recursive: true, force: true });
+  });
+
+  async function fixtureFile(path: string, mode?: number): Promise<void> {
+    await fs.mkdir(dirname(path), { recursive: true });
+    await fs.writeFile(path, fixtureText);
+    if (mode !== undefined) await fs.chmod(path, mode);
+  }
+
+  it('extracts nested contents and reports one count for each file, not each directory', async () => {
+    const archive = join(home, 'fixture.zip');
+    const destination = join(home, 'extracted');
+    const zip = new AdmZip();
+    const bytes = Buffer.from([0, 1, 255, 3]);
+    zip.addFile('nested/', Buffer.alloc(0));
+    zip.addFile('nested/marker.txt', Buffer.from(fixtureText));
+    zip.addFile('data.bin', bytes);
+    zip.writeZip(archive);
+
+    const progress: number[] = [];
+    await extractZip(archive, destination, sample => progress.push(sample.extractedFiles));
+
+    expect(await fs.readFile(join(destination, 'nested', 'marker.txt'), 'utf8')).toBe(fixtureText);
+    expect(await fs.readFile(join(destination, 'data.bin'))).toEqual(bytes);
+    expect(progress).toEqual([1, 2]);
+  });
+
+  it('rejects a non-ZIP file without extracting any entries', async () => {
+    const archive = join(home, 'invalid.zip');
+    const destination = join(home, 'extracted');
+    await fs.writeFile(archive, 'not a ZIP file');
+
+    await expect(extractZip(archive, destination)).rejects.toThrow('Failed to extract zip');
+
+    expect(await fs.readdir(destination)).toEqual([]);
+  });
+
+  it('promotes only the selected staging directory and removes discarded staging files', async () => {
+    const destination = join(home, 'install');
+    await atomicInstall(async stage => {
+      const selected = join(stage, 'candidate');
+      await fixtureFile(join(selected, 'marker.txt'));
+      await fixtureFile(join(stage, 'discarded.txt'));
+      expect(existsSync(destination)).toBe(false);
+      return selected;
+    }, destination, home);
+
+    expect(await fs.readdir(destination)).toEqual(['marker.txt']);
+    expect(await fs.readFile(join(destination, 'marker.txt'), 'utf8')).toBe(fixtureText);
+    expect(await fs.readdir(join(home, 'tmp'))).toEqual([]);
+  });
+
+  it('cleans up a failed staging callback without replacing the existing directory', async () => {
+    const destination = join(home, 'install');
+    const previous = join(destination, 'previous.txt');
+    await fixtureFile(previous);
+    const failure = new Error('fixture candidate is incomplete');
+
+    await expect(atomicInstall(async stage => {
+      await fixtureFile(join(stage, 'incomplete', 'marker.txt'));
+      throw failure;
+    }, destination, home)).rejects.toBe(failure);
+
+    expect(await fs.readdir(destination)).toEqual(['previous.txt']);
+    expect(await fs.readFile(previous, 'utf8')).toBe(fixtureText);
+    expect(await fs.readdir(join(home, 'tmp'))).toEqual([]);
+  });
+
+  it('rejects an incomplete application layout without a browser executable', async () => {
+    const candidate = join(home, 'candidate');
+    await fs.mkdir(join(candidate, 'Contents', 'MacOS'), { recursive: true });
+    await fs.mkdir(join(candidate, 'chrome-win'), { recursive: true });
+
+    await expect(verifyAppBundle(candidate)).resolves.toBe(false);
+  });
+
+  (mac ? it : it.skip)('repairs only the expected regular macOS executable when requested', async () => {
+    const candidate = join(home, 'candidate');
+    const executable = join(candidate, 'Contents', 'MacOS', 'Chromium');
+    const data = join(dirname(executable), 'data.txt');
+    await fixtureFile(executable, 0o644);
+    await fixtureFile(data, 0o644);
+
+    await expect(verifyAppBundle(candidate)).resolves.toBe(false);
+    await expect(verifyAppBundle(candidate, { repairMacExecutableMode: true })).resolves.toBe(true);
+    expect((await fs.stat(executable)).mode & 0o777).toBe(0o744);
+    expect((await fs.stat(data)).mode & 0o777).toBe(0o644);
+  });
+
+  (windows ? it : it.skip)('accepts a nested Windows browser and requires a regular executable file', async () => {
+    const candidate = join(home, 'candidate');
+    const executable = join(candidate, 'chrome-win', 'chrome.exe');
+    await fs.mkdir(executable, { recursive: true });
+    await expect(verifyAppBundle(candidate, { requireFullBrowser: true })).resolves.toBe(false);
+
+    await fs.rmdir(executable);
+    await fixtureFile(executable);
+    await expect(verifyAppBundle(candidate, { requireFullBrowser: true })).resolves.toBe(true);
+  });
+
+  (windows ? it : it.skip)('recognizes headless-only Windows layout only when full browser is not required', async () => {
+    const candidate = join(home, 'candidate');
+    await fixtureFile(join(candidate, 'chrome-headless-shell.exe'));
+
+    await expect(verifyAppBundle(candidate)).resolves.toBe(true);
+    await expect(verifyAppBundle(candidate, { requireFullBrowser: true })).resolves.toBe(false);
+  });
+
+  it('reports the total byte size of nested files, including zero for an empty directory', async () => {
+    const candidate = join(home, 'candidate');
+    await fs.mkdir(join(candidate, 'nested'), { recursive: true });
+    await expect(calculateDirectorySize(candidate)).resolves.toBe(0);
+
+    await fs.writeFile(join(candidate, 'one.bin'), Buffer.from([0, 255, 1]));
+    await fs.writeFile(join(candidate, 'nested', 'two.bin'), Buffer.from([42, 20]));
+    await expect(calculateDirectorySize(candidate)).resolves.toBe(5);
+    await expect(calculateDirectorySize(join(candidate, 'absent'))).rejects.toThrow('Directory does not exist');
+  });
+
+  it('moves a directory on the same test filesystem and removes its old path', async () => {
+    const source = join(home, 'source');
+    const destination = join(home, 'destination');
+    await fixtureFile(join(source, 'marker.txt'), process.platform === 'win32' ? undefined : 0o744);
+
+    await moveDirectory(source, destination);
+
+    expect(existsSync(source)).toBe(false);
+    const moved = join(destination, 'marker.txt');
+    expect(await fs.readFile(moved, 'utf8')).toBe(fixtureText);
+    if (process.platform !== 'win32') {
+      expect((await fs.stat(moved)).mode & 0o777).toBe(0o744);
     }
   });
 
-  describe('extractZip', () => {
-    it('should extract zip file to target directory', async () => {
-      const { extractZip } = await import('../../src/lib/installer.js');
+  it('copies nested data and removes the source when rename reports injected EXDEV', async () => {
+    const source = join(home, 'source');
+    const destination = join(home, 'destination');
+    await fixtureFile(join(source, 'nested', 'marker.txt'));
+    // Force exactly one error. Source and destination are still on one real filesystem.
+    const rename = jest.spyOn(fs, 'rename').mockRejectedValueOnce(
+      Object.assign(new Error('fixture cross-device rename error'), { code: 'EXDEV' })
+    );
 
-      // This test would require creating a test zip file
-      // For now, we test the interface
-      expect(extractZip).toBeDefined();
-      expect(typeof extractZip).toBe('function');
-    });
+    await moveDirectory(source, destination);
 
-    it('should report extraction progress', async () => {
-      const { extractZip } = await import('../../src/lib/installer.js');
-
-      expect(extractZip).toBeDefined();
-    });
-
-    it('should handle extraction errors', async () => {
-      const { extractZip } = await import('../../src/lib/installer.js');
-
-      const invalidZipPath = __filename; // Not a zip file
-      const targetDir = join(testDir, 'extract');
-
-      await expect(extractZip(invalidZipPath, targetDir)).rejects.toThrow();
-    });
+    expect(rename).toHaveBeenCalledWith(source, destination);
+    expect(await fs.readFile(join(destination, 'nested', 'marker.txt'), 'utf8')).toBe(fixtureText);
+    expect(existsSync(source)).toBe(false);
   });
 
-  describe('atomicInstall', () => {
-    it('should use temporary directory during install', async () => {
-      const { atomicInstall } = await import('../../src/lib/installer.js');
-
-      const installFn = async (tmpDir: string) => {
-        // Simulate install by creating files
-        fs.mkdirSync(tmpDir, { recursive: true });
-        fs.writeFileSync(join(tmpDir, 'test.txt'), 'test');
-        return tmpDir;
-      };
-
-      const finalPath = join(testDir, 'final.app');
-
-      await atomicInstall(installFn, finalPath, testDir);
-
-      // Final path should exist
-      expect(fs.existsSync(finalPath)).toBe(true);
-      expect(fs.existsSync(join(finalPath, 'test.txt'))).toBe(true);
-    });
-
-    it('should cleanup temp directory after success', async () => {
-      const { atomicInstall } = await import('../../src/lib/installer.js');
-
-      let tmpDirUsed: string | null = null;
-
-      const installFn = async (tmpDir: string) => {
-        tmpDirUsed = tmpDir;
-        fs.mkdirSync(tmpDir, { recursive: true });
-        fs.writeFileSync(join(tmpDir, 'test.txt'), 'test');
-        return tmpDir;
-      };
-
-      const finalPath = join(testDir, 'final.app');
-
-      await atomicInstall(installFn, finalPath, testDir);
-
-      // Temp directory should be gone
-      expect(fs.existsSync(tmpDirUsed!)).toBe(false);
-    });
-
-    it('should cleanup on failure', async () => {
-      const { atomicInstall } = await import('../../src/lib/installer.js');
-
-      let tmpDirUsed: string | null = null;
-
-      const installFn = async (tmpDir: string) => {
-        tmpDirUsed = tmpDir;
-        fs.mkdirSync(tmpDir, { recursive: true });
-        throw new Error('Install failed');
-      };
-
-      const finalPath = join(testDir, 'final.app');
-
-      await expect(
-        atomicInstall(installFn, finalPath, testDir)
-      ).rejects.toThrow('Install failed');
-
-      // Temp directory should be cleaned up
-      if (tmpDirUsed) {
-        expect(fs.existsSync(tmpDirUsed)).toBe(false);
-      }
-
-      // Final path should not exist
-      expect(fs.existsSync(finalPath)).toBe(false);
-    });
-
-    it('should not overwrite existing final path until complete', async () => {
-      const { atomicInstall } = await import('../../src/lib/installer.js');
-
-      const finalPath = join(testDir, 'final.app');
-
-      // Create existing installation
-      fs.mkdirSync(finalPath, { recursive: true });
-      fs.writeFileSync(join(finalPath, 'existing.txt'), 'existing');
-
-      let duringInstall = false;
-
-      const installFn = async (tmpDir: string) => {
-        fs.mkdirSync(tmpDir, { recursive: true });
-        fs.writeFileSync(join(tmpDir, 'new.txt'), 'new');
-
-        // During install, existing should still be there
-        duringInstall = fs.existsSync(join(finalPath, 'existing.txt'));
-
-        return tmpDir;
-      };
-
-      await atomicInstall(installFn, finalPath, testDir);
-
-      // During install, old version should have existed
-      expect(duringInstall).toBe(true);
-
-      // After install, new version should be there
-      expect(fs.existsSync(join(finalPath, 'new.txt'))).toBe(true);
-    });
-  });
-
-  describe('verifyAppBundle', () => {
-    it('should verify valid macOS app bundle structure', async () => {
-      const { verifyAppBundle } = await import('../../src/lib/installer.js');
-
-      const appDir = join(testDir, 'test.app');
-      const contentsDir = join(appDir, 'Contents');
-      const macosDir = join(contentsDir, 'MacOS');
-
-      fs.mkdirSync(macosDir, { recursive: true });
-      fs.writeFileSync(join(macosDir, 'Chromium'), '#!/bin/bash\n');
-      fs.chmodSync(join(macosDir, 'Chromium'), 0o755);
-
-      const isValid = await verifyAppBundle(appDir);
-
-      expect(isValid).toBe(true);
-    });
-
-    it('should reject invalid app bundle', async () => {
-      const { verifyAppBundle } = await import('../../src/lib/installer.js');
-
-      const appDir = join(testDir, 'test.app');
-      fs.mkdirSync(appDir, { recursive: true });
-
-      const isValid = await verifyAppBundle(appDir);
-
-      expect(isValid).toBe(false);
-    });
-
-    it('should check for executable permissions', async () => {
-      const { verifyAppBundle } = await import('../../src/lib/installer.js');
-
-      const appDir = join(testDir, 'test.app');
-      const contentsDir = join(appDir, 'Contents');
-      const macosDir = join(contentsDir, 'MacOS');
-
-      fs.mkdirSync(macosDir, { recursive: true });
-      fs.writeFileSync(join(macosDir, 'Chromium'), '#!/bin/bash\n');
-      // Don't set executable permission
-
-      const isValid = await verifyAppBundle(appDir);
-
-      expect(isValid).toBe(false);
-    });
-  });
-
-  describe('calculateDirectorySize', () => {
-    it('should calculate total size of directory', async () => {
-      const { calculateDirectorySize } = await import(
-        '../../src/lib/installer.js'
-      );
-
-      const dir = join(testDir, 'size-test');
-      fs.mkdirSync(dir, { recursive: true });
-
-      fs.writeFileSync(join(dir, 'file1.txt'), 'a'.repeat(100));
-      fs.writeFileSync(join(dir, 'file2.txt'), 'b'.repeat(200));
-
-      const size = await calculateDirectorySize(dir);
-
-      expect(size).toBe(300);
-    });
-
-    it('should include subdirectories', async () => {
-      const { calculateDirectorySize } = await import(
-        '../../src/lib/installer.js'
-      );
-
-      const dir = join(testDir, 'size-test');
-      const subdir = join(dir, 'sub');
-
-      fs.mkdirSync(subdir, { recursive: true });
-
-      fs.writeFileSync(join(dir, 'file1.txt'), 'a'.repeat(100));
-      fs.writeFileSync(join(subdir, 'file2.txt'), 'b'.repeat(200));
-
-      const size = await calculateDirectorySize(dir);
-
-      expect(size).toBe(300);
-    });
-
-    it('should return 0 for empty directory', async () => {
-      const { calculateDirectorySize } = await import(
-        '../../src/lib/installer.js'
-      );
-
-      const dir = join(testDir, 'empty');
-      fs.mkdirSync(dir, { recursive: true });
-
-      const size = await calculateDirectorySize(dir);
-
-      expect(size).toBe(0);
-    });
-
-    it('should throw for non-existent directory', async () => {
-      const { calculateDirectorySize } = await import(
-        '../../src/lib/installer.js'
-      );
-
-      await expect(
-        calculateDirectorySize(join(testDir, 'nonexistent'))
-      ).rejects.toThrow();
-    });
-  });
-
-  describe('moveDirectory', () => {
-    it('should move directory atomically', async () => {
-      const { moveDirectory } = await import('../../src/lib/installer.js');
-
-      const source = join(testDir, 'source');
-      const dest = join(testDir, 'dest');
-
-      fs.mkdirSync(source, { recursive: true });
-      fs.writeFileSync(join(source, 'file.txt'), 'content');
-
-      await moveDirectory(source, dest);
-
-      expect(fs.existsSync(dest)).toBe(true);
-      expect(fs.existsSync(join(dest, 'file.txt'))).toBe(true);
-      expect(fs.readFileSync(join(dest, 'file.txt'), 'utf8')).toBe('content');
-    });
-
-    it('should handle cross-device moves', async () => {
-      const { moveDirectory } = await import('../../src/lib/installer.js');
-
-      const source = join(testDir, 'source');
-      const dest = join(testDir, 'dest');
-
-      fs.mkdirSync(source, { recursive: true });
-      fs.writeFileSync(join(source, 'file.txt'), 'content');
-
-      // Even if rename fails, should fall back to copy+delete
-      await moveDirectory(source, dest);
-
-      expect(fs.existsSync(dest)).toBe(true);
-    });
-
-    it('should preserve permissions', async () => {
-      const { moveDirectory } = await import('../../src/lib/installer.js');
-
-      const source = join(testDir, 'source');
-      const dest = join(testDir, 'dest');
-
-      fs.mkdirSync(source, { recursive: true });
-      const filePath = join(source, 'executable.sh');
-      fs.writeFileSync(filePath, '#!/bin/bash\n');
-      fs.chmodSync(filePath, 0o755);
-
-      await moveDirectory(source, dest);
-
-      const destFile = join(dest, 'executable.sh');
-      const stats = fs.statSync(destFile);
-
-      expect((stats.mode & 0o111) !== 0).toBe(true); // Has execute permission
-    });
-  });
-
-  describe('cleanupTempDirectory', () => {
-    it('should remove temporary directory', async () => {
-      const { cleanupTempDirectory } = await import(
-        '../../src/lib/installer.js'
-      );
-
-      const tmpDir = join(testDir, 'tmp-cleanup');
-      fs.mkdirSync(tmpDir, { recursive: true });
-      fs.writeFileSync(join(tmpDir, 'file.txt'), 'temp');
-
-      await cleanupTempDirectory(tmpDir);
-
-      expect(fs.existsSync(tmpDir)).toBe(false);
-    });
-
-    it('should not fail if directory does not exist', async () => {
-      const { cleanupTempDirectory } = await import(
-        '../../src/lib/installer.js'
-      );
-
-      await expect(
-        cleanupTempDirectory(join(testDir, 'nonexistent'))
-      ).resolves.not.toThrow();
-    });
-
-    it('should remove nested directories', async () => {
-      const { cleanupTempDirectory } = await import(
-        '../../src/lib/installer.js'
-      );
-
-      const tmpDir = join(testDir, 'tmp-cleanup');
-      const nested = join(tmpDir, 'nested', 'deep');
-
-      fs.mkdirSync(nested, { recursive: true });
-      fs.writeFileSync(join(nested, 'file.txt'), 'temp');
-
-      await cleanupTempDirectory(tmpDir);
-
-      expect(fs.existsSync(tmpDir)).toBe(false);
-    });
+  it('removes nested staging data and allows repeated cleanup', async () => {
+    const candidate = join(home, 'candidate');
+    await fixtureFile(join(candidate, 'nested', 'marker.txt'));
+
+    await cleanupTempDirectory(candidate);
+    expect(existsSync(candidate)).toBe(false);
+    await expect(cleanupTempDirectory(candidate)).resolves.toBeUndefined();
   });
 });
