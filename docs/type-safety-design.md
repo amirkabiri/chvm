@@ -1,0 +1,89 @@
+# Type safety design for chvm
+
+**Status:** proposed. No language migration approved by this design. **Audit base:** `0b3fcc9ab2222d43ce6426cf507fd2d708fdb1e4`.
+
+## Decision to make
+
+Which language and architecture best prevent chvm from confusing a version with a revision, a listed artifact with a verified install, or an artifact target with a host that can run it? The [project roadmap](roadmap.md) treats TypeScript as the delivery baseline. This document tests that choice against the safety properties chvm actually needs; it does not assume the language is settled.
+
+**Recommendation now:** use TypeScript for the first narrow safety patch because it can fix an existing trust-boundary gap without changing distribution or state formats. Compare a TypeScript implementation against Go and Rust on the same contract before making a longer-term language decision. Rust is the strongest candidate if compile-time enforcement of closed states and transitions is the deciding factor. Go is a candidate if it can satisfy the same invariants and materially simplify native distribution or maintenance. Neither observation warrants a rewrite today.
+
+## What happens today
+
+| Evidence | What to change |
+| --- | --- |
+| [`tsconfig.json`](../tsconfig.json) already has `strict: true`. [Storage readers](../src/lib/storage.ts) return `JSON.parse` directly as typed catalog/registry values. | Strict mode checks the declared return type, not disk contents. Decode `unknown` into a domain object before resolution. Distinguish absent, invalid, and unsupported persisted state. |
+| An exact revision could become a mutable version label in interactive `open` ([#31](https://github.com/amirkabiri/chvm/issues/31), fixed in [#47](https://github.com/amirkabiri/chvm/pull/47)). [Install](../src/commands/install.ts) still has a string plus internal `exactRevision?: boolean`. | Accept a typed selector internally and preserve intent end-to-end. Lock the historical remap regression into the shared contract. Do not change selector precedence at the CLI boundary. |
+| [Which](../src/commands/which.ts) dispatches on a free-form provider string. The [platform check](../src/lib/platform-check.ts) is legacy snapshot policy, while [Chrome for Testing](../src/lib/chrome-for-testing.ts) and [Firefox](../src/lib/firefox-mozilla.ts) have separate receipt and target rules. | Decode provider once; make capabilities explicit and reject unsupported combinations before any write. Do not collapse distinct artifact, install, and runtime-host identities into a universal support boolean. |
+| Managed providers already inspect unknown JSON and match pinned receipt fields; [#28](https://github.com/amirkabiri/chvm/pull/28) distinguishes an accidentally empty catalog from an intentionally empty one. | Reuse the pattern, not an overgeneralized provider schema. A valid receipt records evidence; it cannot prove the file or host is safe now. Empty, malformed, and unavailable inputs must remain distinct. |
+
+## Measured TypeScript baseline
+
+On the audit commit, installed the frozen lockfile with lifecycle scripts skipped and ran local TypeScript 5.9.3: `node_modules/.bin/tsc -p <config> --noEmit --pretty false <flags>`. Counts are compiler diagnostics, **not** distinct bugs. The test config includes source and tests.
+
+| Flags | Production | Source + tests |
+| --- | ---: | ---: |
+| As committed | 0 | 0 |
+| `--noUncheckedIndexedAccess` | 31 | 45 |
+| `--exactOptionalPropertyTypes` | 2 | 3 |
+| `--noImplicitReturns --noFallthroughCasesInSwitch` | 0 | 0 |
+| All four flags | 33 | 48 |
+
+Unchecked indexing flagged legacy registry lookups and archive listing parsing; exact optional fields flagged proxy option construction and a test fixture. These are useful leads, not proof of incorrect behavior. No compiler flag above diagnoses the unchecked JSON return by itself; boundary validation needs its own tests and enforcement.
+
+## Language-independent design
+
+```text
+argv, env, HTTP, disk, archive metadata (untrusted)
+  -> source-specific decode and limits
+  -> Domain: Selector + ProviderCapability + ArtifactIdentity
+  -> catalog resolution + host/operation policy
+  -> staged filesystem validation + verified receipt
+  -> commit installation / resolve installed executable
+  -> explicit serializers for existing CLI and on-disk contracts
+```
+
+- **Selector:** closed variants for exact snapshot revision, exact browser build, and snapshot alias/major query. Parse only once using existing CLI rules. Validated newtypes distinguish snapshot revision, Chromium catalog label, provider build identity, and browser-reported version. No conversion from a label to a revision except through an explicit resolution result retaining both.
+- **Artifact identity and support:** provider, exact version/revision, artifact OS/arch and canonical variant where applicable; separate observation for host OS release/arch, emulation, executed version, and verification outcome. A version listed in a catalog, a validated descriptor, a verified staged executable, a committed install, and evidence of a live render are different values. Read-only discovery cannot acquire install/uninstall capability.
+- **Storage:** decode legacy catalog and registry formats separately; preserve working v1 files and CLI `which --json` schema while changing internal types. Catalog decoders tolerate additive upstream fields but explicitly validate fields used for decisions. Receipt decoders check schema version and required known fields; strict rejection of unknown fields is reserved for closed formats whose compatibility policy requires it. Reject invalid or contradictory entries without overwriting the last valid state. First capture existing behavior with fixtures; intentional stricter behavior requires a migration note. If a new writable store is needed, use a physically separate home, not a subdirectory shared with old clients.
+- **Effects and errors:** typed errors distinguish not found, unsupported target, invalid input, identity mismatch, and I/O; translate to current CLI exits/JSON at the edge. Pass a validated install root and proof of the intended artifact into mutation functions. Validation tokens describe what was checked, not filesystem guarantees: containment, symlinks, locks, external changes, integrity, real executable identity, and sandbox behavior still require runtime checks at the operation that relies on them.
+- **Enforcement:** no unchecked JSON assertions in domain code, no arbitrary branding from command handlers, no unknown provider fallback, no wildcard branch masking new variants in the core. Domain tests should not require network or browsers; platform/packaged tests exercise real adapters separately.
+
+## Compare the implementations, not just the languages
+
+| Candidate | Compile-time leverage | Remaining checks and cost |
+| --- | --- | --- |
+| **TypeScript 5.9.3 baseline plus stricter checks** | Discriminated unions with `never` exhaustiveness; private constructors or module-confined brands for parsed values; `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, explicit return types and type-aware linting. | Types are erased, assertions and `any` can bypass the contract, and structurally compatible values can be mistaken without opaque constructors. Keep `unknown` at I/O and guard the escape hatches in CI. Existing npm package and platform tests are reusable. [Narrowing and exhaustiveness](https://www.typescriptlang.org/docs/handbook/2/narrowing.html#exhaustiveness-checking) · [Checked indexing](https://www.typescriptlang.org/tsconfig/noUncheckedIndexedAccess.html) · [Exact optional fields](https://www.typescriptlang.org/tsconfig/exactOptionalPropertyTypes.html) |
+| **Go** | Distinct defined types, package-private representations, explicit errors, checked map lookups, and validated constructors. Represent variants with unexported implementation details and enforce switch coverage with a lint or contract test. | Ordinary switch statements do not give Rust-style compiler exhaustiveness. Zero values and nil require deliberate design; decoding into structs does not prove required fields or business constraints, and JSON defaults can be permissive. Verify a pure-Go build or document native dependencies; recreate installer, proxy and npm delivery behavior before considering replacement. [Go specification](https://go.dev/ref/spec#Switch_statements) · [Standard JSON package](https://pkg.go.dev/encoding/json) |
+| **Rust** | Enums carrying variant-specific data, exhaustive matches, private newtypes, `Option` and `Result`; ownership can constrain validated-state transitions. Prefer safe Rust in domain code. | Serde deserialization is not business validation; unknown-field policy and `TryFrom` must be intentional. Ownership does not stop another process changing a filesystem path. Requires a fresh native target, dependency and delivery strategy; measure, don't assume cost. [Rust match exhaustiveness](https://doc.rust-lang.org/book/ch06-02-match.html#matches-are-exhaustive) · [Serde container attributes](https://serde.rs/container-attrs.html) |
+
+## Parser parity before domain comparison
+
+[The registry corpus](type-safety-fixtures/registry-parser-parity.json) carries each registry as a **string of JSON bytes**; pass the decoded string directly to each candidate, never through a generic map or a format-and-reparse step. v1 controls are a normal registry and one with an unrelated additive field. Both should resolve the same revision. The read-only candidates must reject duplicate decoded names (even when spelled with an escape), and reject case-only variants of known identity fields, even beside a correctly spelled field. Known fields are exact-case; unrelated additive fields remain accepted. This is an intentional stricter rule for the installed registry. The available catalog and provider receipts retain their own documented compatibility policies.
+
+| Probe | Observed default behavior or planned handling |
+| --- | --- |
+| V8 `JSON.parse`, directly measured | Both normal controls resolved `1048383`. Repeated catalog label, repeated `revision`, and escape-equivalent repeated `revision` silently selected `1465706`. Case-only `Revision` left the required key missing; a variant alongside the canonical spelling survived as an extra member. A plain parse plus a later duplicate check cannot recover the original members. |
+| Go 1.27.4, measured | [The v1 API](https://go.dev/doc/jsonv2-migration) selected the final value for all duplicate cases and accepted both case-variant cases. The explicit [v2 API](https://go.dev/doc/go1.27#encoding-json) rejected all three duplicate cases but did not reject an unmatched case-only field by itself. The checked probe adds ASCII case-collision and required-field checks and passes 7/7. |
+| Rust 1.100.1 / Serde JSON 1.0.149, measured | The generic `Value` selected the last member in all three duplicate cases. The checked probe adds a recursive member visitor before map insertion, plus the same requiredness and ASCII case policy. It passes 7/7. [Serde map deserialization](https://docs.rs/serde/latest/src/serde/core/de/impls.rs.html) |
+
+The Node-side probe uses a `jsonc-parser` 3.3.1 property visitor before native parsing and adds the same requiredness/case policy. It passed 7/7 on Node 20.20.2 and 24.22.3. This only establishes a possible boundary in the current stack; it does not add a production dependency. All three probes were run on Linux x64 using the same raw registry strings. None implements full `chvm which`, checks real executable paths, or measures compiler enforcement, startup or distribution yet.
+
+Reproduce from `docs/type-safety-fixtures`:
+
+```sh
+(cd node && npm ci --ignore-scripts && node parity.mjs)
+(cd go && GOTOOLCHAIN=local GOPROXY=off go run parity.go)
+(cd rust && cargo fetch --locked && cargo run --offline --locked)
+```
+
+Keep decoder behavior, domain validation and compiler/lint enforcement as separate results in the next experiment.
+
+## Decision experiment and roadmap
+
+1. **Baseline and shared contract.** Freeze public CLI exit/stdout/JSON examples and v1 receipt/catalog fixtures. Use neutral data under one fixture directory so all three implementations receive identical JSON bytes and expected normalized outputs. Include missing registry vs invalid registry; absent vs null; unknown and additional fields according to source policy; non-positive/out-of-range revision; stale label mapping; wrong provider/target; forged or mismatched evidence; discovery without install; and one intentional variant-addition check. Use only local synthetic files and fixtures, without touching a real user home.
+2. **Implement one vertical slice in each candidate.** Parse exact selector and legacy registry, resolve installed identity for `which`, and return outcome code plus unchanged v1 JSON on success. Use a temporary home; file access is injected and network is absent. Build compile-fail cases for revision-as-label, unvalidated-data-as-domain, and invalid capability/state transition. Add a provider variant and record whether the **compiler**, **lint**, or **tests** caught the missing handler. A failing compile fixture must fail for the expected reason, not merely default to nonzero. Include positive controls; expect Go to need a noncompiler coverage check for the variant case.
+3. **Review before deciding.** Record pinned toolchains, commands, corpus pass counts, safety escape hatches, dependencies, review effort and package/distribution implications. Benchmark process-spawn-to-output for `--version` and offline `which` on warm and fresh runs on Linux, macOS and Windows, with the same fixture/data and executable installation path. Report median/p95 and installed package size; keep distribution and compile-time guarantees separate. No empty benchmark cells may be interpreted as wins. A candidate failing a correctness fixture or compatibility gate is ineligible; choose a rewrite only if it removes a demonstrated maintenance/safety gap that cannot be reasonably prevented in the existing stack, or meets a measured distribution requirement the current stack cannot meet. If distribution is the main reason, include Node SEA as a no-rewrite control. Review the harness and design independently before a final ADR.
+4. **Ship the smallest reversible improvement.** Land legacy registry decoding plus selector preservation independently of any rewrite. Add tests for existing compatibility and intended stricter failures. Enable extra flags in scoped code first; expand only after diagnostics are fixed without broad casts or blanket suppressions. Expand to receipt/capability modeling after the first slice; add no new storage writer until rollback and mixed-version rules are verified. A migration, if selected, starts with read-only shadow comparison, then uses independent state and reversible opt-in before changing the npm default.
+
+**Success:** every shared corpus case passes; invalid domain transitions fail at their documented enforcement layer; old clients and the packed npm CLI preserve accepted behavior; neither the type checker nor a published catalog row is used to claim native runtime support. This design proposes the Go and Rust experiments; it does not claim to have run them.
