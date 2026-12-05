@@ -1,6 +1,6 @@
 # chvm — Chromium Version Manager
 
-A lightweight CLI tool for managing multiple Chromium versions on MacOS (ARM/Apple Silicon) and Windows.
+A lightweight CLI tool for managing multiple Chromium versions on macOS (Apple Silicon) and Windows (x64).
 
 ## ⚠️ Development Status
 
@@ -18,25 +18,16 @@ Add this alias to your `~/.zshrc` or `~/.bashrc` to make it permanent.
 
 ## Quick Start
 
+Download your platform’s version list and inspect it:
+
 ```bash
-# Update available versions list
-chvm update # fetch the available versions
-
-# List versions
-chvm ls
-
-# Install and open a version
-chvm open latest
-
-# Install specific version
-chvm install 92.0.4515.159
-
-# Open with CORS disabled (for development)
-chvm open 92 --disable-cors
-
-# Uninstall a version
-chvm uninstall 92.0.4515.159
+chvm update
+chvm ls --json
 ```
+
+Copy a full `version` value from the `available` list and use it in place of `<version>` in `chvm open <version>`. This installs the snapshot if needed. To install without opening, use `chvm install <version>`. To remove it later, use `chvm uninstall <version>` with the exact version you installed.
+
+`latest` selects the newest entry in your current chvm catalog, not the latest public release of Google Chrome. A catalog entry is not a guarantee that its snapshot will launch on your OS. Use old snapshots with isolated test profiles and local fixtures, not for everyday browsing.
 
 ## Features
 
