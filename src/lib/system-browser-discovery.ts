@@ -68,6 +68,30 @@ const windowsRoot = 'C:\\Windows';
 const windowsSystem32 = win32.join(windowsRoot, 'System32');
 const windowsPowerShell = win32.join(windowsSystem32, 'WindowsPowerShell', 'v1.0');
 const powershellExe = win32.join(windowsPowerShell, 'powershell.exe');
+const windowsRuntimeKeys = [
+  'ALLUSERSPROFILE', 'APPDATA', 'COMPUTERNAME', 'HOMEDRIVE', 'HOMEPATH',
+  'LOCALAPPDATA', 'ProgramData', 'TEMP', 'TMP', 'USERDOMAIN', 'USERNAME', 'USERPROFILE',
+] as const;
+
+function powershellEnvironment(host: DiscoveryHost, path: string): NodeJS.ProcessEnv {
+  const runtimeContext = Object.fromEntries(windowsRuntimeKeys.flatMap(key => {
+    const value = host.env[key];
+    return typeof value === 'string' ? [[key, value]] : [];
+  }));
+  return {
+    ...runtimeContext,
+    SystemRoot: windowsRoot,
+    windir: windowsRoot,
+    SystemDrive: 'C:',
+    ComSpec: win32.join(windowsSystem32, 'cmd.exe'),
+    OS: 'Windows_NT',
+    PATH: windowsSystem32,
+    PSModulePath: win32.join(windowsPowerShell, 'Modules'),
+    // Respect the caller's execution policy without inventing or overriding one.
+    PSExecutionPolicyPreference: host.env.PSExecutionPolicyPreference,
+    CHVM_SYSTEM_PROBE_TARGET: path,
+  };
+}
 
 const stableEdgeRelativePath = ['Microsoft', 'Edge', 'Application', 'msedge.exe'];
 const nativeMachCpu: Record<number, BinaryArch> = {
@@ -208,13 +232,7 @@ async function probeEdge(io: BrowserDiscoveryIO, host: DiscoveryHost): Promise<S
       stdout = await io.run(
         powershellExe,
         ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', edgeMetadata],
-        {
-          SystemRoot: windowsRoot,
-          windir: windowsRoot,
-          PATH: windowsSystem32,
-          PSModulePath: win32.join(windowsPowerShell, 'Modules'),
-          CHVM_SYSTEM_PROBE_TARGET: path,
-        },
+        powershellEnvironment(host, path),
       );
     } catch {
       return 'metadata-command-failed';
