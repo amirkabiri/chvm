@@ -28,11 +28,15 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec tsc --noEmit
+      - name: Type-check production code
+        run: pnpm exec tsc --noEmit
+      - name: Type-check tests
+        run: pnpm exec tsc -p tsconfig.test.json --noEmit
       - run: pnpm build
       - run: npm run test:pack
-      # This first offline lane does not claim browser runtime coverage.
-      - run: pnpm test --runInBand --runTestsByPath tests/e2e/update.test.ts tests/e2e/help.test.ts tests/e2e/ls.test.ts tests/unit/storage.test.ts tests/e2e/uninstall.test.ts tests/unit/prepare-open.test.ts tests/e2e/open.test.ts tests/unit/http-transport.test.ts tests/e2e/which.test.ts tests/e2e/install.test.ts tests/unit/mapping.test.ts tests/unit/platform-check.test.ts tests/e2e/platform-check.test.ts tests/unit/downloader.test.ts tests/unit/installer.test.ts tests/unit/logger.test.ts tests/unit/lock.test.ts
+      # The configured Jest discovery covers the offline suite, not browser runtime.
+      - name: Run offline Jest suites
+        run: pnpm test --runInBand
         env:
           CHVM_INSTALL_EXPECT_HOST: ${{ matrix.os == 'macos-latest' && 'darwin/arm64' || matrix.os == 'windows-latest' && 'win32/x64' || 'linux/x64' }}
       - uses: actions/setup-node@v4

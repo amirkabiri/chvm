@@ -2,22 +2,9 @@
  * Test utilities and helpers for CHVM tests
  */
 
-import { execSync, ExecSyncOptions } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-
-export const CLI_PATH = join(__dirname, '../../src/cli.cjs');
-
-export interface RunCLIOptions extends ExecSyncOptions {
-  env?: NodeJS.ProcessEnv;
-  timeout?: number;
-  maxBuffer?: number;
-}
 
 export interface CLIErrorResult {
   stdout: string;
@@ -57,35 +44,6 @@ export function createTestDir(prefix = 'chvm-test-'): string {
 export function cleanupTestDir(dir: string): void {
   if (dir && fs.existsSync(dir)) {
     fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-/**
- * Run CLI command and return output
- */
-export function runCLI(
-  args = '',
-  options: RunCLIOptions = {}
-): string | CLIErrorResult {
-  const command = `node ${CLI_PATH} ${args}`;
-  const env = { ...process.env, ...options.env };
-
-  try {
-    return execSync(command, {
-      encoding: 'utf8',
-      stdio: 'pipe',
-      env,
-      timeout: options.timeout || 10000,
-      maxBuffer: options.maxBuffer || 10 * 1024 * 1024,
-      ...options,
-    });
-  } catch (error: any) {
-    return {
-      stdout: error.stdout?.toString() || '',
-      stderr: error.stderr?.toString() || '',
-      status: error.status,
-      error: true,
-    };
   }
 }
 
