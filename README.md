@@ -2,43 +2,19 @@
 
 A lightweight CLI tool for managing multiple Chromium versions on macOS (Apple Silicon) and Windows (x64).
 
-## ⚠️ Development Status
+## Quick start
 
-**chvm is currently unstable.** We recommend using it via npx to automatically get bug fixes:
+Requires Node.js 20 or newer. On Apple Silicon macOS or Windows x64, run these commands in your terminal, including PowerShell. No shell alias is needed.
 
-```bash
-alias chvm="npx -y chvm"
+```text
+npx --yes chvm@1.4.2 update
+npx --yes chvm@1.4.2 install 1465706
+npx --yes chvm@1.4.2 which 1465706
 ```
 
-Add this alias to your `~/.zshrc` or `~/.bashrc` to make it permanent.
+The example pins both chvm and the snapshot revision. The catalog calls revision `1465706` version `138.0.7204.185`; the executable reports Chromium `138.0.7204.0`. [Native CI](https://github.com/amirkabiri/chvm/actions/runs/47501069567) verified the locator and that the installed binary rendered a local page on both platforms. It did not verify interactive `chvm open`.
 
-## Requirements
-
-- Node.js >= 20.0.0
-
-## Quick Start
-
-Download your platform’s version list and inspect it:
-
-```bash
-chvm update
-chvm ls --json
-```
-
-Copy a full `version` value from the `available` list and use it in place of `<version>` in `chvm open <version>`. This installs the snapshot if needed. To install without opening, use `chvm install <version>`. To remove it later, use `chvm uninstall <version>` with the exact version you installed.
-
-`latest` selects the newest entry in your current chvm catalog, not the latest public release of Google Chrome. A catalog entry is not a guarantee that its snapshot will launch on your OS. Use old snapshots with isolated test profiles and local fixtures, not for everyday browsing.
-
-### A verified snapshot for local testing
-
-On Apple Silicon macOS and Windows x64, this installs the snapshot tested by [native CI](https://github.com/amirkabiri/chvm/actions/runs/47497169010):
-
-```bash
-chvm update
-chvm install 1465706
-```
-
-The catalog labels revision `1465706` as `138.0.7204.185`; the snapshot binary reports Chromium `138.0.7204.0`. Use the revision to reproduce the exact artifact. CI verified that the packaged CLI installed the snapshot and that the binary rendered a local page with a disposable profile. It did not verify the interactive `chvm open` command.
+For a bare `chvm` command, run `npm install --global chvm`. Use `chvm ls --json` for your platform’s catalog. The selector `latest` means the newest entry in that catalog, not the latest public Google Chrome release. A catalog entry alone does not prove a browser will launch. Use old snapshots only with isolated test profiles and local fixtures.
 
 ## Features
 
@@ -54,6 +30,7 @@ The catalog labels revision `1465706` as `138.0.7204.185`; the snapshot binary r
 | `chvm update [--force]`                | Refresh available versions; reuse a valid local cache for one hour unless `--force` is set |
 | `chvm ls [--json]`                     | List available and installed versions                          |
 | `chvm install <version>`               | Install a version (version number, revision, or latest/oldest) |
+| `chvm which <version> [--json]`        | Print the path of an installed browser by exact revision or full catalog version |
 | `chvm open <version> [--disable-cors]` | Open a version (auto-installs if needed)                       |
 | `chvm uninstall <version> [--force]`   | Uninstall a version                                            |
 
