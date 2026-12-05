@@ -1,0 +1,41 @@
+name: Published quick start
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/published-quick-start.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  quick-start:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run published npx commands from a clean PowerShell shell
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $platform = node -p "process.platform + '/' + process.arch"
+          if ($platform -notin @('darwin/arm64', 'win32/x64')) { throw "Unexpected target: $platform" }
+          Write-Host "Validating $platform"
+          $env:CHVM_HOME = Join-Path $env:RUNNER_TEMP 'quick start chvm home'
+          $env:npm_config_cache = Join-Path $env:RUNNER_TEMP 'quick-start-npm'
+          npx --yes chvm@1.5.0 update
+          if ($LASTEXITCODE -ne 0) { throw 'Catalog update failed' }
+          npx --yes chvm@1.5.0 install 1465706
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned install failed' }
+          $located = (npx --yes chvm@1.5.0 which 1465706 | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned locator failed' }
+          if (-not (Test-Path -LiteralPath $located -PathType Leaf)) { throw 'Locator did not return a file' }
+          Write-Host "Verified published npx quick start for $platform"
