@@ -1,0 +1,59 @@
+name: Windows Chrome for Testing stock research
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/cft-win64-stock-probe.yml'
+      - 'scripts/cft-win64-lab/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cft-win64-stock-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  provenance:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    name: Stock Windows extraction and Authenticode only
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record Windows Authenticode for the official stock archive without executing it
+        shell: pwsh
+        run: |
+          $lab = Join-Path $env:RUNNER_TEMP ('stock cft signature ' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $lab | Out-Null
+          try { ./scripts/cft-win64-lab/stock.ps1 -Lab $lab }
+          finally { Remove-Item -LiteralPath $lab -Recurse -Force }
+  runtime:
+    needs: provenance
+    name: Independent stock Windows loopback launch research
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.0'
+      - name: Verify the official archive again into fresh runner-local storage
+        shell: pwsh
+        run: |
+          $lab = Join-Path $env:RUNNER_TEMP ('stock cft runtime ' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $lab | Out-Null
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "WIN_CFT_LAB=$lab"
+          ./scripts/cft-win64-lab/stock.ps1 -Lab $lab
+      - name: Attempt normal execution once, without changing any security settings
+        shell: pwsh
+        run: node scripts/cft-win64-lab/render.mjs
+      - name: Remove the disposable archive, browser and profile
+        if: always() && env.WIN_CFT_LAB != ''
+        shell: pwsh
+        run: Remove-Item -LiteralPath $env:WIN_CFT_LAB -Recurse -Force
