@@ -102,3 +102,4 @@ jobs:
             throw 'Modified artifact did not fail the digest check'
           }
           Write-Host 'Modified transfer copy rejected.'
+          exit 0 # The negative npm command's nonzero exit was expected.
