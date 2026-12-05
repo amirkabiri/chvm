@@ -1,0 +1,18 @@
+{
+  "name": "chvm-e2e-pinned-chrome-example",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": "22.22.0"
+  },
+  "scripts": {
+    "e2e": "node run.mjs all",
+    "e2e:playwright": "node run.mjs playwright",
+    "e2e:cypress": "node run.mjs cypress"
+  },
+  "dependencies": {
+    "@playwright/test": "1.65.0",
+    "chvm": "1.7.1",
+    "cypress": "16.5.0"
+  }
+}
