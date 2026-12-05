@@ -135,11 +135,21 @@ function validateRender(result, target, snapshot) {
   assert.ok(!result.error, 'Fixture could not report browser metadata: ' + result.error);
   assert.equal(result.text, 'chvm native smoke rendered');
   assert.equal(result.width, 120, 'Browser must calculate the fixture layout');
-  assert.equal(result.hints?.architecture, target.clientArch, 'Unexpected browser-reported architecture');
-  assert.equal(result.hints?.bitness, '64', 'Browser must be 64-bit');
+  const classicMac = target.runnerArch === 'ARM64' && snapshot.macHeadless === '--headless';
+  const architectureHint = result.hints?.architecture;
+  const bitnessHint = result.hints?.bitness;
+  // M108's classic macOS mode can omit these hints. That case separately
+  // requires an ARM64-only Mach-O and a successful native render.
+  if (!classicMac || architectureHint) {
+    assert.equal(architectureHint, target.clientArch, 'Unexpected browser-reported architecture');
+  }
+  if (!classicMac || bitnessHint) assert.equal(bitnessHint, '64', 'Browser must be 64-bit');
   assert.notEqual(result.hints?.wow64, true, 'Browser is running under WOW64');
-  const fullVersion = result.hints.fullVersionList?.find(entry => entry.brand === 'Chromium')?.version
-    ?? result.hints.uaFullVersion;
+  let fullVersion = result.hints?.fullVersionList?.find(entry => entry.brand === 'Chromium')?.version
+    ?? result.hints?.uaFullVersion;
+  if (classicMac && (!fullVersion || /\.0\.0$/.test(fullVersion))) {
+    fullVersion = result.userAgent?.match(/(?:HeadlessChrome|Chrome)\/(\d+\.\d+\.\d+\.\d+)/)?.[1];
+  }
   assert.match(fullVersion ?? '', /^\d+\.\d+\.\d+\.\d+$/, 'Browser did not report a full version');
   assert.equal(fullVersion, snapshot.browserVersion, 'Running snapshot version does not match the pinned artifact');
   validateColorMix(result.colors, snapshot.colorMix);
@@ -298,6 +308,9 @@ async function smoke(packageDir, scratch, snapshot) {
     'Executable is not in the fresh chvm install directory');
   const executableArch = await executableArchitectures(executable);
   assert.ok(executableArch.includes(process.arch), 'Downloaded executable has no matching native slice');
+  if (target.runnerArch === 'ARM64' && snapshot.macHeadless === '--headless') {
+    assert.deepEqual(executableArch, ['arm64'], 'Classic Mac snapshot must have only a native ARM64 slice');
+  }
   const profile = await mkdtemp(join(scratch, 'isolated-profile-'));
   console.log('Packaged CLI which returned the independently verified executable. Launching with a disposable profile and local-only fixture.');
   const asset = [target.assetPrefix, revision, target.archive].join('/');
@@ -312,7 +325,9 @@ async function smoke(packageDir, scratch, snapshot) {
       '- Snapshot object: ' + asset,
       '- Catalog label: ' + catalogVersion,
       '- Browser-reported full version: ' + observed.fullVersion,
-      '- Browser-reported architecture: ' + observed.hints.architecture + '/' + observed.hints.bitness,
+      observed.hints?.architecture && observed.hints?.bitness
+        ? '- Browser-reported architecture: ' + observed.hints.architecture + '/' + observed.hints.bitness
+        : '- Browser architecture hint absent; verified by the ARM64-only executable and successful native render.',
       '- Executable architectures: ' + executableArch.join(', '),
       '- Exact path from chvm which: passed',
       '- Loopback HTML/JS/layout: passed',
