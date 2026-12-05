@@ -114,10 +114,10 @@ export async function publish(_, { cwd, env, nextRelease, logger }) {
     // Do not retry publishing, even when registry verification is delayed.
     let observed;
     let status;
-    for (let attempt = 0; attempt < 30; attempt++) {
+    for (let attempt = 0; attempt < 60; attempt++) {
       try {
         const metadata = new URL('chvm/' + encodeURIComponent(nextRelease.version), registry);
-        metadata.searchParams.set('verification', String(attempt + 1));
+        metadata.searchParams.set('verification', `${process.env.GITHUB_RUN_ID ?? 'release'}-${attempt + 1}`);
         const response = await fetch(metadata, {
           headers: { 'Cache-Control': 'no-cache' },
           signal: AbortSignal.timeout(5000),
@@ -136,7 +136,7 @@ export async function publish(_, { cwd, env, nextRelease, logger }) {
         status = 'request failed';
       }
       if (observed !== undefined) break;
-      if (attempt < 29) await sleep(5000);
+      if (attempt < 59) await sleep(5000);
     }
     logger.log('Exact npm version lookup returned %s', status);
     assert.equal(observed, artifact.integrity,
