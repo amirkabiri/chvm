@@ -92,8 +92,6 @@ try {
         LAB_CHROME: binary,
         LAB_ORIGIN: base,
         LAB_CHROME_VERSION: version,
-        DEBUG: 'cypress:server:browsers:chrome,cypress:server:browsers:browser-cri-client,cypress:launcher:browsers',
-        CYPRESS_BROWSER_CONNECT_TIMEOUT: '25000',
       },
     });
     const [status] = await once(child, 'exit');
