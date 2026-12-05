@@ -74,10 +74,12 @@ describe('chvm update (bundled CLI, offline)', () => {
     expect(readFileSync(cache, 'utf8')).toBe(original);
   });
 
-  it('forces a fresh download and bypasses the HTTP cache', () => {
+  it('forces a download and requests HTTP cache revalidation', () => {
     writeFileSync(cache, JSON.stringify([version]));
     const result = runUpdate(`async (_url, options) => {
-      if (options.cache !== 'no-store') throw new Error('expected no-store');
+      if (new Headers(options.headers).get('cache-control') !== 'no-cache') {
+        throw new Error('expected a cache revalidation request');
+      }
       return Response.json(${JSON.stringify([updatedVersion])});
     }`, '--force');
     expect(result.status).toBe(0);
