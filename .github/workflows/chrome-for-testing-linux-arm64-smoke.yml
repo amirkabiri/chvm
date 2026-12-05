@@ -1,0 +1,70 @@
+name: Stock Chrome for Testing on Linux ARM64
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/chrome-for-testing-linux-arm64-smoke.yml'
+      - 'scripts/chrome-for-testing-linux-arm64-smoke.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cft-linux-arm64-stock-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04-arm
+    name: Full official build with stock renderer sandbox
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.0'
+      - name: Observe stock runner policy (read only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          test "$RUNNER_ARCH" = ARM64
+          test "$(id -u)" -ne 0
+          uname -m
+          . /etc/os-release
+          echo "$PRETTY_NAME"
+          for setting in apparmor_restrict_unprivileged_userns unprivileged_userns_clone; do
+            file="/proc/sys/kernel/$setting"
+            if [ -r "$file" ]; then printf '%s=%s\n' "$setting" "$(cat "$file")"; fi
+          done
+      - name: Verify and launch official stock Chrome once without security changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          lab="$(mktemp -d "${RUNNER_TEMP}/cft-linux-arm64.XXXXXXXX")"
+          trap 'rm -rf -- "$lab"' EXIT
+          version=158.0.8127.107
+          revision=1727472
+          url="https://storage.googleapis.com/chrome-for-testing-public/$version/linux-arm64/chrome-linux-arm64.zip"
+          curl --proto '=https' --tlsv1.2 -fsS --retry 2 --connect-timeout 15 --max-time 90 \
+            "https://googlechromelabs.github.io/chrome-for-testing/$version.json" -o "$lab/catalog.json"
+          node -e '
+            const assert = require("node:assert/strict");
+            const [path, version, revision, target] = process.argv.slice(1);
+            const catalog = JSON.parse(require("node:fs").readFileSync(path, "utf8"));
+            assert.equal(catalog.version, version);
+            assert.equal(catalog.revision, revision);
+            const picks = catalog.downloads.chrome.filter(row => row.platform === "linux-arm64");
+            assert.deepEqual(picks, [{ platform: "linux-arm64", url: target }]);
+          ' "$lab/catalog.json" "$version" "$revision" "$url"
+          curl --proto '=https' --tlsv1.2 -fsS --retry 2 --connect-timeout 15 --max-time 120 "$url" -o "$lab/chrome.zip"
+          test "$(stat -c '%s' "$lab/chrome.zip")" = 205800827
+          printf '%s  %s\n' '18368baabebfa6cef247752a0c2778f431ed03c3940f64befea8b8fe2cee6d10' "$lab/chrome.zip" | sha256sum -c -
+          unzip -q "$lab/chrome.zip" -d "$lab"
+          browser="$lab/chrome-linux-arm64/chrome"
+          test -f "$browser" && test ! -L "$browser"
+          node scripts/chrome-for-testing-linux-arm64-smoke.mjs "$browser"
