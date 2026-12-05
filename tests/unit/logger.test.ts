@@ -1,169 +1,118 @@
-import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
-import fs from 'fs';
-import os from 'os';
-import { join } from 'path';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  clearLogs,
+  createLogger,
+  formatLogMessage,
+  rotateLogFile,
+} from '../../src/lib/logger.js';
 
-let testDir: string;
+const fixedTime = '2026-01-02T03:04:05.006Z';
 
-describe('Unit: logger module', () => {
-  beforeEach(() => {
-    testDir = fs.mkdtempSync(join(os.tmpdir(), 'chvm-logger-test-'));
+describe('filesystem logger behavior in an isolated home', () => {
+  let home: string;
+  let logsDir: string;
+  let logFile: string;
+
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), 'chvm-logger-'));
+    logsDir = join(home, 'logs');
+    logFile = join(logsDir, 'chvm.log');
   });
 
-  afterEach(() => {
-    if (testDir && fs.existsSync(testDir)) {
-      fs.rmSync(testDir, { recursive: true, force: true });
-    }
+  afterEach(async () => {
+    jest.useRealTimers();
+    await rm(home, { recursive: true, force: true });
   });
 
-  describe('createLogger', () => {
-    it('should create logger instance', async () => {
-      const { createLogger } = await import('../../src/lib/logger.js');
+  it('formats the exact timestamp, level and message under a controlled clock', () => {
+    jest.useFakeTimers({ now: new Date(fixedTime) });
 
-      const logger = createLogger({ chvmHome: testDir });
-
-      expect(logger).toBeDefined();
-      expect(logger.info).toBeDefined();
-      expect(logger.error).toBeDefined();
-      expect(logger.warn).toBeDefined();
-      expect(logger.debug).toBeDefined();
-    });
-
-    it('should write logs to file', async () => {
-      const { createLogger } = await import('../../src/lib/logger.js');
-
-      const logger = createLogger({ chvmHome: testDir });
-
-      logger.info('Test message');
-
-      // Wait a bit for file write
-      await new Promise(resolve => setTimeout(resolve, 100));
-
-      const logFile = join(testDir, 'logs', 'chvm.log');
-
-      if (fs.existsSync(logFile)) {
-        const content = fs.readFileSync(logFile, 'utf8');
-        expect(content).toContain('Test message');
-      }
-    });
-
-    it('should support different log levels', async () => {
-      const { createLogger } = await import('../../src/lib/logger.js');
-
-      const logger = createLogger({
-        chvmHome: testDir,
-        level: 'debug',
-      });
-
-      logger.debug('Debug message');
-      logger.info('Info message');
-      logger.warn('Warning message');
-      logger.error('Error message');
-
-      // Should not throw
-      expect(true).toBe(true);
-    });
-
-    it('should respect log level filtering', async () => {
-      const { createLogger } = await import('../../src/lib/logger.js');
-
-      const logger = createLogger({
-        chvmHome: testDir,
-        level: 'error',
-      });
-
-      logger.debug('Debug message');
-      logger.info('Info message');
-      logger.error('Error message');
-
-      await new Promise(resolve => setTimeout(resolve, 100));
-
-      const logFile = join(testDir, 'logs', 'chvm.log');
-
-      if (fs.existsSync(logFile)) {
-        const content = fs.readFileSync(logFile, 'utf8');
-        expect(content).toContain('Error message');
-        expect(content).not.toContain('Debug message');
-        expect(content).not.toContain('Info message');
-      }
-    });
+    expect(formatLogMessage('debug', 'fixture detail')).toBe(
+      `${fixedTime} [debug] fixture detail`
+    );
   });
 
-  describe('formatLogMessage', () => {
-    it('should format log messages with timestamp', async () => {
-      const { formatLogMessage } = await import('../../src/lib/logger.js');
+  it('writes default info and higher levels synchronously in call order', async () => {
+    jest.useFakeTimers({ now: new Date(fixedTime) });
+    const logger = createLogger({ chvmHome: home });
 
-      const formatted = formatLogMessage('info', 'Test message');
+    logger.debug('not collected by default');
+    logger.info('install began');
+    logger.warn('fixture warning');
+    logger.error('fixture error');
 
-      expect(formatted).toContain('info');
-      expect(formatted).toContain('Test message');
-      expect(formatted).toMatch(/\d{4}-\d{2}-\d{2}/); // Date format
-    });
-
-    it('should include log level in message', async () => {
-      const { formatLogMessage } = await import('../../src/lib/logger.js');
-
-      const levels = ['debug', 'info', 'warn', 'error'] as const;
-
-      for (const level of levels) {
-        const formatted = formatLogMessage(level, 'Message');
-        expect(formatted.toLowerCase()).toContain(level);
-      }
-    });
+    expect(await readFile(logFile, 'utf8')).toBe(
+      `${fixedTime} [info] install began\n` +
+      `${fixedTime} [warn] fixture warning\n` +
+      `${fixedTime} [error] fixture error\n`
+    );
   });
 
-  describe('rotateLogFile', () => {
-    it('should rotate log file when size exceeds limit', async () => {
-      const { rotateLogFile } = await import('../../src/lib/logger.js');
+  it('records debug detail when the debug threshold is explicitly selected', async () => {
+    jest.useFakeTimers({ now: new Date(fixedTime) });
+    const logger = createLogger({ chvmHome: home, level: 'debug' });
 
-      const logFile = join(testDir, 'test.log');
+    logger.debug('fixture debug detail');
 
-      // Create a large log file
-      fs.writeFileSync(logFile, 'a'.repeat(1024 * 1024 * 5)); // 5MB
-
-      await rotateLogFile(logFile, { maxSize: 1024 * 1024 }); // 1MB max
-
-      // Original should be rotated
-      const rotatedFile = `${logFile}.1`;
-      expect(fs.existsSync(rotatedFile) || !fs.existsSync(logFile)).toBe(true);
-    });
-
-    it('should keep specified number of rotated logs', async () => {
-      const { rotateLogFile } = await import('../../src/lib/logger.js');
-
-      const logFile = join(testDir, 'test.log');
-
-      // Create log file
-      fs.writeFileSync(logFile, 'test');
-
-      await rotateLogFile(logFile, { maxFiles: 3 });
-
-      // Should not create more than maxFiles rotated logs
-      expect(true).toBe(true); // Placeholder - actual implementation will enforce this
-    });
+    expect(await readFile(logFile, 'utf8')).toBe(`${fixedTime} [debug] fixture debug detail\n`);
   });
 
-  describe('clearLogs', () => {
-    it('should clear all log files', async () => {
-      const { clearLogs } = await import('../../src/lib/logger.js');
+  it('writes only allowed messages at the error threshold', async () => {
+    jest.useFakeTimers({ now: new Date(fixedTime) });
+    const logger = createLogger({ chvmHome: home, level: 'error' });
 
-      const logsDir = join(testDir, 'logs');
-      fs.mkdirSync(logsDir, { recursive: true });
+    logger.debug('filtered detail');
+    logger.info('filtered status');
+    logger.warn('filtered warning');
+    logger.error('retained failure');
 
-      fs.writeFileSync(join(logsDir, 'chvm.log'), 'log content');
-      fs.writeFileSync(join(logsDir, 'chvm.log.1'), 'old log');
+    expect(await readFile(logFile, 'utf8')).toBe(`${fixedTime} [error] retained failure\n`);
+  });
 
-      await clearLogs(testDir);
+  it('does not rotate an absent file or a file exactly at the size threshold', async () => {
+    await mkdir(logsDir);
+    await rotateLogFile(logFile, { maxSize: 4 });
+    expect(await readdir(logsDir)).toEqual([]);
 
-      // Logs should be cleared or directory empty
-      const files = fs.readdirSync(logsDir);
-      expect(files.length).toBe(0);
-    });
+    await writeFile(logFile, '1234');
+    await rotateLogFile(logFile, { maxSize: 4 });
+    expect(await readFile(logFile, 'utf8')).toBe('1234');
+    expect(await readdir(logsDir)).toEqual(['chvm.log']);
+  });
 
-    it('should not fail if logs directory does not exist', async () => {
-      const { clearLogs } = await import('../../src/lib/logger.js');
+  it('rotates new bytes into .1, shifts the prior backup, and drops the oldest', async () => {
+    await mkdir(logsDir);
+    await writeFile(logFile, 'current data');
+    await writeFile(logFile + '.1', 'previous backup');
+    await writeFile(logFile + '.2', 'expired backup');
 
-      await expect(clearLogs(testDir)).resolves.not.toThrow();
-    });
+    await rotateLogFile(logFile, { maxSize: 4, maxFiles: 3 });
+
+    expect(existsSync(logFile)).toBe(false);
+    expect((await readdir(logsDir)).sort()).toEqual(['chvm.log.1', 'chvm.log.2']);
+    expect(await readFile(logFile + '.1', 'utf8')).toBe('current data');
+    expect(await readFile(logFile + '.2', 'utf8')).toBe('previous backup');
+  });
+
+  it('clears log files but leaves neighboring state alone', async () => {
+    const registry = join(home, 'installed.json');
+    await mkdir(logsDir);
+    await writeFile(logFile, 'current log');
+    await writeFile(logFile + '.1', 'prior log');
+    await writeFile(registry, '{}');
+
+    await clearLogs(home);
+
+    expect(await readdir(logsDir)).toEqual([]);
+    expect(await readFile(registry, 'utf8')).toBe('{}');
+  });
+
+  it('does not create a directory when there are no logs to clear', async () => {
+    await expect(clearLogs(home)).resolves.toBeUndefined();
+    expect(existsSync(logsDir)).toBe(false);
   });
 });

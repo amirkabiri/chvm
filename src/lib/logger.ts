@@ -34,7 +34,7 @@ export interface RotateOptions {
 
 export function createLogger(options: LoggerOptions): Logger {
   const { chvmHome, level = 'info' } = options;
-  const currentLevel = LOG_LEVELS[level] || LOG_LEVELS.info;
+  const currentLevel = LOG_LEVELS[level] ?? LOG_LEVELS.info;
   const logsDir = join(chvmHome, 'logs');
   const logFile = join(logsDir, 'chvm.log');
 
