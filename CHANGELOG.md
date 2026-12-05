@@ -1,3 +1,13 @@
+## [1.5.0](https://github.com/amirkabiri/chvm/compare/v1.4.3...v1.5.0) (2026-12-05)
+
+### ✨ Features
+
+* preview managed Chrome for Testing on Linux x64 ([#43](https://github.com/amirkabiri/chvm/issues/43)) ([001b36d](https://github.com/amirkabiri/chvm/commit/001b36d67ddc1beb9a53ea7d8540bba120913218))
+
+### 👷 CI/CD
+
+* wait for exact registry integrity after npm publishes ([#44](https://github.com/amirkabiri/chvm/issues/44)) ([66acf3e](https://github.com/amirkabiri/chvm/commit/66acf3e6be2a38e82ed6e4c39a04c2fb5dd81cfe))
+
 ## [1.4.3](https://github.com/amirkabiri/chvm/compare/v1.4.2...v1.4.3) (2026-12-05)
 
 ### 🐛 Bug Fixes
