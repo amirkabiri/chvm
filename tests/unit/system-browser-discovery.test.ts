@@ -107,7 +107,7 @@ describe('system browser discovery (offline fixtures)', () => {
 
   it('fails closed on a mismatched signer or product', async () => {
     for (const [changes, reason] of [
-      [{ subject: 'CN=Other Publisher, O=Other Publisher' }, 'signature-unverified'],
+      [{ subject: 'CN=Other Publisher, O=Other Publisher' }, 'publisher-unverified'],
       [{ status: 'HashMismatch' }, 'signature-unverified'],
       [{ product: 'Other Product' }, 'identity-unverified'],
       [{ version: 'offline' }, 'metadata-unavailable'],
