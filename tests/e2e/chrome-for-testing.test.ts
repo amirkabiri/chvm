@@ -86,7 +86,7 @@ describe('exact Chrome for Testing, offline', () => {
 
   function runRejectedInstall(kind: 'catalog' | 'size' | 'redirect') {
     const preload = join(temp, 'offline-fetch.cjs');
-    const requests = join(temp, 'requests');
+    const requests = join(temp, kind + '-requests');
     writeFileSync(preload, [
       "const { appendFileSync } = require('node:fs');",
       'globalThis.fetch = async input => {',
