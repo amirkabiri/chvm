@@ -1,0 +1,34 @@
+name: Read-only release plan rehearsal
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/release-plan-rehearsal.yml'
+      - '.releaserc.json'
+      - 'scripts/release/rehearse-release-plan.mjs'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: npm install --global npm@11.6.2
+      - run: pnpm install --frozen-lockfile
+      - name: Rehearse semantic planning without credentials or network writes
+        run: node scripts/release/rehearse-release-plan.mjs
