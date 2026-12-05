@@ -6,6 +6,7 @@ const retained = new Set([
   '--headless', '--window-size', '--force-device-scale-factor',
   '--remote-debugging-port', '--remote-debugging-address', '--proxy-server',
   '--host-resolver-rules', '--disable-background-networking', '--no-first-run',
+  '--proxy-bypass-list', '--enable-automation',
 ]);
 const split = arg => arg.split('=', 1)[0];
 const internal = new Set([...retained, '--user-data-dir', '--disk-cache-dir']);
@@ -29,7 +30,7 @@ module.exports = defineConfig({
         // The Cypress Chrome launcher supplies security exceptions by default. Keep
         // only the options needed for the controlled test and the local framework.
         launch.args = launch.args.filter(arg => retained.has(split(arg)) &&
-          !['--host-resolver-rules', '--disable-background-networking', '--no-first-run'].includes(split(arg)));
+          !['--host-resolver-rules', '--disable-background-networking', '--no-first-run', '--proxy-bypass-list'].includes(split(arg)));
         debugFlag = launch.args.find(arg => /^--remote-debugging-port=\d+$/.test(arg));
         assert.ok(debugFlag);
         assert.ok(launch.args.includes('--remote-debugging-address=' + loopback));
@@ -38,11 +39,15 @@ module.exports = defineConfig({
           const value = arg.slice('--proxy-server='.length);
           const url = new URL(value.includes('://') ? value : 'http://' + value);
           assert.equal(url.hostname, loopback, 'Cypress proxy must be local');
+          if (!launch.args.includes('--proxy-bypass-list=<-loopback>')) {
+            launch.args.push('--proxy-bypass-list=<-loopback>');
+          }
         }
         launch.args.push(
           '--disable-background-networking', '--no-first-run',
-          '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'
+          '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'
         );
+        console.log('Cypress target Chrome options:', launch.args.map(split).join(' '));
         return launch;
       });
       on('task', {
@@ -61,7 +66,8 @@ module.exports = defineConfig({
             for (const arg of args) {
               assert.ok(arg === 'about:blank' || internal.has(split(arg)), 'Unexpected flag on the running Chrome: ' + split(arg));
             }
-            return args.map(split).join(' ');
+            console.log('Verified live Chrome options:', args.map(split).join(' '));
+            return true;
           }
           throw new Error('Could not verify the live Chrome process arguments');
         },
