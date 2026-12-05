@@ -118,9 +118,15 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --global npm@11.6.2
+      - name: Require one immutable artifact ID
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ needs.plan.outputs.artifact_id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
       - uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ needs.plan.outputs.artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/release-shadow
       - name: Smoke-test the exact real-history candidate offline
         shell: pwsh
