@@ -24,7 +24,7 @@ describe('pinned Mozilla tar inventory', () => {
     expect(() => parseMozillaTarListing(row(name))).toThrow(/Unexpected/);
   });
 
-  it.each(['lrwxrwxrwx', 'hrwxr-xr-x', 'crw-r---w-', '-rwsr-xr-x', 'drwxr-xr-x'])(
+  it.each(['lrwxrwxrwx', 'hrwxr-xr-x', 'crw-r---w-', '-rwsr-xr-x', '-rwxrwxr-x', 'drwxr-xr-x'])(
     'rejects linked or special entries and special mode bits: %s',
     mode => {
       expect(() => parseMozillaTarListing(row('firefox/firefox').replace('-rwxr-xr-x', mode)))
