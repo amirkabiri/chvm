@@ -13,7 +13,7 @@ const snapshots = [
   { revision: '1465706', catalogVersion: '138.0.7204.185', browserVersion: '138.0.7204.0',
     headless: '--headless=new', colorMix: true },
   { revision: '1048383', catalogVersion: '108.0.5306.0', browserVersion: '108.0.5306.0',
-    headless: '--headless=chrome', colorMix: false },
+    headless: '--headless=chrome', macHeadless: '--headless', colorMix: false },
 ];
 const targets = {
   'darwin-arm64': {
@@ -197,7 +197,8 @@ async function observeBrowser(executable, profile, target, snapshot) {
     const proxyPort = await listen(denyProxy);
     const pagePort = await listen(localPage);
     browser = spawn(executable, [
-      snapshot.headless,
+      (process.platform === 'darwin' && snapshot.macHeadless) || snapshot.headless,
+      '--enable-logging=stderr',
       '--user-data-dir=' + profile,
       '--disable-background-networking',
       '--disable-component-update',
