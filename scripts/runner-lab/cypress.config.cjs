@@ -11,6 +11,7 @@ const retained = new Set([
 ]);
 const split = arg => arg.split('=', 1)[0];
 const internal = new Set([...retained, '--user-data-dir', '--disk-cache-dir']);
+const chromiumGenerated = new Set(['--noerrdialogs', '--ozone-platform=headless', '--flag-switches-begin', '--flag-switches-end']);
 const loopback = '127.0.0.1';
 
 async function withLocalBrowser(debugFlag, exercise) {
@@ -104,8 +105,9 @@ module.exports = defineConfig({
             const actual = await request('Browser.getBrowserCommandLine');
             assert.equal(fs.realpathSync(actual.arguments[0]), binary);
             assert.ok(actual.arguments.includes(debugFlag));
+            console.log('Live target Chrome option names:', actual.arguments.slice(1).map(split).join(' '));
             for (const arg of actual.arguments.slice(1)) {
-              assert.ok(arg === 'about:blank' || internal.has(split(arg)), 'Unexpected flag on the running Chrome: ' + split(arg));
+              assert.ok(arg === 'about:blank' || chromiumGenerated.has(arg) || internal.has(split(arg)), 'Unexpected flag on the running Chrome: ' + split(arg));
             }
             const version = await request('Browser.getVersion');
             assert.equal(version.product.split('/').at(-1), process.env.LAB_CHROME_VERSION);
