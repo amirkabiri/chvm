@@ -52,7 +52,10 @@ jobs:
           set -euo pipefail
           sudo unshare --net /bin/bash -ceu '
             ip link set lo up
-            test "$(ls /sys/class/net)" = lo
+            ip -o link show | grep -E "^1: lo:"
+            test "$(ip -o link show | wc -l)" = 1
+            test -z "$(ip -4 route show default)"
+            test -z "$(ip -6 route show default)"
             exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
               env -i PATH="$3:/usr/bin:/bin" LANG=C.UTF-8 HOME="$4/home" TMPDIR="$4/tmp" \
               JELLYFIN_WEBOS_CHROME="$5" WORK="$4" /bin/bash -ceu "$6"
