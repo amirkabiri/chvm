@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runBuiltCli } from '../helpers/run-built-cli.js';
 import { cleanupTestDir, createTestDir } from '../helpers/test-utils.js';
@@ -92,5 +92,57 @@ describe('chvm open (bundled CLI, offline)', () => {
     expect(result.stderr).toContain('Version "' + oldRevision + '" not found');
     expect(result.stdout).not.toContain('Opening Chromium');
     expect(existsSync(join(home, 'installed.json'))).toBe(false);
+  });
+
+  const macArm = process.platform === 'darwin' && process.arch === 'arm64';
+  const winX64 = process.platform === 'win32' && process.arch === 'x64';
+
+  (macArm || winX64 ? it : it.skip)('passes a space-containing profile as one literal native argument', () => {
+    const spacedHome = join(home, 'home with spaces');
+    const app = join(spacedHome, 'installs', macArm ? 'Chromium Test.app' : 'Chrome Test');
+    const executable = macArm ? join(app, 'Contents', 'MacOS', 'Chromium') : join(app, 'chrome.exe');
+    mkdirSync(dirname(executable), { recursive: true });
+    writeFileSync(executable, 'not a browser'); // The subprocess boundary is a controlled fixture.
+    writeFileSync(join(spacedHome, 'installed.json'), JSON.stringify({ [version]: { path: app, revision: String(oldRevision) } }));
+
+    const preload = join(home, 'capture-launch.cjs');
+    const capturedPath = join(home, 'launch.json');
+    writeFileSync(preload, [
+      "const child = require('node:child_process');",
+      "const fs = require('node:fs');",
+      "const { EventEmitter } = require('node:events');",
+      "const record = (kind, file, args, options) => fs.writeFileSync(process.env.CHVM_TEST_LAUNCH_JSON,",
+      "  JSON.stringify({ kind, file, args, options }));",
+      "child.execFile = (file, args, options, callback) => {",
+      "  record('execFile', file, args, options); queueMicrotask(() => callback(null));",
+      "};",
+      "child.spawn = (file, args, options) => {",
+      "  record('spawn', file, args, options); const result = new EventEmitter();",
+      "  result.unref = () => {}; queueMicrotask(() => result.emit('spawn')); return result;",
+      "};",
+      "child.exec = () => { throw new Error('must not start a shell'); };",
+    ].join('\n'));
+    const cli = fileURLToPath(new URL('../../dist/cli.cjs', import.meta.url));
+    const result = spawnSync(process.execPath, ['--require', preload, cli, 'open', String(oldRevision)], {
+      encoding: 'utf8',
+      env: { ...process.env, CHVM_HOME: spacedHome, CHVM_TEST_LAUNCH_JSON: capturedPath, NO_COLOR: '1' },
+      timeout: 10_000,
+    });
+    if (result.error) throw result.error;
+    const profile = '--user-data-dir=' + join(spacedHome, 'profiles', version);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    const launch = JSON.parse(readFileSync(capturedPath, 'utf8'));
+    expect(launch).toEqual(macArm ? {
+      kind: 'execFile',
+      file: '/usr/bin/open',
+      args: ['-n', '-a', app, '--args', profile],
+      options: { shell: false },
+    } : {
+      kind: 'spawn',
+      file: executable,
+      args: [profile],
+      options: { detached: true, shell: false, stdio: 'ignore' },
+    });
   });
 });
