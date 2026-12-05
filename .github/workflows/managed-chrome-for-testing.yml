@@ -92,3 +92,49 @@ jobs:
         if: always() && env.LAB_DIR != ''
         shell: bash
         run: rm -rf -- "$LAB_DIR"
+
+  mac-browser:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    name: Packed CLI and signed Chrome on macOS ARM64
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.0'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Install from the packaged CLI and render with the signed ARM64 browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$RUNNER_ARCH" = ARM64
+          lab="$(mktemp -d "${RUNNER_TEMP}/chvm-managed-cft-mac.XXXXXXXX")"
+          trap 'rm -rf -- "$lab"' EXIT
+          mkdir "$lab/consumer"
+          printf '{"private":true}\n' > "$lab/consumer/package.json"
+          npm pack --offline --ignore-scripts --pack-destination "$lab"
+          packages=("$lab"/chvm-*.tgz)
+          test "${#packages[@]}" = 1
+          npm install --offline --ignore-scripts --no-audit --no-fund --no-save \
+            --no-package-lock --prefix "$lab/consumer" "${packages[0]}"
+          export CHVM_HOME="$lab/home with spaces"
+          chvm="$lab/consumer/node_modules/.bin/chvm"
+          version=158.0.8127.107
+          "$chvm" install "$version" --provider chrome-for-testing
+          browser="$("$chvm" which "$version" --provider chrome-for-testing)"
+          canonicalHome="$(node -p 'require("node:fs").realpathSync(process.env.CHVM_HOME)')"
+          test "$browser" = "$canonicalHome/providers/chrome-for-testing/mac-arm64/$version/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+          test ! -e "$CHVM_HOME/installed.json"
+          test ! -e "$CHVM_HOME/available.json"
+          test ! -e "$CHVM_HOME/installs"
+          "$chvm" which "$version" --provider chrome-for-testing --json
+          node scripts/managed-cft-lab/mac-native.mjs "$browser"
