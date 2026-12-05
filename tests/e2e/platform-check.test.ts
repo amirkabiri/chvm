@@ -1,65 +1,85 @@
-import { describe, it, expect } from '@jest/globals';
-import { execSync } from 'child_process';
-import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { runBuiltCli } from '../helpers/run-built-cli.js';
+import { cleanupTestDir, createTestDir } from '../helpers/test-utils.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-const CLI_PATH = join(__dirname, '../../src/cli.cjs');
+const host = `${process.platform}/${process.arch}`;
+const observedCiManifests: Partial<Record<string, string>> = {
+  'darwin/arm64': 'mac_arm',
+  'win32/x64': 'win_x64',
+  'linux/x64': 'linux_x64',
+};
+const platformManifest = observedCiManifests[host];
+const fixture = [{
+  version: '138.0.7204.185',
+  channel: 'Stable',
+  chromium_main_branch_position: 1465706,
+}];
 
-function runCLI(args = '', env: Record<string, string> = {}) {
-  const command = `node ${CLI_PATH} ${args}`;
-  try {
-    return execSync(command, {
-      encoding: 'utf8',
-      stdio: 'pipe',
-      env: { ...process.env, ...env },
+describe(`platform behavior (bundled CLI, offline, host ${host})`, () => {
+  let home: string;
+  let requests: string;
+
+  beforeEach(() => {
+    home = createTestDir('chvm platform ');
+    requests = join(home, 'requests.jsonl');
+    const preload = join(home, 'fetch-fixture.cjs');
+    const portablePreload = preload.replace(/\\/g, '/');
+    const expectedManifest = platformManifest
+      ? 'https://raw.githubusercontent.com/amirkabiri/chvm/refs/heads/main/public/manifest/' +
+        platformManifest + '.json'
+      : null;
+
+    writeFileSync(preload, `
+      const { appendFileSync } = require('node:fs');
+      globalThis.fetch = async input => {
+        const url = String(input);
+        appendFileSync(${JSON.stringify(requests)}, JSON.stringify(url) + '\\n');
+        if (url !== ${JSON.stringify(expectedManifest)}) {
+          throw new Error('Unexpected request in offline platform test');
+        }
+        return Response.json(${JSON.stringify(fixture)});
+      };
+    `);
+    // The bundled CLI helper inherits these values; its fetch cannot reach a
+    // remote service even if the command unexpectedly attempts a request.
+    jest.replaceProperty(process, 'env', {
+      ...process.env,
+      no_proxy: '*',
+      NODE_OPTIONS: [
+        process.env.NODE_OPTIONS,
+        '--require=' + JSON.stringify(portablePreload),
+      ].filter(Boolean).join(' '),
     });
-  } catch (error: any) {
-    return {
-      stdout: error.stdout?.toString() || '',
-      stderr: error.stderr?.toString() || '',
-      status: error.status,
-      error: true,
-    };
-  }
-}
+  });
 
-describe('E2E: Platform Check', () => {
-  const isReallyMacOSArm =
-    process.platform === 'darwin' && process.arch === 'arm64';
+  afterEach(() => {
+    jest.restoreAllMocks();
+    cleanupTestDir(home);
+  });
 
-  if (!isReallyMacOSArm) {
-    it('should reject on non-macOS ARM platform', () => {
-      const result = runCLI('ls');
-      expect((result as any).error).toBe(true);
-      expect((result as any).stderr || (result as any).stdout).toMatch(
-        /macOS.*ARM|Apple Silicon/i
-      );
-    });
-  } else {
-    it('should work on macOS ARM platform', () => {
-      // On correct platform, it should not throw platform errors
-      const result = runCLI('--help');
-      expect(result).toContain('chvm');
-    });
-  }
+  it('exposes help and cached listing without fetching on the observed host', () => {
+    const help = runBuiltCli(['--help'], home);
+    expect(help.status).toBe(0);
+    expect(help.stdout).toContain('Usage: chvm');
 
-  // Mock test - simulate wrong platform
-  it('should detect platform requirements in code', async () => {
-    // We'll test the platform check module directly
-    const { checkPlatform } = await import('../../src/lib/platform-check.js');
+    writeFileSync(join(home, 'available.json'), JSON.stringify(fixture));
+    const list = runBuiltCli(['ls', '--json'], home);
+    expect(list.status).toBe(0);
+    expect(list.stderr).toBe('');
+    expect(JSON.parse(list.stdout)).toEqual({ available: fixture, installed: {} });
+    expect(existsSync(requests)).toBe(false);
+  });
 
-    // This should either succeed (on macOS ARM) or throw
-    const currentPlatform = { platform: process.platform, arch: process.arch };
-
-    if (
-      currentPlatform.platform === 'darwin' &&
-      currentPlatform.arch === 'arm64'
-    ) {
-      expect(() => checkPlatform()).not.toThrow();
-    } else {
-      expect(() => checkPlatform()).toThrow(/macOS.*ARM|Apple Silicon/i);
-    }
+  (platformManifest ? it : it.skip)('refreshes the platform-specific catalog, including catalog-only Linux', () => {
+    const update = runBuiltCli(['update', '--force'], home);
+    expect(update.status).toBe(0);
+    const requestUrls = readFileSync(requests, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+    expect(requestUrls).toEqual([
+      'https://raw.githubusercontent.com/amirkabiri/chvm/refs/heads/main/public/manifest/' +
+        platformManifest + '.json',
+    ]);
+    expect(JSON.parse(readFileSync(join(home, 'available.json'), 'utf8'))).toEqual(fixture);
   });
 });
