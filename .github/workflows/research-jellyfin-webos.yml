@@ -29,9 +29,9 @@ jobs:
           git init --quiet "$d/source"
           git -C "$d/source" -c credential.helper= fetch --quiet --no-tags --depth 1 https://github.com/skarm/jellyfin-webos.git "$pin"
           test "$(git -C "$d/source" rev-parse FETCH_HEAD)" = "$pin"
-          git -C "$d/source" ls-tree -r "$pin" -- frontend tests/browser-smoke.js tests/client-fixture.js | awk '$1 != "100644" { bad=1 } END { exit (bad || NR!=22) }'
-          git -C "$d/source" archive --format=tar "$pin" -- frontend tests/browser-smoke.js tests/client-fixture.js > "$d/fixture.tar"
-          printf '%s  %s\n' f6c5a0e90e692229362fd56110bfb7b621b274b2ad45bee84f724715f9cea537 "$d/fixture.tar" | sha256sum --check --strict
+          git -C "$d/source" ls-tree -r "$pin" -- frontend tests/browser-smoke.js tests/client-fixture.js package.json | awk '$1 != "100644" { bad=1 } END { exit (bad || NR!=23) }'
+          git -C "$d/source" archive --format=tar "$pin" -- frontend tests/browser-smoke.js tests/client-fixture.js package.json > "$d/fixture.tar"
+          printf '%s  %s\n' 1decc5c7eff250aed54e3a4c58a3770d06cecf432b9e99a6847c4171aaaf195f "$d/fixture.tar" | sha256sum --check --strict
           tar -xf "$d/fixture.tar" -C "$d/app"
           echo "Reviewed fixture source commit: $pin"
           curl --proto '=https' -fsS --max-time 45 https://registry.npmjs.org/chvm/-/chvm-1.7.1.tgz -o "$d/chvm.tgz"
