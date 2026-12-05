@@ -37,7 +37,7 @@ describe('chvm which (bundled CLI, offline)', () => {
     mkdirSync(dirname(executable), { recursive: true });
     writeFileSync(executable, 'path lookup fixture, not a browser', { mode: 0o755 });
     writeRegistry(directory);
-    return { directory, executable: realpathSync(executable) };
+    return { directory, executable: realpathSync.native(executable) };
   }
 
   onSupportedHost('returns only the absolute executable path and never creates storage', () => {
@@ -84,13 +84,13 @@ describe('chvm which (bundled CLI, offline)', () => {
 
   onSupportedHost('fails closed for stale, ambiguous, and unmanaged records', () => {
     const { directory } = fixture(false, true);
+    mkdirSync(join(home, 'installs'));
     const unmanaged = runBuiltCli(['which', revisionA], home);
     expect(unmanaged.status).toBe(1);
     expect(unmanaged.stdout).toBe('');
     expect(unmanaged.stderr).toContain('outside the chvm installs directory');
 
     writeRegistry(join(home, 'installs', 'missing'));
-    mkdirSync(join(home, 'installs'));
     const stale = runBuiltCli(['which', revisionA], home);
     expect(stale.status).toBe(1);
     expect(stale.stdout).toBe('');
