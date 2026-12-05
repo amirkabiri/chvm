@@ -110,7 +110,10 @@ try {
   }, { cwd: work, env: localOnly });
   assert.equal(git(['--git-dir=' + mirror, 'show-ref'], scratch), before);
   assert.equal(git(['rev-parse', 'HEAD'], source), sourceSha);
+  let outcome;
   if (!result) {
+    mkdirSync(output);
+    outcome = { schemaVersion: 1, kind: 'none', sourceSha };
     console.log('Shadow plan has no release candidate.');
   } else {
     const { lastRelease, nextRelease } = result;
@@ -167,10 +170,12 @@ try {
     }), /README.md in archive does not match/);
     console.log('Pre-tag rehearsal accepted the prepared archive and rejected stale descriptors, changed notes, changed bytes and a different packaged README.');
     writeFileSync(join(output, 'descriptor.json'), JSON.stringify(descriptor, null, 2) + '\n');
+    outcome = { schemaVersion: 1, kind: 'candidate', sourceSha };
     console.log('Shadow plan produced ' + descriptor.version + ' and ' + descriptor.integrity);
   }
   assert.equal(git(['--git-dir=' + mirror, 'show-ref'], scratch), before);
   assert.equal(git(['status', '--porcelain'], source), '');
+  writeFileSync(join(output, 'plan-outcome.json'), JSON.stringify(outcome, null, 2) + '\n', { flag: 'wx' });
   console.log('Source checkout and local mirror refs unchanged; no tags or network writes.');
 } finally {
   if (artifact) rmSync(artifact.directory, { recursive: true, force: true });
