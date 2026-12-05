@@ -24,8 +24,18 @@ jobs:
       github.repository == 'amirkabiri/chvm' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
-    name: Managed Firefox ESR 140.0 via the packed CLI (Ubuntu 22.04 x64)
-    runs-on: ubuntu-22.04
+    name: Managed Firefox ESR 140.0 via the packed CLI (${{ matrix.runner }} x64)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            gtk: libgtk-3-0
+            alsa: libasound2
+          - runner: ubuntu-24.04
+            gtk: libgtk-3-0t64
+            alsa: libasound2t64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -41,9 +51,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - name: Install runtime and test dependencies
+        env:
+          GTK_PACKAGE: ${{ matrix.gtk }}
+          ALSA_PACKAGE: ${{ matrix.alsa }}
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libgtk-3-0 libdbus-glib-1-2 libasound2 python3-pil xz-utils
+          sudo apt-get install --yes --no-install-recommends "$GTK_PACKAGE" libdbus-glib-1-2 "$ALSA_PACKAGE" python3-pil xz-utils
       - name: Pack, install, and locate the verified Mozilla build
         shell: bash
         run: |
