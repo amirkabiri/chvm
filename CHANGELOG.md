@@ -1,3 +1,9 @@
+## [1.8.0](https://github.com/amirkabiri/chvm/compare/v1.7.3...v1.8.0) (2026-12-05)
+
+### ✨ Features
+
+* manage two exact Chrome for Testing builds side by side ([#82](https://github.com/amirkabiri/chvm/issues/82)) ([7e0ea40](https://github.com/amirkabiri/chvm/commit/7e0ea4047892981ee7ef9f8a02271a8e18121ebe))
+
 ## [1.7.3](https://github.com/amirkabiri/chvm/compare/v1.7.2...v1.7.3) (2026-12-05)
 
 ### 📚 Documentation
