@@ -8,6 +8,7 @@ on:
       - '.github/workflows/release-shadow.yml'
       - 'scripts/release/plan-real-artifact.mjs'
       - 'scripts/release/accept-prepared-candidate.mjs'
+      - 'scripts/release/release-freshness*.mjs'
   workflow_dispatch:
     inputs:
       history_mode:
@@ -43,6 +44,8 @@ jobs:
         with:
           node-version: '22'
           cache: pnpm
+      - name: Test stale release candidates without GitHub or registry writes
+        run: node --test scripts/release/release-freshness.test.mjs
       - run: npm install --global npm@11.6.2
       - run: pnpm install --frozen-lockfile
       - name: Plan a candidate without publish permissions
