@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/native-chromium-smoke.yml'
       - 'scripts/check-native-chromium.mjs'
+      - 'src/commands/install.ts'
+      - 'src/lib/installer.ts'
 
 permissions:
   contents: read
