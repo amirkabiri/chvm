@@ -66,15 +66,16 @@ async function plainDir(path: string, create = false): Promise<string> {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     });
   }
-  if (!(await lstat(path)).isDirectory()) {
-    throw new Error('Unsafe Mozilla Firefox storage directory; expected a real directory.');
+  const info = await lstat(path);
+  if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o022) !== 0) {
+    throw new Error('Unsafe Mozilla Firefox storage directory; expected an owned, non-shared real directory.');
   }
   return path;
 }
 
 async function providerDir(home: string, create = false): Promise<string> {
   if (create) await mkdir(home, { recursive: true, mode: 0o700 });
-  const root = await realpath(home);
+  const root = await plainDir(await realpath(home));
   const providers = await plainDir(join(root, 'providers'), create);
   const provider = await plainDir(join(providers, firefoxMozillaProvider), create);
   return plainDir(join(provider, pin.platform), create);
@@ -256,7 +257,9 @@ async function extractVerifiedArchive(archive: string, payload: string): Promise
       const file = join(dir, item);
       const rel = relative(payload, file);
       const info = await lstat(file);
-      if ((info.mode & 0o7000) !== 0) throw new Error('Unexpected permission mode in the Mozilla payload.');
+      if ((info.mode & 0o7022) !== 0 || info.uid !== process.getuid?.()) {
+        throw new Error('Unexpected ownership or permission mode in the Mozilla payload.');
+      }
       if (info.isDirectory() && directories.has(rel)) await verify(file);
       else if (info.isFile() && remaining.get(rel) === info.size) remaining.delete(rel);
       else throw new Error('Unexpected entry in the extracted Mozilla Firefox payload.');
