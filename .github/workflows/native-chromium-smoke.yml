@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-chromium-smoke-${{ github.ref }
+  group: native-chromium-smoke-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -49,9 +49,9 @@ jobs:
           $env:npm_config_cache = Join-Path $packDir 'npm-cache'
           $packJson = npm pack --ignore-scripts --json --pack-destination $packDir
           if ($LASTEXITCODE -ne 0) { throw 'npm pack failed' }
-          $packed = ($packJson -join [Environment]::NewLine) | ConvertFrom-Json
-          if ($packed.Count -ne 1 -or $packed.name -ne 'chvm') { throw 'Unexpected packed package' }
-          $tarball = Join-Path $packDir $packed.filename
+          $packed = @(($packJson -join [Environment]::NewLine) | ConvertFrom-Json)
+          if ($packed.Count -ne 1 -or $packed[0].name -ne 'chvm') { throw 'Unexpected packed package' }
+          $tarball = Join-Path $packDir $packed[0].filename
           Set-Content -Path (Join-Path $consumer 'package.json') -Value '{"private":true}'
           Push-Location $consumer
           try {
