@@ -40,6 +40,29 @@ export interface InstalledBrowser {
   path: string;
 }
 
+async function findStagedApp(extractPath: string): Promise<string> {
+  const files = await fs.readdir(extractPath);
+  if (isWindows()) {
+    const directory = files.find(name => name.includes('chrome-win'));
+    if (directory) return join(extractPath, directory);
+    if (files.includes('chrome.exe')) return extractPath;
+    throw new Error('chrome.exe or chrome-win folder not found');
+  }
+  if (isMacOSArm()) {
+    const app = files.find(name => name.endsWith('.app'));
+    if (app) return join(extractPath, app);
+    const directory = join(extractPath, 'chrome-mac');
+    if (existsSync(directory)) {
+      const nested = (await fs.readdir(directory)).find(name =>
+        name.endsWith('.app')
+      );
+      if (nested) return join(directory, nested);
+    }
+    throw new Error('App bundle not found in extracted files');
+  }
+  throw new Error('Unsupported platform');
+}
+
 export async function installChromium(
   version: string,
   options: InstallCommandOptions
@@ -131,82 +154,39 @@ export async function installChromium(
       const tmpZip = join(chvmHome, 'tmp', `chrome-${revision}.zip`);
       await fs.mkdir(join(chvmHome, 'tmp'), { recursive: true });
 
-      await downloadWithProgress(chromeZip.mediaLink, tmpZip, progress => {
-        spinner.text = `Downloading: ${progress.percentage}% (${Math.round(progress.downloaded / 1024 / 1024)}MB / ${Math.round(progress.total / 1024 / 1024)}MB)`;
-      });
-
-      spinner.text = 'Extracting...';
-
       const finalPath = join(
         chvmHome,
         'installs',
         isWindows() ? installKey : `${installKey}.app`
       );
 
-      await atomicInstall(
-        async tmpDir => {
-          const extractPath = join(tmpDir, 'extracted');
+      try {
+        await downloadWithProgress(chromeZip.mediaLink, tmpZip, progress => {
+          spinner.text = `Downloading: ${progress.percentage}% (${Math.round(progress.downloaded / 1024 / 1024)}MB / ${Math.round(progress.total / 1024 / 1024)}MB)`;
+        });
 
-          spinner.text = 'Extracting zip...';
-          await extractZip(tmpZip, extractPath, progress => {
-            spinner.text = `Extracting: ${progress.extractedFiles} files...`;
-          });
+        await atomicInstall(
+          async tmpDir => {
+            const extractPath = join(tmpDir, 'extracted');
+            spinner.text = 'Extracting zip...';
+            await extractZip(tmpZip, extractPath, progress => {
+              spinner.text = `Extracting: ${progress.extractedFiles} files...`;
+            });
 
-          spinner.text = 'Looking for executable/bundle...';
-
-          // Find the executable or app bundle
-          const files = await fs.readdir(extractPath);
-          console.log('Extracted files:', files.slice(0, 10).join(', ')); // Debug
-
-          // Windows
-          if (isWindows()) {
-            const chromeWinDir = files.find(
-              f => f === 'chrome-win' || f.includes('chrome-win')
-            );
-            if (chromeWinDir) {
-              return join(extractPath, chromeWinDir);
+            const stagedPath = await findStagedApp(extractPath);
+            spinner.text = 'Verifying installation...';
+            if (!(await verifyAppBundle(stagedPath, { requireFullBrowser: true }))) {
+              throw new Error(
+                'Installation verification failed: Invalid app bundle structure'
+              );
             }
-            // Fallback: check if chrome.exe is in root
-            if (files.includes('chrome.exe')) {
-              return extractPath;
-            }
-            throw new Error('chrome.exe or chrome-win folder not found');
-          } else if (isMacOSArm()) {
-            // Mac
-            const appBundle = files.find(f => f.endsWith('.app'));
-
-            if (!appBundle) {
-              // Maybe it's in a subdirectory like chrome-mac/
-              const chromeMacDir = join(extractPath, 'chrome-mac');
-              if (existsSync(chromeMacDir)) {
-                const subFiles = await fs.readdir(chromeMacDir);
-                const subAppBundle = subFiles.find(f => f.endsWith('.app'));
-                if (subAppBundle) {
-                  return join(chromeMacDir, subAppBundle);
-                }
-              }
-              throw new Error('App bundle not found in extracted files');
-            }
-
-            return join(extractPath, appBundle);
-          }
-
-          throw new Error(`Unsupported platform`);
-        },
-        finalPath,
-        chvmHome
-      );
-
-      // Cleanup tmp zip
-      await fs.unlink(tmpZip).catch(() => {});
-
-      spinner.text = 'Verifying installation...';
-      const isValid = await verifyAppBundle(finalPath);
-
-      if (!isValid) {
-        throw new Error(
-          'Installation verification failed: Invalid app bundle structure'
+            return stagedPath;
+          },
+          finalPath,
+          chvmHome
         );
+      } finally {
+        await fs.unlink(tmpZip).catch(() => {});
       }
 
       const size = await calculateDirectorySize(finalPath);
