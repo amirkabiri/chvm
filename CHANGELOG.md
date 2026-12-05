@@ -1,3 +1,9 @@
+## [1.2.5](https://github.com/amirkabiri/chvm/compare/v1.2.4...v1.2.5) (2026-12-05)
+
+### 📚 Documentation
+
+* fix quick start for the versions chvm actually lists ([#24](https://github.com/amirkabiri/chvm/issues/24)) ([d3d0d8b](https://github.com/amirkabiri/chvm/commit/d3d0d8b5ac7f368d357b9480496d2abb39dcaa83))
+
 ## [1.2.4](https://github.com/amirkabiri/chvm/compare/v1.2.3...v1.2.4) (2026-12-05)
 
 ### 🐛 Bug Fixes
