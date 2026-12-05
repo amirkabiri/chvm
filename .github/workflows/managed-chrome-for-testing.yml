@@ -71,10 +71,6 @@ jobs:
         run: |
           set -euo pipefail
           cd "$LAB_DIR/runner"
-          if [ ! -f package-lock.json ]; then
-            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-            base64 -w 128 package-lock.json | sed 's/^/CFT_LOCK_B64 /'
-          fi
           npm ci --ignore-scripts --no-audit --no-fund
       - name: Playwright renders and interacts with the managed Chrome
         if: steps.runner.outcome == 'success' && !cancelled()
