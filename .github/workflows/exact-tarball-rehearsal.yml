@@ -86,3 +86,19 @@ jobs:
           $candidate = Join-Path $env:RUNNER_TEMP 'exact-candidate/release-candidate.tgz'
           npm run test:pack -- $candidate $env:EXPECTED_VERSION $env:EXPECTED_INTEGRITY
           if ($LASTEXITCODE -ne 0) { throw 'Exact release candidate smoke failed' }
+      - name: Reject a modified copy before any npm install
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: ${{ needs.pack.outputs.version }}
+          EXPECTED_INTEGRITY: ${{ needs.pack.outputs.integrity }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $candidate = Join-Path $env:RUNNER_TEMP 'exact-candidate/release-candidate.tgz'
+          $modified = Join-Path $env:RUNNER_TEMP 'modified release candidate.tgz'
+          Copy-Item -LiteralPath $candidate -Destination $modified
+          [System.IO.File]::AppendAllText($modified, ' changed')
+          $output = npm run test:pack -- $modified $env:EXPECTED_VERSION $env:EXPECTED_INTEGRITY 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 1 -or $output -notmatch 'Candidate SHA-512 does not match') {
+            throw 'Modified artifact did not fail the digest check'
+          }
+          Write-Host 'Modified transfer copy rejected.'
