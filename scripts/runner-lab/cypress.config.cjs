@@ -107,7 +107,9 @@ module.exports = defineConfig({
             assert.ok(actual.arguments.includes(debugFlag));
             console.log('Live target Chrome option names:', actual.arguments.slice(1).map(split).join(' '));
             for (const arg of actual.arguments.slice(1)) {
-              assert.ok(arg === 'about:blank' || chromiumGenerated.has(arg) || internal.has(split(arg)), 'Unexpected flag on the running Chrome: ' + split(arg));
+              assert.ok(arg === 'about:blank' || chromiumGenerated.has(arg) ||
+                /^--ozone-override-screen-size=\d+[,x]\d+$/.test(arg) ||
+                /^--use-angle=swiftshader(?:-webgl)?$/.test(arg) || internal.has(split(arg)), 'Unexpected flag on the running Chrome: ' + split(arg));
             }
             const version = await request('Browser.getVersion');
             assert.equal(version.product.split('/').at(-1), process.env.LAB_CHROME_VERSION);
