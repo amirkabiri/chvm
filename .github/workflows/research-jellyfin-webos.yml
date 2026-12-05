@@ -50,6 +50,61 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cat > "$WORK/check-live-sandbox.mjs" <<'JS'
+          import assert from 'node:assert/strict';
+          import { setTimeout as sleep } from 'node:timers/promises';
+          const port = Number(process.argv[2]);
+          assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
+          const origin = '127.0.0.1:' + port;
+          const info = await fetch('http://' + origin + '/json/version').then(r => r.json());
+          assert.equal(info.Browser, 'Chrome/158.0.8127.107');
+          const url = new URL(info.webSocketDebuggerUrl);
+          assert.equal(url.origin, 'ws://' + origin);
+          assert.ok(url.pathname.startsWith('/devtools/browser/'));
+          const ws = new WebSocket(url);
+          try {
+            await new Promise((resolve, reject) => {
+              ws.addEventListener('open', resolve, { once: true });
+              ws.addEventListener('error', reject, { once: true });
+            });
+            let next = 0;
+            function send(method, params = {}, sessionId) {
+              return new Promise((resolve, reject) => {
+                const id = ++next;
+                const timer = setTimeout(() => reject(new Error('Timed out: ' + method)), 2500);
+                function message(event) {
+                  const reply = JSON.parse(event.data);
+                  if (reply.id !== id) return;
+                  clearTimeout(timer);
+                  ws.removeEventListener('message', message);
+                  if (reply.error) reject(new Error(method + ': ' + reply.error.message));
+                  else resolve(reply.result);
+                }
+                ws.addEventListener('message', message);
+                ws.send(JSON.stringify({ id, method, params, sessionId }));
+              });
+            }
+            const { targetId } = await send('Target.createTarget', { url: 'chrome://sandbox/', background: true });
+            try {
+              const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+              let status = '';
+              for (let i = 0; i < 25; i++) {
+                const { result } = await send('Runtime.evaluate', {
+                  expression: 'document.body?.innerText ?? ""', returnByValue: true,
+                }, sessionId);
+                status = result.value;
+                if (/You are adequately sandboxed/i.test(status)) break;
+                await sleep(100);
+              }
+              assert.match(status, /You are adequately sandboxed/i);
+              console.log(info.Browser + ': active sandbox confirmed in the live fixture browser');
+            } finally {
+              await send('Target.closeTarget', { targetId });
+            }
+          } finally {
+            ws.close();
+          }
+          JS
           sudo unshare --net /bin/bash -ceu '
             ip link set lo up
             ip -o link show | grep -E "^1: lo:"
@@ -62,8 +117,6 @@ jobs:
           ' sh "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")" "$WORK" "$BROWSER" '
             set -o pipefail
             test "$(id -u)" -ne 0
-            baseline="$(awk "/^Seccomp_filters:/ {print \$2}" /proc/self/status)"
-            [[ "$baseline" =~ ^[0-9]+$ ]]
             cd "$WORK/app"
             timeout --kill-after=5 180 node tests/browser-smoke.js | tee "$WORK/smoke.log" &
             test_pid=$!
@@ -81,24 +134,7 @@ jobs:
             done
             test "$version" = Chrome/158.0.8127.107
             printf "External smoke live browser: %s\n" "$version"
-            renderer=
-            for attempt in $(seq 1 40); do
-              for proc in /proc/[0-9]*; do
-                mapfile -d "" -t argv < "$proc/cmdline" 2>/dev/null || continue
-                test "${argv[0]:-}" = "$JELLYFIN_WEBOS_CHROME" || continue
-                printf "%s\n" "${argv[@]}" | grep -qx -- "--type=renderer" || continue
-                grep -Eq "^NoNewPrivs:[[:space:]]+1$" "$proc/status" || continue
-                grep -Eq "^Seccomp:[[:space:]]+2$" "$proc/status" || continue
-                filters="$(awk "/^Seccomp_filters:/ {print \$2}" "$proc/status" 2>/dev/null)" || continue
-                [[ "$filters" =~ ^[0-9]+$ ]] || continue
-                (( filters > baseline )) || continue
-                renderer="${proc##*/}"
-                break 2
-              done
-              sleep .25
-            done
-            test -n "$renderer"
-            printf "Live Chrome renderer: NoNewPrivs=1, Seccomp=2, added filters=%s\n" "$((filters - baseline))"
+            timeout 15 node "$WORK/check-live-sandbox.mjs" "$port"
             wait "$test_pid"
             grep -q "^Browser smoke passed:" "$WORK/smoke.log"
           '
