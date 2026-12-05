@@ -21,7 +21,7 @@ const program = new Command();
 program
   .name('chvm')
   .description(
-    'Chromium Version Manager - Manage multiple Chromium versions on macOS ARM'
+    'Chromium Version Manager - Install pinned browser builds for compatibility testing'
   )
   .version(packageJson.version);
 
