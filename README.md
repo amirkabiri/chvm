@@ -4,6 +4,8 @@ Install exact browser builds side by side. Reproduce frontend bugs without repla
 
 [![Same CSS, different results: Chromium 108 needs the fallback; Chromium 138 renders both swatches.](https://raw.githubusercontent.com/amirkabiri/chvm/main/docs/assets/color-mix-comparison.svg)](https://github.com/amirkabiri/chvm/blob/main/docs/compatibility-color-mix.md)
 
+[Documentation and getting started](https://amirkabiri.github.io/chvm/)
+
 ## Try it
 
 **Apple Silicon macOS or Windows x64 · Node.js 20+**
