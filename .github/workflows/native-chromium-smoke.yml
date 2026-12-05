@@ -20,12 +20,12 @@ jobs:
       github.repository == 'amirkabiri/chvm' &&
       (github.event_name == 'workflow_dispatch' ||
        github.event.pull_request.head.repo.full_name == github.repository)
-    name: Packaged Chromium on ${{ matrix.os }
+    name: Packaged Chromium on ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15, windows-2025]
-    runs-on: ${{ matrix.os }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -51,7 +51,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'npm pack failed' }
           $packed = @(($packJson -join [Environment]::NewLine) | ConvertFrom-Json)
           if ($packed.Count -ne 1 -or $packed[0].name -ne 'chvm') { throw 'Unexpected packed package' }
-          $tarball = Join-Path $packDir $packed[0].filename
+          $tarball = Join-Path $packDir ($packed[0].filename)
           Set-Content -Path (Join-Path $consumer 'package.json') -Value '{"private":true}'
           Push-Location $consumer
           try {
