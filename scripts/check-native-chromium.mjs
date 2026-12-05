@@ -61,7 +61,7 @@ function childExited(child) {
   return child.exitCode !== null || child.signalCode !== null;
 }
 
-async function stopBrowser(browser) {
+async function stopBrowser(browser, executable) {
   if (!browser?.pid) return;
   if (process.platform === 'win32') {
     if (!childExited(browser)) {
@@ -70,10 +70,26 @@ async function stopBrowser(browser) {
         execFileSync(taskkill, ['/PID', String(browser.pid), '/T', '/F'], {
           timeout: 5_000, stdio: 'ignore', windowsHide: true,
         });
-      } catch (error) {
-        if (!childExited(browser)) throw error;
+      } catch {
+        // If the initial parent exited during taskkill, target only the private executable below.
       }
     }
+    const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', [
+      "$ErrorActionPreference = 'Stop'",
+      '$comparison = [StringComparison]::OrdinalIgnoreCase',
+      'for ($i = 0; $i -lt 3; $i++) {',
+      '  Get-Process -Name chrome -ErrorAction SilentlyContinue | ForEach-Object {',
+      '    if ([String]::Equals($_.Path, $env:CHVM_SMOKE_PRIVATE_EXE, $comparison)) {',
+      '      try { $_.Kill() } catch { if (!$_.HasExited) { throw } }',
+      '    }',
+      '  }',
+      '  Start-Sleep -Milliseconds 100',
+      '}',
+    ].join('\n')], {
+      timeout: 10_000, stdio: 'ignore', windowsHide: true,
+      env: { ...process.env, CHVM_SMOKE_PRIVATE_EXE: executable },
+    });
   } else {
     try {
       process.kill(-browser.pid, 'SIGKILL');
@@ -121,8 +137,8 @@ function validateRender(result, target) {
 
 async function observeBrowser(executable, profile, target) {
   const nonce = randomBytes(24).toString('hex');
-  // Reject all proxied traffic locally. Chromium's implicit loopback bypass permits
-  // the local fixture; there is no configured proxy fallback to DIRECT.
+  // Restrict browser traffic with a local reject proxy and blocked hostname resolution.
+  // This is browser configuration, not a host firewall; Chromium's loopback bypass serves the fixture.
   const denyProxy = net.createServer(socket => socket.destroy());
   let receive;
   let rejectEvidence;
@@ -198,7 +214,7 @@ async function observeBrowser(executable, profile, target) {
   } finally {
     clearTimeout(deadline);
     try {
-      await stopBrowser(browser);
+      await stopBrowser(browser, executable);
     } finally {
       localPage.closeAllConnections();
       localPage.close();
