@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Chromium CSS fallback comparison</title>
+<style>
+  body { font: 1rem system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+  section { margin: 1rem 0; }
+  .swatch { min-height: 2rem; padding: .5rem; border: 1px solid #555; }
+  #modern { background-color: color-mix(in srgb, #204060 50%, white); }
+  #fallback { background-color: #8090a0; background-color: color-mix(in srgb, #204060 50%, white); }
+  #literal { background-color: #8090a0; }
+</style>
+<h1>Does this Chromium understand <code>color-mix()</code>?</h1>
+<p>On Chromium 108, “Modern only” matches “Unstyled” and “Fallback” matches “Literal control”. On Chromium 138, “Modern only” and “Fallback” match each other.</p>
+<section><p id="modern" class="swatch">Modern only</p></section>
+<section><p id="fallback" class="swatch">Fallback, followed by modern CSS</p></section>
+<section><p id="literal" class="swatch">Literal control</p></section>
+<section><p id="unstyled" class="swatch">Unstyled background control</p></section>
+</html>
