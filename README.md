@@ -1,44 +1,31 @@
 # chvm — Chromium Version Manager
 
-A lightweight CLI tool for managing multiple Chromium versions on macOS (Apple Silicon) and Windows (x64).
+Install pinned Chromium snapshots for frontend compatibility testing on Apple Silicon macOS and Windows x64, with a Chrome for Testing preview on Linux x64.
 
-## ⚠️ Development Status
+## Quick start
 
-**chvm is currently unstable.** We recommend using it via npx to automatically get bug fixes:
+Requires Node.js 20 or newer. On Apple Silicon macOS and Windows x64, run these commands in your terminal, including PowerShell. No shell alias is needed.
 
-```bash
-alias chvm="npx -y chvm"
+```text
+npx --yes chvm@1.5.0 update
+npx --yes chvm@1.5.0 install 1465706
+npx --yes chvm@1.5.0 which 1465706
 ```
 
-Add this alias to your `~/.zshrc` or `~/.bashrc` to make it permanent.
+Revision `1465706` is labeled `138.0.7204.185` in the catalog. The binary reports Chromium `138.0.7204.0`. [Native CI](https://github.com/amirkabiri/chvm/actions/runs/47501069567) installed and rendered a local test page with this revision on both platforms. It did not test the interactive `chvm open` command.
 
-## Requirements
+For a bare `chvm` command, run `npm install --global chvm`. Use `chvm ls --json` for your platform's catalog. The selector `latest` means the newest entry in that catalog, not the latest public Google Chrome release. A catalog entry alone does not prove the browser will run. Use old snapshots only with isolated profiles and local fixtures.
 
-- Node.js >= 20.0.0
+### Chrome for Testing preview on Linux x64
 
-## Quick Start
+This installs one exact full Chrome build, independently of the Chromium snapshot catalog:
 
-Download your platform’s version list and inspect it:
-
-```bash
-chvm update
-chvm ls --json
+```text
+npx --yes chvm@1.5.0 install 158.0.8127.107 --provider chrome-for-testing
+npx --yes chvm@1.5.0 which 158.0.8127.107 --provider chrome-for-testing
 ```
 
-Copy a full `version` value from the `available` list and use it in place of `<version>` in `chvm open <version>`. This installs the snapshot if needed. To install without opening, use `chvm install <version>`. To remove it later, use `chvm uninstall <version>` with the exact version you installed.
-
-`latest` selects the newest entry in your current chvm catalog, not the latest public release of Google Chrome. A catalog entry is not a guarantee that its snapshot will launch on your OS. Use old snapshots with isolated test profiles and local fixtures, not for everyday browsing.
-
-### A verified snapshot for local testing
-
-On Apple Silicon macOS and Windows x64, this installs the snapshot tested by [native CI](https://github.com/amirkabiri/chvm/actions/runs/47497169010):
-
-```bash
-chvm update
-chvm install 1465706
-```
-
-The catalog labels revision `1465706` as `138.0.7204.185`; the snapshot binary reports Chromium `138.0.7204.0`. Use the revision to reproduce the exact artifact. CI verified that the packaged CLI installed the snapshot and that the binary rendered a local page with a disposable profile. It did not verify the interactive `chvm open` command.
+[Managed runner CI](https://github.com/amirkabiri/chvm/actions/runs/47523751933) verified Playwright and Cypress with the path returned by `chvm which` on Ubuntu x64. See the [pinned runner lab](scripts/managed-cft-lab/README.md) for the tested versions and commands. This preview does not support other builds, platforms, `chvm open`, or `chvm uninstall` for this provider.
 
 ## Features
 
@@ -54,6 +41,7 @@ The catalog labels revision `1465706` as `138.0.7204.185`; the snapshot binary r
 | `chvm update [--force]`                | Refresh available versions; reuse a valid local cache for one hour unless `--force` is set |
 | `chvm ls [--json]`                     | List available and installed versions                          |
 | `chvm install <version>`               | Install a version (version number, revision, or latest/oldest) |
+| `chvm which <version> [--json]`        | Print the executable path of an exact installed build |
 | `chvm open <version> [--disable-cors]` | Open a version (auto-installs if needed)                       |
 | `chvm uninstall <version> [--force]`   | Uninstall a version                                            |
 
