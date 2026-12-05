@@ -1,3 +1,21 @@
+## [1.2.3](https://github.com/amirkabiri/chvm/compare/v1.2.2...v1.2.3) (2026-12-05)
+
+### 🐛 Bug Fixes
+
+* resolve Chromium revisions and auto-install without a shell ([f42af04](https://github.com/amirkabiri/chvm/commit/f42af04cb691d03bcf41af2c2310953192ad561c))
+
+### ✅ Tests
+
+* assert empty JSON before the first manifest update ([4605a7b](https://github.com/amirkabiri/chvm/commit/4605a7b1cd3a67d36069f11b2025555c371b25b0))
+* cover offline uninstall behavior ([1679355](https://github.com/amirkabiri/chvm/commit/1679355f5025f14eb2e892bfe775c8465b4edd57))
+* exercise bundled CLI help and listing offline ([954aaf0](https://github.com/amirkabiri/chvm/commit/954aaf0a44e4c50607a33a4fa8fa48b68b6a776e))
+* preserve exact versions in CLI JSON output ([5268292](https://github.com/amirkabiri/chvm/commit/52682921545ea2ef7c7628612a89218e8884614a))
+* verify the npm package on Linux, macOS, and Windows ([ececbcb](https://github.com/amirkabiri/chvm/commit/ececbcb22b265e116fd2ff66246afc62c7c7cb6f))
+
+### 👷 CI/CD
+
+* stop publishing releases for test and CI maintenance ([7f698d5](https://github.com/amirkabiri/chvm/commit/7f698d56ab90a9fc6ddb65745e71b18070bb9cfb))
+
 ## [1.2.2](https://github.com/amirkabiri/chvm/compare/v1.2.1...v1.2.2) (2026-12-04)
 
 ### 🐛 Bug Fixes
