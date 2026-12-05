@@ -1,3 +1,17 @@
+## [1.4.1](https://github.com/amirkabiri/chvm/compare/v1.4.0...v1.4.1) (2026-12-05)
+
+### 🐛 Bug Fixes
+
+* verify the browser executable before promoting an installation ([#35](https://github.com/amirkabiri/chvm/issues/35)) ([0d544b4](https://github.com/amirkabiri/chvm/commit/0d544b4a11b9ce19500ea930104b3cfb774d38b1))
+
+### ✅ Tests
+
+* verify an exact supplied npm tarball before offline smoke ([#33](https://github.com/amirkabiri/chvm/issues/33)) ([4bdfb10](https://github.com/amirkabiri/chvm/commit/4bdfb10fe8a06bc006808f03d1c91fb1022f3b28))
+
+### 👷 CI/CD
+
+* require the three-OS CLI matrix before release ([#32](https://github.com/amirkabiri/chvm/issues/32)) ([f46eac8](https://github.com/amirkabiri/chvm/commit/f46eac84ce132629cc615231065758f653d17b0f))
+
 ## [1.4.0](https://github.com/amirkabiri/chvm/compare/v1.3.2...v1.4.0) (2026-12-05)
 
 ### ✨ Features
