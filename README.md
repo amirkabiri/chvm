@@ -12,7 +12,7 @@ npx --yes chvm@1.5.0 install 1465706
 npx --yes chvm@1.5.0 which 1465706
 ```
 
-Revision `1465706` is labeled `138.0.7204.185` in the catalog. The binary reports Chromium `138.0.7204.0`. [Native CI](https://github.com/amirkabiri/chvm/actions/runs/47501069567) installed and rendered a local test page with this revision on both platforms. It did not test the interactive `chvm open` command.
+Revision `1465706` is labeled `138.0.7204.185` in the catalog. The binary reports Chromium `138.0.7204.0`. [Native CI](https://github.com/amirkabiri/chvm/actions/runs/47501069567) installed and rendered a local test page with this revision on both platforms. A [separate native GUI smoke](https://github.com/amirkabiri/chvm/actions/runs/47525217723) verified `chvm open` for this revision on both platforms.
 
 For a bare `chvm` command, run `npm install --global chvm`. Use `chvm ls --json` for your platform's catalog. The selector `latest` means the newest entry in that catalog, not the latest public Google Chrome release. A catalog entry alone does not prove the browser will run. Use old snapshots only with isolated profiles and local fixtures.
 
@@ -26,6 +26,10 @@ npx --yes chvm@1.5.0 which 158.0.8127.107 --provider chrome-for-testing
 ```
 
 [Managed runner CI](https://github.com/amirkabiri/chvm/actions/runs/47523751933) verified Playwright and Cypress with the path returned by `chvm which` on Ubuntu x64. See the [pinned runner lab](scripts/managed-cft-lab/README.md) for the tested versions and commands. This preview does not support other builds, platforms, `chvm open`, or `chvm uninstall` for this provider.
+
+### Try a real CSS fallback
+
+[Compare Chromium 108 and 138](docs/compatibility-color-mix.md) on the same local `color-mix()` fixture. Both snapshots were tested on Apple Silicon and Windows x64. This is a desktop-engine baseline, not a Smart TV device test.
 
 ## Features
 
