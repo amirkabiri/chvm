@@ -31,6 +31,7 @@ jobs:
           test "$(uname -m)" = x86_64
           test "$(id -u)" -ne 0
           grep -Fq 'href="./assets/chvm-example-1.8.0.zip"' docs/index.html
+          node -e 'const html = require("node:fs").readFileSync("docs/index.html", "utf8"); const command = html.match(/<code id="ci-code">([^<]*)<\/code>/)?.[1].replace(/\r\n/g, "\n"); if (command !== "npm ci --ignore-scripts\nnpm run e2e:playwright") throw new Error("Website quickstart drifted from the tested commands");'
           dir="$(mktemp -d "$RUNNER_TEMP/chvm example first run.XXXXXXXX")"
           trap 'rm -rf -- "$dir"' EXIT
           start_ms="$(date +%s%3N)"
