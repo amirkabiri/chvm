@@ -1,0 +1,9 @@
+{
+  "name": "chvm-managed-cft-smoke",
+  "private": true,
+  "version": "0.0.0",
+  "dependencies": {
+    "cypress": "16.5.0",
+    "playwright": "1.65.0"
+  }
+}
