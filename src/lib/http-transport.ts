@@ -107,6 +107,9 @@ export async function fetchHttp(
     await response.body?.cancel().catch(() => {});
     if (hops >= MAX_REDIRECTS) throw new Error('Too many HTTP redirects.');
     const next = httpUrl(location, url);
+    if (url.protocol === 'https:' && next.protocol !== 'https:') {
+      throw new Error('Refusing an HTTPS-to-HTTP redirect.');
+    }
     if (next.origin !== url.origin) {
       headers.delete('authorization');
       headers.delete('cookie');

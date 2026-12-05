@@ -50,6 +50,15 @@ try {
     '-subj', `/CN=${targetHost}`, '-addext', `subjectAltName=DNS:${targetHost}`,
     '-keyout', key, '-out', cert,
   ], { stdio: 'pipe' });
+  const proxyCert = join(work, 'proxy-fixture.pem');
+  const proxyKey = join(work, 'proxy-fixture.key');
+  const bothRoots = join(work, 'fixture-roots.pem');
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+    '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1',
+    '-keyout', proxyKey, '-out', proxyCert,
+  ], { stdio: 'pipe' });
+  await writeFile(bothRoots, Buffer.concat([await readFile(cert), await readFile(proxyCert)]));
   const preload = join(work, 'block-public-dns.cjs');
   // Misrouting must not contact GitHub or any other public host in this test.
   await writeFile(preload, `
@@ -64,16 +73,23 @@ try {
   `);
   const home = join(work, 'home');
   const requested = [];
+  let redirectLocation;
   const received = [];
   const auth = 'Basic ' + Buffer.from('fixture-user:fixture-pass').toString('base64');
   const originPort = await listen(createOrigin({ cert: await readFile(cert), key: await readFile(key) },
     (req, res) => {
       received.push({ url: req.url, cache: req.headers['cache-control'], auth: req.headers['proxy-authorization'] });
+      if (redirectLocation) {
+        res.writeHead(302, { Location: redirectLocation }).end();
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(version));
     }));
-  const proxy = createProxy((_req, res) => res.writeHead(405).end());
-  proxy.on('connect', (req, socket, initial) => {
-    requested.push({ authority: req.url, auth: req.headers['proxy-authorization'] });
+  const rejectOrdinaryRequest = (_req, res) => res.writeHead(405).end();
+  const httpProxy = createProxy(rejectOrdinaryRequest);
+  const httpsProxy = createOrigin({ cert: await readFile(proxyCert), key: await readFile(proxyKey) }, rejectOrdinaryRequest);
+  const tunnel = scheme => (req, socket, initial) => {
+    requested.push({ scheme, authority: req.url, auth: req.headers['proxy-authorization'] });
     if (req.url !== `${targetHost}:443` || req.headers['proxy-authorization'] !== auth) {
       socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
       return;
@@ -87,8 +103,11 @@ try {
       if (initial.length) upstream.write(initial);
       upstream.pipe(socket).pipe(upstream);
     });
-  });
-  const proxyPort = await listen(proxy);
+  };
+  httpProxy.on('connect', tunnel('http'));
+  httpsProxy.on('connect', tunnel('https'));
+  const proxyPort = await listen(httpProxy);
+  const secureProxyPort = await listen(httpsProxy);
   const cli = join(work, 'node_modules', '.bin', 'chvm');
   const env = {
     ...cleanEnv,
@@ -107,13 +126,36 @@ try {
   );
   assert.equal(received.length, 0);
   await run({ NODE_EXTRA_CA_CERTS: cert });
-  assert.deepEqual(requested.at(-1), { authority: `${targetHost}:443`, auth });
+  assert.deepEqual(requested.at(-1), { scheme: 'http', authority: `${targetHost}:443`, auth });
   assert.equal(received.length, 1);
   assert.match(received[0].url, /^\/amirkabiri\/chvm\/.*\/manifest\//);
   assert.equal(received[0].cache, 'no-cache');
   assert.equal(received[0].auth, undefined);
   assert.deepEqual(JSON.parse(await readFile(join(home, 'available.json'), 'utf8')), version);
-  console.log(`Packed chvm used ALL_PROXY with normal TLS validation (Node ${process.version}).`);
+  const secureProxy = `https://fixture-user:fixture-pass@127.0.0.1:${secureProxyPort}`;
+  const proxyCount = requested.length;
+  // Trusting the origin alone must not make an untrusted HTTPS proxy work.
+  await assert.rejects(run({ ALL_PROXY: secureProxy, NODE_EXTRA_CA_CERTS: cert }), error =>
+    error.code === 1 && /through the configured proxy failed/.test(error.stderr) &&
+    !/fixture-user|fixture-pass/.test(error.stderr)
+  );
+  assert.equal(requested.length, proxyCount);
+  await run({ ALL_PROXY: secureProxy, NODE_EXTRA_CA_CERTS: bothRoots });
+  assert.deepEqual(requested.at(-1), { scheme: 'https', authority: `${targetHost}:443`, auth });
+  assert.equal(received.length, 2);
+
+  let insecureHits = 0;
+  const insecurePort = await listen(createProxy((_req, res) => {
+    insecureHits++;
+    res.end('not expected');
+  }));
+  redirectLocation = `http://127.0.0.1:${insecurePort}/downgrade`;
+  await assert.rejects(run({ NODE_EXTRA_CA_CERTS: cert }), error =>
+    error.code === 1 && /Refusing an HTTPS-to-HTTP redirect/.test(error.stderr)
+  );
+  assert.equal(insecureHits, 0);
+  assert.deepEqual(JSON.parse(await readFile(join(home, 'available.json'), 'utf8')), version);
+  console.log(`Packed chvm used HTTP and HTTPS proxies with normal TLS validation (Node ${process.version}).`);
 } finally {
   for (const socket of sockets) socket.destroy();
   await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
