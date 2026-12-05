@@ -1,6 +1,6 @@
 describe('pinned Chrome for Testing', () => {
   it('renders and handles a real loopback interaction', () => {
-    const version = Cypress.env('expectedVersion');
+    const version = Cypress.expose('expectedVersion');
     expect(Cypress.browser.version).to.equal(version);
     cy.visit('/');
     cy.window().then(async win => {
@@ -13,7 +13,7 @@ describe('pinned Chrome for Testing', () => {
       .click();
     cy.get('#status').should('have.text', 'Loopback interaction passed');
     cy.window().its('canvasObservation').should('deep.equal', {
-      mode: Cypress.env('expectedCanvasMode'), pixel: [32, 160, 96, 255],
+      mode: Cypress.expose('expectedCanvasMode'), pixel: [32, 160, 96, 255],
     });
     cy.task('assertFinalChromeArgs').then(value => console.info(value));
   });
