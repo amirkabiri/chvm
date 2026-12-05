@@ -1,11 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const cli = fileURLToPath(new URL('../../dist/cli.cjs', import.meta.url));
+const updatedVersion = {
+  version: '144.0.7500.0',
+  chromium_main_branch_position: 1530000,
+  channel: 'Dev',
+};
 const version = {
   version: '143.0.7445.0',
   chromium_main_branch_position: 1523263,
@@ -53,8 +58,55 @@ describe('chvm update (bundled CLI, offline)', () => {
     expect(JSON.parse(readFileSync(cache, 'utf8'))).toEqual([version]);
   });
 
+  function setCacheTime(hoursFromNow: number) {
+    const time = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000);
+    utimesSync(cache, time, time);
+  }
+
+  const refresh = `async () => Response.json(${JSON.stringify([updatedVersion])})`;
+
+  it('uses a fresh valid cache without requesting a manifest', () => {
+    const original = JSON.stringify([version]);
+    writeFileSync(cache, original);
+    const result = runUpdate('async () => { throw new Error("unexpected fetch"); }');
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('Using cached list (1 versions)');
+    expect(readFileSync(cache, 'utf8')).toBe(original);
+  });
+
+  it('forces a download and requests HTTP cache revalidation', () => {
+    writeFileSync(cache, JSON.stringify([version]));
+    const result = runUpdate(`async (_url, options) => {
+      if (new Headers(options.headers).get('cache-control') !== 'no-cache') {
+        throw new Error('expected a cache revalidation request');
+      }
+      return Response.json(${JSON.stringify([updatedVersion])});
+    }`, '--force');
+    expect(result.status).toBe(0);
+    expect(JSON.parse(readFileSync(cache, 'utf8'))).toEqual([updatedVersion]);
+  });
+
+  it.each([-2, 2])('refreshes a cache dated %s hours from now', (offset) => {
+    writeFileSync(cache, JSON.stringify([version]));
+    setCacheTime(offset);
+    const result = runUpdate(refresh);
+    expect(result.status).toBe(0);
+    expect(JSON.parse(readFileSync(cache, 'utf8'))).toEqual([updatedVersion]);
+  });
+
+  it.each(['broken JSON', '[{"version":"143"}]'])(
+    'repairs a fresh but invalid cache (%s)',
+    (invalid) => {
+      writeFileSync(cache, invalid);
+      const result = runUpdate(refresh);
+      expect(result.status).toBe(0);
+      expect(JSON.parse(readFileSync(cache, 'utf8'))).toEqual([updatedVersion]);
+    }
+  );
+
   it('reports an HTTP failure without overwriting the cache', () => {
     writeFileSync(cache, JSON.stringify([version]));
+    setCacheTime(-2);
     const result = runUpdate(
       'async () => Response.json([], { status: 503, statusText: "Unavailable" })'
     );
