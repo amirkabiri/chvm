@@ -1,6 +1,12 @@
-# chvm — Chromium Version Manager
+# chvm
 
-Install pinned Chromium snapshots for frontend compatibility testing on Apple Silicon macOS and Windows x64, with Chrome for Testing and Firefox previews on Linux x64.
+**Reproduce a frontend bug in the browser build where it happens.** Install pinned browser builds side by side without replacing your everyday browser. Open a Chromium snapshot locally, or use the exact executable path in an end-to-end test.
+
+[Try the CSS comparison](https://github.com/amirkabiri/chvm/blob/main/docs/compatibility-color-mix.md) · [Use Playwright Test or Cypress](https://github.com/amirkabiri/chvm/tree/main/examples/e2e-pinned-chrome) · [Check verified browser coverage](https://github.com/amirkabiri/chvm/blob/main/docs/verified-browser-coverage.md)
+
+![Chromium 108 leaves the color-mix-only swatch transparent but displays the fallback. Chromium 138 displays the mixed color in both swatches.](https://raw.githubusercontent.com/amirkabiri/chvm/main/docs/assets/color-mix-comparison.svg)
+
+Same local page, two results. The diagram uses [measured browser output](https://github.com/amirkabiri/chvm/actions/runs/47525027139) from native Apple Silicon and Windows x64 runs. This is a desktop Chromium comparison, not a TV device test.
 
 ## Quick start
 
@@ -29,10 +35,6 @@ npx --yes chvm@1.5.0 which 158.0.8127.107 --provider chrome-for-testing
 
 [Managed runner CI](https://github.com/amirkabiri/chvm/actions/runs/47523751933) verified Playwright and Cypress with the path returned by `chvm which` on Ubuntu x64. See the [pinned runner lab](scripts/managed-cft-lab/README.md) for the tested versions and commands. This preview does not support other builds, platforms, `chvm open`, or `chvm uninstall` for this provider.
 
-### Try a real CSS fallback
-
-[Compare Chromium 108 and 138](docs/compatibility-color-mix.md) on the same local `color-mix()` fixture. Both snapshots were tested on Apple Silicon and Windows x64. This is a desktop-engine baseline, not a Smart TV device test. See the [verified browser coverage table](docs/verified-browser-coverage.md) for the tested versions and platforms.
-
 ### Firefox ESR preview on Linux x64
 
 Use a non-root account with GNU tar and xz. This preview manages only Mozilla Firefox ESR `140.0esr` (en-US):
@@ -47,13 +49,6 @@ npx --yes chvm@1.7.0 which 140.0esr --provider firefox-mozilla
 ### Detect Edge or Safari already installed on this machine
 
 `npx --yes chvm@1.7.0 detect --json` reports supported system browser metadata without installing, starting, or changing the browser. Native CI verified Windows x64 Edge and system Safari on Apple Silicon. Safari Technology Preview detection is experimental.
-
-## Features
-
-- ✅ Install and manage multiple Chromium versions
-- ✅ Separate profiles per version
-- ✅ Everything stored in `~/.chvm` (no system pollution)
-- ✅ CORS disable support for development
 
 ## Commands
 
