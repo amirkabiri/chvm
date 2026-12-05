@@ -1,3 +1,14 @@
+## [1.4.2](https://github.com/amirkabiri/chvm/compare/v1.4.1...v1.4.2) (2026-12-05)
+
+### 🐛 Bug Fixes
+
+* honor debug logging and restore offline lock tests ([#38](https://github.com/amirkabiri/chvm/issues/38)) ([fe7eb05](https://github.com/amirkabiri/chvm/commit/fe7eb0593921035fba4d2e8cf443cafb5b112a87))
+
+### ✅ Tests
+
+* restore offline downloader and installer unit checks ([#37](https://github.com/amirkabiri/chvm/issues/37)) ([625c8a4](https://github.com/amirkabiri/chvm/commit/625c8a4ae7fedb4217f79dd24772e5c9b90f38ec))
+* restore offline mapping and platform checks ([#36](https://github.com/amirkabiri/chvm/issues/36)) ([15b3a14](https://github.com/amirkabiri/chvm/commit/15b3a140960723a0b580a9c77709291c5346556e))
+
 ## [1.4.1](https://github.com/amirkabiri/chvm/compare/v1.4.0...v1.4.1) (2026-12-05)
 
 ### 🐛 Bug Fixes
