@@ -25,6 +25,8 @@ npx --yes chvm@1.5.0 install 158.0.8127.107 --provider chrome-for-testing
 npx --yes chvm@1.5.0 which 158.0.8127.107 --provider chrome-for-testing
 ```
 
+[Copy the runnable Playwright Test and Cypress example](examples/e2e-pinned-chrome/README.md) to try this with **published chvm 1.7.1** and a pinned browser on Ubuntu 22.04 x64. The example needs no chvm source build.
+
 [Managed runner CI](https://github.com/amirkabiri/chvm/actions/runs/47523751933) verified Playwright and Cypress with the path returned by `chvm which` on Ubuntu x64. See the [pinned runner lab](scripts/managed-cft-lab/README.md) for the tested versions and commands. This preview does not support other builds, platforms, `chvm open`, or `chvm uninstall` for this provider.
 
 ### Try a real CSS fallback
