@@ -1,0 +1,55 @@
+name: Firefox Linux x64 smoke
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/firefox-linux-smoke.yml'
+      - 'tests/smoke/firefox_linux_loopback.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firefox-linux-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  firefox:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    name: Firefox ESR 140.0 native loopback render (Ubuntu 22.04 x64)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install runtime and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libgtk-3-0 libdbus-glib-1-2 libasound2 python3-pil
+      - name: Fetch and verify the pinned Mozilla artifact
+        env:
+          FIREFOX_PATH: linux-x86_64/en-US/firefox-140.0esr.tar.xz
+          FIREFOX_SHA256: 275b6a15b61553469d18cf5ec9d3571e2e82c1e661702a83a695f13b94d80543
+        run: |
+          install -d "$RUNNER_TEMP/chvm-firefox-test"
+          root=https://archive.mozilla.org/pub/firefox/releases/140.0esr
+          archive="$RUNNER_TEMP/chvm-firefox-test/firefox-140.0esr.tar.xz"
+          curl --proto '=https' --fail --silent --show-error --retry 2 \
+            --max-time 180 --output "$archive" "$root/$FIREFOX_PATH"
+          printf '%s  %s\n' "$FIREFOX_SHA256" "$archive" | sha256sum --check --strict
+          tar --extract --xz --file="$archive" --directory="$RUNNER_TEMP/chvm-firefox-test"
+      - name: Render the isolated fixture and check browser process sandboxing
+        run: |
+          sudo unshare --net -- /bin/bash -ceu '
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+              /usr/bin/python3 "$3" "$4" "$5"
+          ' sh "$(id -un)" "$HOME" \
+            "$GITHUB_WORKSPACE/tests/smoke/firefox_linux_loopback.py" \
+            "$RUNNER_TEMP/chvm-firefox-test/firefox/firefox" \
+            "$RUNNER_TEMP/chvm-firefox-test/firefox-140.0esr.tar.xz"

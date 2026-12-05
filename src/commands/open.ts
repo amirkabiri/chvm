@@ -3,10 +3,10 @@
  */
 
 import chalk from 'chalk';
-import { exec } from 'child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'fs/promises';
 import { existsSync } from 'fs';
-import { join } from 'path';
+import { join, resolve } from 'node:path';
 import { Command } from 'commander';
 import {
   getChvmHome,
@@ -51,7 +51,7 @@ export async function openCommand(
     }
 
     // Prepare profile directory
-    const profileDir = join(chvmHome, 'profiles', versionToOpen.version);
+    const profileDir = resolve(chvmHome, 'profiles', versionToOpen.version);
     await fs.mkdir(profileDir, { recursive: true });
 
     const args: string[] = [`--user-data-dir=${profileDir}`];
@@ -63,8 +63,9 @@ export async function openCommand(
 
     // macOS
     if (isMacOSArm()) {
+      const bundle = resolve(versionToOpen.path);
       const execPath = join(
-        versionToOpen.path,
+        bundle,
         'Contents',
         'MacOS',
         'Chromium'
@@ -73,12 +74,12 @@ export async function openCommand(
         throw new Error(`Chromium executable not found at ${execPath}`);
       }
 
-      const command = `open -a "${versionToOpen.path}" --args ${args.join(' ')}`;
-      exec(command, error => {
-        if (error) {
-          console.error(chalk.red(`Failed to open: ${error.message}`));
-          process.exit(1);
-        }
+      // Use LaunchServices without asking a shell to reparse paths or flags.
+      // A new app process can hand off to the browser already using this profile.
+      await new Promise<void>((complete, fail) => {
+        execFile('/usr/bin/open', ['-n', '-a', bundle, '--args', ...args], {
+          shell: false,
+        }, error => error ? fail(error) : complete());
       });
       return;
     }
@@ -86,19 +87,21 @@ export async function openCommand(
     // Windows
     if (isWindows()) {
       const winAppDir = resolveWindowsAppPath(versionToOpen.path);
-      const exePath = join(winAppDir, 'chrome.exe');
+      const exePath = resolve(winAppDir, 'chrome.exe');
 
       if (!existsSync(exePath)) {
         throw new Error(`chrome.exe not found at ${exePath}`);
       }
 
-      const command = `"${exePath}" ${args.join(' ')}`;
-      exec(command, error => {
-        if (error) {
-          console.error(chalk.red(`Failed to open: ${error.message}`));
-        }
+      // Return after the graphical process starts, not when it closes.
+      await new Promise<void>((complete, fail) => {
+        const child = spawn(exePath, args, { detached: true, stdio: 'ignore', shell: false });
+        child.once('error', fail);
+        child.once('spawn', () => {
+          child.unref();
+          complete();
+        });
       });
-
       return;
     }
 
