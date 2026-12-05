@@ -3,6 +3,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import type { Platform, Channel, Version } from './shared/types';
 import { PLATFORMS, CHANNELS } from './shared/constants';
+import { fetchHttp } from '../lib/http-transport.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -24,11 +25,11 @@ async function fetchVersions({
     url.searchParams.set('num', String(limit));
     url.searchParams.set('offset', String(offset));
 
-    const response = await fetch(url.toString());
+    const response = await fetchHttp(url.toString());
 
     if (!response.ok) {
       throw new Error(
-        `Failed to fetch version mapping: ${response.statusText}`
+        `Failed to fetch version mapping: HTTP ${response.status}`
       );
     }
 

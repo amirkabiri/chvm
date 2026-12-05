@@ -6,6 +6,7 @@ import chalk from 'chalk';
 import ora from 'ora';
 import { Command } from 'commander';
 import { getChvmHome, ensureChvmDir } from '../lib/storage.js';
+import { fetchHttp } from '../lib/http-transport.js';
 import { mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'path';
 
@@ -123,13 +124,13 @@ export async function updateCommand(
     const spinner = ora('Fetching available Chromium versions...').start();
 
     try {
-      const response = await fetch(
+      const response = await fetchHttp(
         `https://raw.githubusercontent.com/amirkabiri/chvm/refs/heads/main/public/manifest/${getManifestPlatform()}.json`,
         options.force ? { headers: { 'Cache-Control': 'no-cache' } } : undefined
       );
 
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        throw new Error(`HTTP ${response.status}`);
       }
 
       const data: unknown = await response.json();
