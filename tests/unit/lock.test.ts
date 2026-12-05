@@ -1,182 +1,91 @@
-import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
-import fs from 'fs';
-import os from 'os';
-import { join } from 'path';
+import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { acquireLock, isLocked, withLock } from '../../src/lib/lock.js';
 
-let testDir: string;
+describe('installer filesystem lock in an isolated home', () => {
+  let home: string;
+  let anchor: string;
+  let lockDirectory: string;
+  const staleTimeout = 30_000;
 
-describe('Unit: lock module', () => {
-  beforeEach(() => {
-    testDir = fs.mkdtempSync(join(os.tmpdir(), 'chvm-lock-test-'));
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), 'chvm-lock-'));
+    anchor = join(home, 'chvm.lock');
+    lockDirectory = anchor + '.lock';
   });
 
-  afterEach(() => {
-    if (testDir && fs.existsSync(testDir)) {
-      fs.rmSync(testDir, { recursive: true, force: true });
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it('does not create an anchor or report a lock when checking a clean home', async () => {
+    await expect(isLocked(home)).resolves.toBe(false);
+    expect(existsSync(anchor)).toBe(false);
+    expect(existsSync(lockDirectory)).toBe(false);
+  });
+
+  it('rejects immediate contention while held and allows reacquisition after release', async () => {
+    const release = await acquireLock(home, { timeout: 0 });
+    try {
+      expect(existsSync(anchor)).toBe(true);
+      expect(existsSync(lockDirectory)).toBe(true);
+      await expect(isLocked(home)).resolves.toBe(true);
+      await expect(acquireLock(home, { timeout: 0 })).rejects.toThrow('Failed to acquire lock');
+    } finally {
+      await release();
+    }
+
+    expect(existsSync(lockDirectory)).toBe(false);
+    await expect(isLocked(home)).resolves.toBe(false);
+    const reacquired = await acquireLock(home, { timeout: 0 });
+    try {
+      await expect(isLocked(home)).resolves.toBe(true);
+    } finally {
+      await reacquired();
     }
   });
 
-  describe('acquireLock', () => {
-    it('should acquire lock successfully', async () => {
-      const { acquireLock } = await import('../../src/lib/lock.js');
+  it('ignores the anchor payload and can recover an abandoned lock directory with an old mtime', async () => {
+    // proper-lockfile checks the mtime on its sibling directory, not the JSON anchor.
+    await writeFile(anchor, JSON.stringify({ pid: process.pid, timestamp: Date.now() }));
+    await mkdir(lockDirectory);
+    await expect(isLocked(home, { staleTimeout })).resolves.toBe(true);
 
-      const release = await acquireLock(testDir);
+    const old = new Date('2000-01-01T00:00:00.000Z');
+    await utimes(lockDirectory, old, old);
+    await expect(isLocked(home, { staleTimeout })).resolves.toBe(false);
 
-      expect(release).toBeDefined();
-      expect(typeof release).toBe('function');
-
+    const release = await acquireLock(home, { timeout: 0, staleTimeout });
+    try {
+      await expect(isLocked(home, { staleTimeout })).resolves.toBe(true);
+    } finally {
       await release();
-    });
-
-    it('should create lock file', async () => {
-      const { acquireLock } = await import('../../src/lib/lock.js');
-
-      const release = await acquireLock(testDir);
-
-      const lockFile = join(testDir, 'chvm.lock');
-      expect(fs.existsSync(lockFile)).toBe(true);
-
-      await release();
-    });
-
-    it('should prevent concurrent locks', async () => {
-      const { acquireLock } = await import('../../src/lib/lock.js');
-
-      const release1 = await acquireLock(testDir);
-
-      // Second lock should wait or fail
-      const lockPromise = acquireLock(testDir, { timeout: 1000 });
-
-      await expect(lockPromise).rejects.toThrow(/lock|timeout/i);
-
-      await release1();
-    }, 10000);
-
-    it('should release lock properly', async () => {
-      const { acquireLock } = await import('../../src/lib/lock.js');
-
-      const release1 = await acquireLock(testDir);
-      await release1();
-
-      // Should be able to acquire again after release
-      const release2 = await acquireLock(testDir);
-      expect(release2).toBeDefined();
-
-      await release2();
-    });
-
-    it('should handle stale locks', async () => {
-      const { acquireLock } = await import('../../src/lib/lock.js');
-
-      // Create a stale lock file
-      const lockFile = join(testDir, 'chvm.lock');
-      fs.writeFileSync(
-        lockFile,
-        JSON.stringify({
-          pid: 99999, // Non-existent process
-          timestamp: Date.now() - 1000 * 60 * 60, // 1 hour ago
-        })
-      );
-
-      // Should be able to acquire despite stale lock
-      const release = await acquireLock(testDir, { staleTimeout: 30000 });
-
-      expect(release).toBeDefined();
-
-      await release();
-    });
+    }
+    expect(existsSync(lockDirectory)).toBe(false);
   });
 
-  describe('withLock', () => {
-    it('should execute function with lock', async () => {
-      const { withLock } = await import('../../src/lib/lock.js');
+  it('holds the lock throughout the callback, passes through its result, then unlocks', async () => {
+    const result = await withLock(home, async () => {
+      await expect(isLocked(home)).resolves.toBe(true);
+      return { installed: true };
+    }, { timeout: 0 });
 
-      let executed = false;
-
-      await withLock(testDir, async () => {
-        executed = true;
-      });
-
-      expect(executed).toBe(true);
-    });
-
-    it('should release lock after execution', async () => {
-      const { withLock, acquireLock } = await import('../../src/lib/lock.js');
-
-      await withLock(testDir, async () => {
-        // Do something
-      });
-
-      // Should be able to acquire lock again
-      const release = await acquireLock(testDir);
-      expect(release).toBeDefined();
-
-      await release();
-    });
-
-    it('should release lock even on error', async () => {
-      const { withLock, acquireLock } = await import('../../src/lib/lock.js');
-
-      await expect(
-        withLock(testDir, async () => {
-          throw new Error('Test error');
-        })
-      ).rejects.toThrow('Test error');
-
-      // Lock should be released
-      const release = await acquireLock(testDir);
-      expect(release).toBeDefined();
-
-      await release();
-    });
-
-    it('should return function result', async () => {
-      const { withLock } = await import('../../src/lib/lock.js');
-
-      const result = await withLock(testDir, async () => {
-        return 'success';
-      });
-
-      expect(result).toBe('success');
-    });
+    expect(result).toEqual({ installed: true });
+    await expect(isLocked(home)).resolves.toBe(false);
   });
 
-  describe('isLocked', () => {
-    it('should return true when locked', async () => {
-      const { acquireLock, isLocked } = await import('../../src/lib/lock.js');
+  it('propagates the callback error and releases the same lock for subsequent work', async () => {
+    const failure = new Error('fixture callback failed');
+    await expect(withLock(home, async () => {
+      await expect(isLocked(home)).resolves.toBe(true);
+      throw failure;
+    }, { timeout: 0 })).rejects.toBe(failure);
 
-      const release = await acquireLock(testDir);
-
-      const locked = await isLocked(testDir);
-      expect(locked).toBe(true);
-
-      await release();
-    });
-
-    it('should return false when not locked', async () => {
-      const { isLocked } = await import('../../src/lib/lock.js');
-
-      const locked = await isLocked(testDir);
-      expect(locked).toBe(false);
-    });
-
-    it('should detect stale locks correctly', async () => {
-      const { isLocked } = await import('../../src/lib/lock.js');
-
-      // Create a stale lock
-      const lockFile = join(testDir, 'chvm.lock');
-      fs.writeFileSync(
-        lockFile,
-        JSON.stringify({
-          pid: 99999,
-          timestamp: Date.now() - 1000 * 60 * 60,
-        })
-      );
-
-      const locked = await isLocked(testDir, { staleTimeout: 30000 });
-
-      // Stale lock should be considered as not locked
-      expect(locked).toBe(false);
-    });
+    await expect(isLocked(home)).resolves.toBe(false);
+    const release = await acquireLock(home, { timeout: 0 });
+    await release();
   });
 });
