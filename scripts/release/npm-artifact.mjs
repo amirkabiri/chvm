@@ -12,11 +12,14 @@ const exec = promisify(execFile);
 const registry = 'https://registry.npmjs.org/';
 const artifacts = new Map();
 
-async function npm(args, cwd, env) {
-  const { stdout } = await exec('npm', args, {
+async function npmResult(args, cwd, env) {
+  return exec('npm', args, {
     cwd, env, encoding: 'utf8', timeout: 180_000, maxBuffer: 4 * 1024 * 1024,
   });
-  return stdout;
+}
+
+async function npm(args, cwd, env) {
+  return (await npmResult(args, cwd, env)).stdout;
 }
 
 export async function integrityFor(path) {
@@ -92,28 +95,48 @@ export async function publish(_, { cwd, env, nextRelease, logger }) {
   try {
     await assertCandidate(artifact);
     const tag = nextRelease.channel ?? 'latest';
-    const published = JSON.parse(await npm(
+    const output = await npmResult(
       ['publish', resolve(artifact.path), '--ignore-scripts', '--provenance', '--json',
+        '--dry-run=false', '--offline=false', '--loglevel=notice',
         '--registry', registry, '--access', 'public', '--tag', tag],
       cwd, env
-    ));
+    );
+    const published = JSON.parse(output.stdout);
     assert.equal(published.integrity, artifact.integrity, 'npm publish reported different bytes');
+    const notices = output.stderr.split(/\r?\n/).filter(line =>
+      /Publishing to https:\/\/registry\.npmjs\.org\/|Signed provenance statement/.test(line)
+    );
+    assert.ok(!notices.some(line => line.includes('(dry-run)')),
+      'Live npm publication unexpectedly reported dry-run mode');
+    for (const notice of notices) logger.log('%s', notice);
 
-    // Do not retry publishing: only poll the registry for the exact version.
+    // Use the direct exact-version endpoint instead of npm view's cached packument.
+    // Do not retry publishing, even when registry verification is delayed.
     let observed;
-    for (let attempt = 0; attempt < 12; attempt++) {
+    let status;
+    for (let attempt = 0; attempt < 18; attempt++) {
       try {
-        observed = JSON.parse(await npm(
-          ['view', `chvm@${nextRelease.version}`, 'dist.integrity', '--registry', registry,
-            '--prefer-online', '--fetch-retries=0', '--fetch-timeout=8000', '--json'],
-          cwd, buildEnv(env)
-        ));
+        const response = await fetch(registry + 'chvm/' + encodeURIComponent(nextRelease.version), {
+          headers: { 'Cache-Control': 'no-cache' },
+          signal: AbortSignal.timeout(5000),
+          redirect: 'error',
+        });
+        status = response.status;
+        if (response.ok) {
+          const info = await response.json();
+          if (info.name === 'chvm' && info.version === nextRelease.version) {
+            observed = info.dist?.integrity;
+          }
+        } else {
+          await response.body?.cancel();
+        }
       } catch {
-        // The registry may not have indexed the just-published version yet.
+        status = 'request failed';
       }
-      if (observed !== undefined && observed !== '') break;
-      if (attempt < 11) await sleep(2500);
+      if (observed !== undefined) break;
+      if (attempt < 17) await sleep(3500);
     }
+    logger.log('Exact npm version lookup returned %s', status);
     assert.equal(observed, artifact.integrity,
       'Registry integrity unverified: inspect exact npm version and Git tags before any retry');
     logger.log('Published chvm@%s with verified registry integrity (%s)',
