@@ -1,5 +1,13 @@
 # chvm engineering roadmap
 
+## Product direction evidence
+
+- [Who needs chvm and the four-week adoption test](user-needs-and-growth.md)
+- [Practices from successful GitHub projects](github-project-benchmark.md)
+- [Browser tooling and competitor benchmark](competitor-benchmark.md)
+
+Prioritize reproducing one exact old/new browser difference locally and in CI before expanding providers or building another general browser installer.
+
 chvm helps frontend developers reproduce compatibility and performance issues in old browsers. Show clearly what can be downloaded, what has actually launched, and how to reproduce a result.
 
 ## Reliability first
