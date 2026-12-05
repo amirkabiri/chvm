@@ -12,6 +12,7 @@ import { prepare as prepareChangelog } from '@semantic-release/changelog';
 import { prepare as prepareNpm } from '@semantic-release/npm';
 import { prepareArtifact, integrityFor } from './npm-artifact.mjs';
 import { captureReleaseFreshness, readReleaseRefs } from './release-freshness.mjs';
+import { pinNotesDate, prepareStagedRelease } from './staged-release.mjs';
 import {
   acceptPreparedCandidate, describePreparedContext, materializeCandidateAssets,
 } from './accept-prepared-candidate.mjs';
@@ -99,19 +100,16 @@ try {
     GIT_CONFIG_KEY_0: 'url.' + pathToFileURL(mirror).href + '.insteadOf',
     GIT_CONFIG_VALUE_0: canonical,
   };
-  const date = new Date(git(['show', '-s', '--format=%cI', 'HEAD'], work)).toISOString().slice(0, 10);
-  notes[1].writerOpts = {
-    ...notes[1].writerOpts,
-    finalizeContext: context => ({ ...context, date }),
-  };
+  const datedNotes = pinNotesDate(notes, work, localOnly);
   // semantic-release does Git push checks even in dry-run. Its only allowed
   // transport resolves the real URL to the sealed local mirror, not GitHub.
   const result = await semanticRelease({
-    ci: false, dryRun: true, repositoryUrl: canonical, plugins: [analyzer, notes],
+    ci: false, dryRun: true, repositoryUrl: canonical, plugins: [analyzer, datedNotes],
   }, { cwd: work, env: localOnly });
   assert.equal(git(['--git-dir=' + mirror, 'show-ref'], scratch), before);
   assert.equal(git(['rev-parse', 'HEAD'], source), sourceSha);
   let outcome;
+  let prepareRehearsal;
   if (!result) {
     mkdirSync(output);
     outcome = { schemaVersion: 1, kind: 'none', sourceSha };
@@ -174,11 +172,25 @@ try {
     writeFileSync(join(output, 'release-freshness.json'), JSON.stringify(refs, null, 2) + '\n');
     writeFileSync(join(output, 'descriptor.json'), JSON.stringify(descriptor, null, 2) + '\n');
     outcome = { schemaVersion: 1, kind: 'candidate', sourceSha };
+    prepareRehearsal = { cwd: work, remote: mirror, lastRelease, nextRelease, env: {
+      ...localOnly, CHVM_STAGED_DIRECTORY: output, CHVM_STAGED_INTEGRITY: artifact.integrity,
+      CHVM_STAGED_VERSION: nextRelease.version, CHVM_STAGED_SOURCE: sourceSha,
+    } };
     console.log('Shadow plan produced ' + descriptor.version + ' and ' + descriptor.integrity);
   }
   assert.equal(git(['--git-dir=' + mirror, 'show-ref'], scratch), before);
   assert.equal(git(['status', '--porcelain'], source), '');
   writeFileSync(join(output, 'plan-outcome.json'), JSON.stringify(outcome, null, 2) + '\n', { flag: 'wx' });
+  if (prepareRehearsal) {
+    const ready = prepareStagedRelease(prepareRehearsal);
+    assert.equal(ready.path, join(output, 'release-candidate.tgz'));
+    assert.deepEqual(ready.assets.get('dist/cli.cjs'), readFileSync(join(work, 'dist', 'cli.cjs')));
+    assert.throws(() => prepareStagedRelease({ ...prepareRehearsal, env: {
+      ...prepareRehearsal.env, CHVM_STAGED_SOURCE: '0'.repeat(40),
+    } }), /Writer checkout differs/);
+    assert.equal(git(['--git-dir=' + mirror, 'show-ref'], scratch), before);
+    console.log('The live prepare adapter accepted the staged file without any rebuild or ref writes.');
+  }
   console.log('Source checkout and local mirror refs unchanged; no tags or network writes.');
 } finally {
   if (artifact) rmSync(artifact.directory, { recursive: true, force: true });
