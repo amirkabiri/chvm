@@ -239,6 +239,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("firefox", type=Path)
     parser.add_argument("archive", type=Path)
+    parser.add_argument("--managed-by-chvm", action="store_true", help="Label a validated chvm install")
     args = parser.parse_args()
     require(platform.system() == "Linux" and platform.machine() == "x86_64",
             "This smoke test is only for the Linux x86-64 host target")
@@ -258,7 +259,7 @@ def main():
         "browser": "Firefox ESR", "artifact": ARCHIVE_NAME, "sha256": ARCHIVE_SHA256,
         "host": platform.platform(), "host_arch": platform.machine(), "native": True,
         "network": "loopback-only namespace", "uid": os.geteuid(),
-        "managed_by_chvm": False, **report,
+        "managed_by_chvm": args.managed_by_chvm, **report,
     }, indent=2, sort_keys=True))
 
 

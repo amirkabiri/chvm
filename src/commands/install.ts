@@ -29,6 +29,7 @@ import {
 } from '../lib/installer.js';
 import { withLock } from '../lib/lock.js';
 import { chromeForTestingProvider, installChromeForTesting } from '../lib/chrome-for-testing.js';
+import { firefoxMozillaProvider, installFirefoxMozilla } from '../lib/firefox-mozilla.js';
 import { snapshotProvider } from '../lib/installed-executable.js';
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
 
@@ -232,8 +233,16 @@ export async function installCommand(
       if (!options.quiet) console.log('Installed Chrome for Testing ' + result.versionLabel + ' at ' + result.executablePath);
       return;
     }
+    if (provider === firefoxMozillaProvider) {
+      if (options.cache === false) {
+        throw new Error('The Mozilla Firefox preview does not support --no-cache. Use a fresh CHVM_HOME.');
+      }
+      const result = await installFirefoxMozilla(version, getChvmHome());
+      if (!options.quiet) console.log('Installed Mozilla Firefox ' + result.versionLabel + ' at ' + result.executablePath);
+      return;
+    }
     if (provider !== snapshotProvider) {
-      throw new Error('Unsupported provider. Use chromium-snapshot or chrome-for-testing.');
+      throw new Error('Unsupported provider. Use chromium-snapshot, chrome-for-testing, or firefox-mozilla.');
     }
     await installChromium(version, options);
   } catch (error) {
@@ -247,7 +256,7 @@ export function registerInstallCommand(program: Command): void {
     .command('install <version>')
     .alias('i')
     .description('Install an exact browser build (Chromium snapshots by default)')
-    .option('--provider <name>', 'Browser provider (chromium-snapshot or chrome-for-testing)', snapshotProvider)
+    .option('--provider <name>', 'Browser provider (chromium-snapshot, chrome-for-testing, or firefox-mozilla)', snapshotProvider)
     .option('--no-cache', 'Skip cache and download fresh')
     .option('--quiet', 'Minimal output')
     .action(installCommand);
