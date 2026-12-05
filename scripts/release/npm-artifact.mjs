@@ -65,7 +65,7 @@ export async function assertCandidate(artifact) {
 export async function rehearseCandidate(artifact, cwd, env = process.env) {
   await assertCandidate(artifact);
   const output = JSON.parse(await npm(
-    ['publish', resolve(artifact.path), '--dry-run', '--offline', '--ignore-scripts', '--json'],
+    ['publish', resolve(artifact.path), '--dry-run', '--offline', '--ignore-scripts', '--json', '--tag', 'rehearsal'],
     cwd, buildEnv(env)
   ));
   assert.equal(output.name, 'chvm');
