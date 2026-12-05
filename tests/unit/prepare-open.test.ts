@@ -60,6 +60,24 @@ describe('snapshot selection and preparation', () => {
     expect(install).toHaveBeenCalledWith('885999', { exactRevision: true });
   });
 
+  it('reuses a matching installed artifact for latest without reinstalling', async () => {
+    const install = jest.fn<(selector: string) => Promise<typeof target>>();
+    await expect(prepareVersionToOpen('latest', {
+      [stable.version]: entry,
+    }, async () => [stable], install)).resolves.toEqual(target);
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it('keeps revision-keyed installed records usable offline', async () => {
+    const read = jest.fn<() => Promise<Version[]>>().mockRejectedValue(new Error('offline'));
+    const install = jest.fn<(selector: string) => Promise<typeof target>>();
+    await expect(prepareVersionToOpen(entry.revision, {
+      [entry.revision]: entry,
+    }, read, install)).resolves.toEqual({ version: entry.revision, path });
+    expect(read).not.toHaveBeenCalled();
+    expect(install).not.toHaveBeenCalled();
+  });
+
   it('refuses to guess between multiple installed labels for the same revision', async () => {
     const read = jest.fn<() => Promise<Version[]>>();
     const install = jest.fn<(selector: string) => Promise<typeof target>>();
