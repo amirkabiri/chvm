@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="260" viewBox="0 0 820 260" role="img" aria-labelledby="title description">
+  <title id="title">The same CSS in Chromium 108 and 138</title>
+  <desc id="description">Chromium 108 ignores color-mix and leaves the modern-only swatch transparent; the fallback works. Chromium 138 renders the new color in both swatches. Diagram based on computed styles measured on Apple Silicon macOS and Windows x64.</desc>
+  <defs>
+    <pattern id="checker" width="12" height="12" patternUnits="userSpaceOnUse">
+      <rect width="12" height="12" fill="#253449"/>
+      <path d="M0 0h6v6H0zm6 6h6v6H6z" fill="#32445d"/>
+    </pattern>
+  </defs>
+  <rect x="1" y="1" width="818" height="258" rx="22" fill="#0e1728" stroke="#33445d" stroke-width="2"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="30" y="43" fill="#eff7ff" font-weight="700" font-size="27">Same CSS. Different browser.</text>
+    <text x="30" y="68" fill="#aabbd0" font-size="15">Computed background colors from the local color-mix() fixture</text>
+    <g fill="#16233a" stroke="#33445d">
+      <rect x="30" y="86" width="372" height="121" rx="14"/>
+      <rect x="418" y="86" width="372" height="121" rx="14"/>
+    </g>
+    <g font-size="17" font-weight="700">
+      <text x="48" y="112" fill="#f4f8ff">Chromium 108</text>
+      <text x="436" y="112" fill="#f4f8ff">Chromium 138</text>
+    </g>
+    <g font-size="13" fill="#b4c5db">
+      <text x="48" y="137">Modern CSS only</text><text x="222" y="137">With fallback</text>
+      <text x="436" y="137">Modern CSS only</text><text x="610" y="137">With fallback</text>
+    </g>
+    <g>
+      <rect x="48" y="146" width="156" height="19" rx="5" fill="url(#checker)" stroke="#52647b" stroke-dasharray="3 3"/>
+      <rect x="222" y="146" width="156" height="19" rx="5" fill="#8090a0"/>
+      <rect x="436" y="146" width="156" height="19" rx="5" fill="#90a0af"/>
+      <rect x="610" y="146" width="156" height="19" rx="5" fill="#90a0af"/>
+    </g>
+    <g font-size="13">
+      <text x="48" y="187" fill="#ffc885">Transparent</text><text x="222" y="187" fill="#dce8f4">Fallback color</text>
+      <text x="436" y="187" fill="#9eeac4">Mixed color</text><text x="610" y="187" fill="#9eeac4">Mixed color</text>
+    </g>
+    <text x="30" y="237" fill="#aabbd0" font-size="14">Observed on Apple Silicon macOS and Windows x64 · desktop Chromium snapshots</text>
+  </g>
+</svg>
