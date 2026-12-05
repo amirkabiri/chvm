@@ -1,3 +1,13 @@
+## [1.3.1](https://github.com/amirkabiri/chvm/compare/v1.3.0...v1.3.1) (2026-12-05)
+
+### 📚 Documentation
+
+* pin the Chromium snapshot verified on macOS and Windows ([#27](https://github.com/amirkabiri/chvm/issues/27)) ([6ce48ea](https://github.com/amirkabiri/chvm/commit/6ce48ea031d1e3ccbfd961a053c823434d576bce))
+
+### ✅ Tests
+
+* verify packaged Chromium on macOS ARM64 and Windows x64 ([#25](https://github.com/amirkabiri/chvm/issues/25)) ([5f0ffe2](https://github.com/amirkabiri/chvm/commit/5f0ffe2323743765268b6df0f32b39a3faf76b1c)), closes [#23](https://github.com/amirkabiri/chvm/issues/23)
+
 ## [1.3.0](https://github.com/amirkabiri/chvm/compare/v1.2.5...v1.3.0) (2026-12-05)
 
 ### ✨ Features
