@@ -25,14 +25,21 @@ $env:CHVM_HOME = (New-Item -ItemType Directory -Path (Join-Path ([System.IO.Path
 In that same shell:
 
 ```text
-npx --yes chvm@1.5.1 update
-npx --yes chvm@1.5.1 install 1048383
-npx --yes chvm@1.5.1 install 1465706
-npx --yes chvm@1.5.1 which 1048383
-npx --yes chvm@1.5.1 which 1465706
+npx --yes chvm@1.5.2 update
+npx --yes chvm@1.5.2 install 1048383
+npx --yes chvm@1.5.2 install 1465706
+npx --yes chvm@1.5.2 which 1048383
+npx --yes chvm@1.5.2 which 1465706
 ```
 
-Serve [the example page](../examples/color-mix-fallback/index.html) on loopback only. From the repository root, run `python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/color-mix-fallback` (use `py -3` on Windows if needed). Open `http://127.0.0.1:8765/` in each snapshot, using a separate disposable profile for each one. Keep old snapshots away from public sites and personal profiles. Stop the server with Ctrl+C afterward.
+Serve [the example page](../examples/color-mix-fallback/index.html) on loopback only. From the repository root, run `python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/color-mix-fallback` (use `py -3` on Windows if needed). Leave that server running and, in a terminal with the same temporary `CHVM_HOME`, start both versions:
+
+```text
+npx --yes chvm@1.5.2 open 1048383
+npx --yes chvm@1.5.2 open 1465706
+```
+
+Open `http://127.0.0.1:8765/` in each window and compare the swatches. chvm uses separate profiles for the two versions inside the temporary home. Keep old snapshots away from public sites and personal profiles. Stop the server with Ctrl+C afterward.
 
 | Snapshot revision | Browser reports | Expected |
 | --- | --- | --- |
