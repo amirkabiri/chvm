@@ -31,7 +31,8 @@ describe('exact Chrome for Testing, offline', () => {
   });
   afterEach(() => cleanupTestDir(temp));
 
-  function fixture() {
+  function fixture(pin = { version, revision, sha256 }) {
+    const destination = join(home, 'providers', provider, platform, pin.version);
     const executable = join(destination, 'chrome-linux64', 'chrome');
     mkdirSync(dirname(executable), { recursive: true });
     const header = Buffer.alloc(20);
@@ -41,7 +42,7 @@ describe('exact Chrome for Testing, offline', () => {
     header.writeUInt16LE(0x3e, 18);
     writeFileSync(executable, header, { mode: 0o500 });
     writeFileSync(join(destination, 'verified-artifact.json'), JSON.stringify({
-      schemaVersion: 1, provider, version, revision, platform, sha256,
+      schemaVersion: 1, provider, platform, ...pin,
     }));
     return realpathSync(executable);
   }
@@ -65,6 +66,28 @@ describe('exact Chrome for Testing, offline', () => {
     expect(readFileSync(installed, 'utf8')).toBe('legacy-install-record; not used by this provider');
     expect(readFileSync(catalog, 'utf8')).toBe('legacy-catalog; not used by this provider');
     expect(existsSync(join(home, 'installs'))).toBe(false);
+  });
+
+  onLinux('locates both exact pins independently and rejects a receipt copied between them', () => {
+    const old = {
+      version: '156.0.8078.80',
+      revision: '1706539',
+      sha256: 'b711c720f774be355197f32edf37e0651418ba036d92446ee2da19ac017540a7',
+    };
+    const currentPath = fixture();
+    const oldPath = fixture(old);
+    for (const [pin, executablePath] of [[old, oldPath], [{ version, revision }, currentPath]] as const) {
+      const found = runBuiltCli(['which', pin.version, '--provider', provider, '--json'], home);
+      expect(found.status).toBe(0);
+      expect(JSON.parse(found.stdout)).toMatchObject({ versionLabel: pin.version, revision: pin.revision, executablePath });
+      expect(runBuiltCli(['install', pin.version, '--provider', provider, '--quiet'], home).status).toBe(0);
+    }
+    writeFileSync(join(destination, 'verified-artifact.json'),
+      readFileSync(join(dirname(dirname(oldPath)), 'verified-artifact.json')));
+    const swapped = runBuiltCli(['which', version, '--provider', provider], home);
+    expect(swapped.status).toBe(1);
+    expect(swapped.stderr).toContain('receipt does not match');
+    expect(runBuiltCli(['which', old.version, '--provider', provider], home).stdout).toBe(oldPath + '\n');
   });
 
   onLinux('rejects unavailable selectors, missing installations, and linked installs', () => {
