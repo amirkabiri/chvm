@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -22,6 +23,7 @@ const nativeInstall = mac || windows;
 const version = '138.0.7204.185';
 const revision = '1465706';
 const marker = 'archive fixture only; never executed';
+type FixtureLayout = 'valid' | 'incomplete' | 'headless' | 'corrupt';
 const executableParts = mac ? ['Contents', 'MacOS', 'Chromium'] : ['chrome.exe'];
 
 describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
@@ -45,13 +47,19 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
 
   afterEach(() => cleanupTestDir(temp));
 
-  function fixtureArchive(layout: 'valid' | 'incomplete' | 'headless') {
+  function fixtureArchive(layout: FixtureLayout) {
+    const archive = join(temp, 'archive.zip');
+    if (layout === 'corrupt') {
+      writeFileSync(archive, 'not a ZIP file');
+      return archive;
+    }
     const zip = new AdmZip();
     if (mac) {
       const directory = 'chrome-mac/Chromium.app/Contents/MacOS/';
       zip.addFile(directory, Buffer.alloc(0));
       if (layout === 'valid') {
-        zip.addFile(directory + 'Chromium', Buffer.from(marker), '', 0o755);
+        zip.addFile(directory + 'Chromium', Buffer.from(marker), '', 0o644);
+        zip.addFile(directory + 'data.fixture', Buffer.from(marker), '', 0o644);
       }
     } else if (layout === 'valid' || layout === 'headless') {
       const executable = layout === 'valid' ? 'chrome.exe' : 'chrome-headless-shell.exe';
@@ -59,12 +67,11 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     } else {
       zip.addFile('chrome-win/README.fixture', Buffer.from(marker));
     }
-    const archive = join(temp, 'archive.zip');
     zip.writeZip(archive);
     return archive;
   }
 
-  function runInstall(layout: 'valid' | 'incomplete' | 'headless') {
+  function runInstall(layout: FixtureLayout) {
     const archive = fixtureArchive(layout);
     const preload = join(temp, 'fetch-fixture.cjs');
     const prefix = mac ? 'Mac_Arm' : 'Win_x64';
@@ -121,6 +128,10 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     ]);
     const executable = join(finalPath, ...executableParts);
     expect(readFileSync(executable, 'utf8')).toBe(marker);
+    if (mac) {
+      expect(statSync(executable).mode & 0o777).toBe(0o744);
+      expect(statSync(join(dirname(executable), 'data.fixture')).mode & 0o777).toBe(0o644);
+    }
     expect(JSON.parse(readFileSync(registry, 'utf8'))[version]).toMatchObject({
       revision,
       path: finalPath,
@@ -135,6 +146,15 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     const result = runInstall('incomplete');
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('Installation verification failed');
+    expect(existsSync(finalPath)).toBe(false);
+    expect(existsSync(registry)).toBe(false);
+    expect(readdirSync(join(home, 'tmp'))).toEqual([]);
+  });
+
+  (nativeInstall ? it : it.skip)('cleans up the download and staging directory after extraction fails', () => {
+    const result = runInstall('corrupt');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Failed to extract zip');
     expect(existsSync(finalPath)).toBe(false);
     expect(existsSync(registry)).toBe(false);
     expect(readdirSync(join(home, 'tmp'))).toEqual([]);
