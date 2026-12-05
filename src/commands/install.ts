@@ -175,7 +175,11 @@ export async function installChromium(
 
             const stagedPath = await findStagedApp(extractPath);
             spinner.text = 'Verifying installation...';
-            if (!(await verifyAppBundle(stagedPath, { requireFullBrowser: true }))) {
+            const valid = await verifyAppBundle(stagedPath, {
+              requireFullBrowser: true,
+              repairMacExecutableMode: true,
+            });
+            if (!valid) {
               throw new Error(
                 'Installation verification failed: Invalid app bundle structure'
               );
