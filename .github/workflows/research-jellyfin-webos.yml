@@ -62,11 +62,8 @@ jobs:
           ' sh "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")" "$WORK" "$BROWSER" '
             set -o pipefail
             test "$(id -u)" -ne 0
-            echo "Sandbox preflight with the same managed executable:"
-            timeout 30 "$JELLYFIN_WEBOS_CHROME" --headless=new --no-first-run \
-              --user-data-dir="$TMPDIR/sandbox-preflight" --dump-dom chrome://sandbox/ \
-              > "$WORK/sandbox.html"
-            grep -qi "adequately sandboxed" "$WORK/sandbox.html"
+            baseline="$(awk "/^Seccomp_filters:/ {print \$2}" /proc/self/status)"
+            [[ "$baseline" =~ ^[0-9]+$ ]]
             cd "$WORK/app"
             timeout --kill-after=5 180 node tests/browser-smoke.js | tee "$WORK/smoke.log" &
             test_pid=$!
@@ -84,6 +81,24 @@ jobs:
             done
             test "$version" = Chrome/158.0.8127.107
             printf "External smoke live browser: %s\n" "$version"
+            renderer=
+            for attempt in $(seq 1 40); do
+              for proc in /proc/[0-9]*; do
+                mapfile -d "" -t argv < "$proc/cmdline" 2>/dev/null || continue
+                test "${argv[0]:-}" = "$JELLYFIN_WEBOS_CHROME" || continue
+                printf "%s\n" "${argv[@]}" | grep -qx -- "--type=renderer" || continue
+                grep -Eq "^NoNewPrivs:[[:space:]]+1$" "$proc/status" || continue
+                grep -Eq "^Seccomp:[[:space:]]+2$" "$proc/status" || continue
+                filters="$(awk "/^Seccomp_filters:/ {print \$2}" "$proc/status" 2>/dev/null)" || continue
+                [[ "$filters" =~ ^[0-9]+$ ]] || continue
+                (( filters > baseline )) || continue
+                renderer="${proc##*/}"
+                break 2
+              done
+              sleep .25
+            done
+            test -n "$renderer"
+            printf "Live Chrome renderer: NoNewPrivs=1, Seccomp=2, added filters=%s\n" "$((filters - baseline))"
             wait "$test_pid"
             grep -q "^Browser smoke passed:" "$WORK/smoke.log"
           '
