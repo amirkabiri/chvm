@@ -32,7 +32,9 @@ jobs:
       - run: pnpm build
       - run: npm run test:pack
       # This first offline lane does not claim browser runtime coverage.
-      - run: pnpm test --runInBand --runTestsByPath tests/e2e/update.test.ts tests/e2e/help.test.ts tests/e2e/ls.test.ts tests/unit/storage.test.ts tests/e2e/uninstall.test.ts tests/unit/prepare-open.test.ts tests/e2e/open.test.ts tests/unit/http-transport.test.ts tests/e2e/which.test.ts
+      - run: pnpm test --runInBand --runTestsByPath tests/e2e/update.test.ts tests/e2e/help.test.ts tests/e2e/ls.test.ts tests/unit/storage.test.ts tests/e2e/uninstall.test.ts tests/unit/prepare-open.test.ts tests/e2e/open.test.ts tests/unit/http-transport.test.ts tests/e2e/which.test.ts tests/e2e/install.test.ts
+        env:
+          CHVM_INSTALL_EXPECT_HOST: ${{ matrix.os == 'macos-latest' && 'darwin/arm64' || matrix.os == 'windows-latest' && 'win32/x64' || 'linux/x64' }}
       - uses: actions/setup-node@v4
         if: runner.os == 'Linux'
         with:
