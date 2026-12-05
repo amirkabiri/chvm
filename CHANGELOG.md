@@ -1,3 +1,13 @@
+## [1.7.2](https://github.com/amirkabiri/chvm/compare/v1.7.1...v1.7.2) (2026-12-05)
+
+### 📚 Documentation
+
+* add a copyable E2E example using chvm from npm ([#66](https://github.com/amirkabiri/chvm/issues/66)) ([012cc76](https://github.com/amirkabiri/chvm/commit/012cc76397835cb58f7db8a1f555e3aa4f422965))
+
+### 👷 CI/CD
+
+* shadow a real-history release candidate across all three OSes ([#62](https://github.com/amirkabiri/chvm/issues/62)) ([fd2719d](https://github.com/amirkabiri/chvm/commit/fd2719d61072ddde465ce2172f3e5955257060f2))
+
 ## [1.7.1](https://github.com/amirkabiri/chvm/compare/v1.7.0...v1.7.1) (2026-12-05)
 
 ### 📚 Documentation
