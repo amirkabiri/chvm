@@ -1,6 +1,6 @@
 import fs from 'fs/promises';
 import AdmZip from 'adm-zip';
-import { existsSync } from 'fs';
+import { constants, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { randomBytes } from 'crypto';
 import { isWindows, isMacOSArm } from './platform-check.js';
@@ -122,55 +122,29 @@ export async function atomicInstall(
   }
 }
 
-export async function verifyAppBundle(appPath: string): Promise<boolean> {
-  if (!existsSync(appPath)) {
-    return false;
-  }
+export async function verifyAppBundle(
+  appPath: string,
+  { requireFullBrowser = false } = {}
+): Promise<boolean> {
+  const candidates = isMacOSArm()
+    ? [join(appPath, 'Contents', 'MacOS', 'Chromium')]
+    : isWindows()
+      ? [
+          join(appPath, 'chrome.exe'),
+          join(appPath, 'chrome-win', 'chrome.exe'),
+          ...(!requireFullBrowser ? [join(appPath, 'chrome-headless-shell.exe')] : []),
+        ]
+      : [];
 
-  // Check for required macOS app structure
-  if (isMacOSArm()) {
-    const contentsDir = join(appPath, 'Contents');
-    const macOSDir = join(contentsDir, 'MacOS');
-
-    if (!existsSync(contentsDir)) {
-      return false;
-    }
-
-    if (!existsSync(macOSDir)) {
-      return false;
-    }
-
-    // Fix executable permissions for all files in MacOS directory
+  for (const executable of candidates) {
     try {
-      const files = await fs.readdir(macOSDir);
-      for (const file of files) {
-        const filePath = join(macOSDir, file);
-        const stats = await fs.stat(filePath);
-        if (stats.isFile()) {
-          // Make executable: chmod +x
-          await fs.chmod(filePath, 0o755);
-        }
-      }
-    } catch (err) {
-      // If we can't set permissions, continue anyway
-      console.log('Error setting permissions:', err);
+      if (!(await fs.lstat(executable)).isFile()) continue;
+      await fs.access(executable, constants.X_OK);
+      return true;
+    } catch {
+      // An absent or unusable executable is not an installed browser.
     }
-
-    return true;
   }
-
-  if (isWindows()) {
-    const directExe = join(appPath, 'chrome.exe');
-    const headlessExe = join(appPath, 'chrome-headless-shell.exe');
-    const nestedExe = join(appPath, 'chrome-win', 'chrome.exe');
-
-    if (existsSync(directExe)) return true;
-    if (existsSync(headlessExe)) return true;
-    if (existsSync(nestedExe)) return true;
-
-    return false;
-  }
-
   return false;
 }
 
