@@ -1,0 +1,65 @@
+name: Two-build Chrome frontend canary
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/research-cft-two-builds.yml'
+      - 'scripts/research/check-cft-html-canvas.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.0'
+      - name: Verify the supplied older browser and install the published managed control
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          test "$(uname -m)" = x86_64
+          . /etc/os-release
+          test "$VERSION_ID" = 22.04
+          d="$(mktemp -d "$RUNNER_TEMP/chvm two-build.XXXXXXXX")"
+          mkdir "$d/older" "$d/consumer" "$d/home" "$d/tmp"
+          echo "LAB=$d" >> "$GITHUB_ENV"
+          curl --proto '=https' -fsS --max-time 180 \
+            https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.80/linux64/chrome-linux64.zip \
+            -o "$d/older.zip"
+          test "$(stat -c %s "$d/older.zip")" = 201329937
+          printf '%s  %s\n' b711c720f774be355197f32edf37e0651418ba036d92446ee2da19ac017540a7 "$d/older.zip" | sha256sum --check --strict
+          unzip -q "$d/older.zip" -d "$d/older"
+          supplied="$d/older/chrome-linux64/chrome"
+          file -b "$supplied" | grep -q 'ELF 64-bit .*x86-64'
+          curl --proto '=https' -fsS --max-time 60 https://registry.npmjs.org/chvm/-/chvm-1.7.3.tgz -o "$d/chvm.tgz"
+          got="sha512-$(openssl dgst -sha512 -binary "$d/chvm.tgz" | openssl base64 -A)"
+          test "$got" = 'sha512-FAx7HxrV6NPX4ZsFsW3+7kX188ztT9iJDLmK/69V+oyzVJJxMyd5PrkqXkIrMlzYFcEoBjQVub6SgG/fRimiaQ=='
+          npm install --offline --ignore-scripts --no-audit --no-fund --no-save --no-package-lock --prefix "$d/consumer" "$d/chvm.tgz"
+          cli="$d/consumer/node_modules/.bin/chvm"
+          test "$("$cli" --version)" = 1.7.3
+          export CHVM_HOME="$d/chvm home"
+          "$cli" install 158.0.8127.107 --provider chrome-for-testing
+          managed="$("$cli" which 158.0.8127.107 --provider chrome-for-testing)"
+          test "$managed" = "$CHVM_HOME/providers/chrome-for-testing/linux64/158.0.8127.107/chrome-linux64/chrome"
+          printf 'SUPPLIED=%s\nMANAGED=%s\n' "$supplied" "$managed" >> "$GITHUB_ENV"
+      - name: Compare the real builds with the browser sandbox and only loopback
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo unshare --net /bin/bash -ceu '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" = 1
+            test -z "$(ip -4 route show default)"
+            test -z "$(ip -6 route show default)"
+            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
+              env -i "PATH=$3:/usr/bin:/bin" "HOME=$4/home" "TMPDIR=$4/tmp" LANG=C.UTF-8 \
+              timeout --kill-after=5 80 node "$5" "$6" "$7"
+          ' sh "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")" "$LAB" \
+            "$GITHUB_WORKSPACE/scripts/research/check-cft-html-canvas.mjs" "$SUPPLIED" "$MANAGED"
