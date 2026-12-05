@@ -79,6 +79,28 @@ Reproduce from `docs/type-safety-fixtures`:
 
 Keep decoder behavior, domain validation and compiler/lint enforcement as separate results in the next experiment.
 
+## Compile-time domain probe
+
+A dependency-free prototype tests a small read-only locator contract, not the installed CLI. It keeps an exact snapshot revision, a dotted catalog label, a managed capability, and a system observation distinct. The positive control constructs a revision through its parser and obtains `snapshot:1465706`. The negative fixtures are compiled as separate consumers of the domain module, and the runner checks both the nonzero compiler exit and the expected diagnostic. The variant probe adds a provider to the domain without adding its dispatcher arm.
+
+| Case | TypeScript 5.9.3 | Go 1.27.4 | Rust 1.100.1 |
+| --- | --- | --- | --- |
+| Valid typed locator and label | Passes | Passes | Passes |
+| Use a catalog label where a revision is required | Compiler rejects | Compiler rejects | Compiler rejects |
+| Pass raw, unvalidated input as a revision | Compiler rejects | Compiler rejects | Compiler rejects |
+| Pass a system observation to a managed-only operation | Compiler rejects | Compiler rejects | Compiler rejects |
+| Construct an opaque revision with the raw field/constructor | Compiler rejects | Compiler rejects | Compiler rejects |
+| Add a provider without adding a dispatcher arm | Compiler rejects via `never` | Compiles; test observes the unhandled fallback | Compiler rejects non-exhaustive match |
+| Create a zero/default value without validation | Compiler rejects `undefined` under strict mode | Compiles; locator guard rejects zero revision and zero capability independently | Compiler rejects unavailable `Default` |
+
+Run the [shared probe](type-safety-fixtures/domain-probe/run.py) with Python 3 and Node 24.22.3, TypeScript 5.9.3, Go 1.27.4, and Rust 1.100.1 on PATH, or set `TSC`, `GO`, and `RUSTC` to the local executables:
+
+```sh
+python3 docs/type-safety-fixtures/domain-probe/run.py
+```
+
+Observed on Linux x64. TypeScript and Rust enforce closed dispatch in these particular implementations; Go's typed boundary rejects the common accidental mistakes, but the enum-like switch and zero-constructible values need separate runtime or coverage controls. TypeScript's result assumes ordinary typed calls: an unchecked assertion, `any`, or a JavaScript caller can bypass it. Rust's result applies to the private-field, safe-code API as written. Go's guard is intentional, not proof that all possible future callers are guarded. This does not measure v1 CLI serialization, actual registry-to-filesystem resolution, startup or native distribution. Keep TypeScript for a reversible production boundary fix while the same offline `which --json` corpus and packaged cross-platform benchmarks are still pending.
+
 ## Decision experiment and roadmap
 
 1. **Baseline and shared contract.** Freeze public CLI exit/stdout/JSON examples and v1 receipt/catalog fixtures. Use neutral data under one fixture directory so all three implementations receive identical JSON bytes and expected normalized outputs. Include missing registry vs invalid registry; absent vs null; unknown and additional fields according to source policy; non-positive/out-of-range revision; stale label mapping; wrong provider/target; forged or mismatched evidence; discovery without install; and one intentional variant-addition check. Use only local synthetic files and fixtures, without touching a real user home.
@@ -86,4 +108,4 @@ Keep decoder behavior, domain validation and compiler/lint enforcement as separa
 3. **Review before deciding.** Record pinned toolchains, commands, corpus pass counts, safety escape hatches, dependencies, review effort and package/distribution implications. Benchmark process-spawn-to-output for `--version` and offline `which` on warm and fresh runs on Linux, macOS and Windows, with the same fixture/data and executable installation path. Report median/p95 and installed package size; keep distribution and compile-time guarantees separate. No empty benchmark cells may be interpreted as wins. A candidate failing a correctness fixture or compatibility gate is ineligible; choose a rewrite only if it removes a demonstrated maintenance/safety gap that cannot be reasonably prevented in the existing stack, or meets a measured distribution requirement the current stack cannot meet. If distribution is the main reason, include Node SEA as a no-rewrite control. Review the harness and design independently before a final ADR.
 4. **Ship the smallest reversible improvement.** Land legacy registry decoding plus selector preservation independently of any rewrite. Add tests for existing compatibility and intended stricter failures. Enable extra flags in scoped code first; expand only after diagnostics are fixed without broad casts or blanket suppressions. Expand to receipt/capability modeling after the first slice; add no new storage writer until rollback and mixed-version rules are verified. A migration, if selected, starts with read-only shadow comparison, then uses independent state and reversible opt-in before changing the npm default.
 
-**Success:** every shared corpus case passes; invalid domain transitions fail at their documented enforcement layer; old clients and the packed npm CLI preserve accepted behavior; neither the type checker nor a published catalog row is used to claim native runtime support. This design proposes the Go and Rust experiments; it does not claim to have run them.
+**Success:** every shared corpus case passes; invalid domain transitions fail at their documented enforcement layer; old clients and the packed npm CLI preserve accepted behavior; neither the type checker nor a published catalog row is used to claim native runtime support. The parser and domain compiler probes have run; the full filesystem locator and distribution comparisons are still open.
