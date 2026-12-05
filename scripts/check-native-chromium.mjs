@@ -32,7 +32,6 @@ function fixture(nonce) {
     '(async () => {',
     '  const probe = document.getElementById("probe");',
     '  probe.textContent = "chvm native smoke rendered";',
-    '  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));',
     '  const width = probe.getBoundingClientRect().width;',
     '  try {',
     '    const hints = await navigator.userAgentData.getHighEntropyValues(',
@@ -81,7 +80,8 @@ async function stopBrowser(browser, executable) {
       'for ($i = 0; $i -lt 3; $i++) {',
       '  Get-Process -Name chrome -ErrorAction SilentlyContinue | ForEach-Object {',
       '    if ([String]::Equals($_.Path, $env:CHVM_SMOKE_PRIVATE_EXE, $comparison)) {',
-      '      try { $_.Kill() } catch { if (!$_.HasExited) { throw } }',
+      '      $owned = $_',
+      '      try { $owned.Kill() } catch { if (!$owned.HasExited) { throw } }',
       '    }',
       '  }',
       '  Start-Sleep -Milliseconds 100',
@@ -146,8 +146,11 @@ async function observeBrowser(executable, profile, target) {
     receive = resolve;
     rejectEvidence = reject;
   });
+  let fixtureRequests = 0;
+  let evidenceRequests = 0;
   const localPage = http.createServer((request, response) => {
     if (request.method === 'GET' && request.url === '/fixture/' + nonce) {
+      fixtureRequests++;
       response.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',
@@ -156,6 +159,7 @@ async function observeBrowser(executable, profile, target) {
       });
       response.end(fixture(nonce));
     } else if (request.method === 'POST' && request.url === '/evidence/' + nonce) {
+      evidenceRequests++;
       let body = '';
       request.setEncoding('utf8');
       request.on('data', chunk => {
@@ -209,6 +213,7 @@ async function observeBrowser(executable, profile, target) {
     });
     return await Promise.race([evidence, exited, timeout]);
   } catch (error) {
+    console.error('Loopback fixture GETs: %d; browser evidence POSTs: %d', fixtureRequests, evidenceRequests);
     if (stderr) console.error('Chromium stderr:\n' + stderr);
     throw error;
   } finally {
@@ -282,7 +287,8 @@ async function smoke(packageDir, scratch) {
 
 const packageDir = process.argv[2];
 assert.ok(packageDir, 'Pass the path of the packed-and-installed chvm package');
-const scratch = await mkdtemp(join(tmpdir(), 'chvm-native-'));
+// The GitHub runner's temporary directory avoids the Windows user-profile Temp ACL.
+const scratch = await mkdtemp(join(process.env.RUNNER_TEMP || tmpdir(), 'chvm-native-'));
 try {
   await smoke(packageDir, scratch);
 } finally {
