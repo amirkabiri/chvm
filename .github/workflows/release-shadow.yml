@@ -1,0 +1,84 @@
+name: Real-history exact release shadow
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/release-shadow.yml'
+      - 'scripts/release/plan-real-artifact.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    outputs:
+      version: ${{ steps.shadow.outputs.version }}
+      integrity: ${{ steps.shadow.outputs.integrity }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: npm install --global npm@11.6.2
+      - run: pnpm install --frozen-lockfile
+      - name: Make an isolated candidate from real history
+        id: shadow
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin '+refs/notes/*:refs/notes/*'
+          git -c user.name='chvm offline release rehearsal' -c user.email='rehearsal@example.test' \
+            commit --allow-empty -m 'fix: exercise the shadow release candidate'
+          output="$RUNNER_TEMP/release-shadow"
+          node scripts/release/plan-real-artifact.mjs "$output"
+          test -f "$output/descriptor.json"
+          printf 'version=%s\nintegrity=%s\n' \
+            "$(jq -er .version "$output/descriptor.json")" \
+            "$(jq -er .integrity "$output/descriptor.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shadow-release-candidate
+          path: ${{ runner.temp }}/release-shadow
+          if-no-files-found: error
+          retention-days: 2
+
+  smoke:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --global npm@11.6.2
+      - uses: actions/download-artifact@v4
+        with:
+          name: shadow-release-candidate
+          path: ${{ runner.temp }}/release-shadow
+      - name: Smoke-test the exact real-history candidate offline
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          INTEGRITY: ${{ needs.plan.outputs.integrity }}
+        run: |
+          $tarball = Join-Path $env:RUNNER_TEMP 'release-shadow/release-candidate.tgz'
+          npm run test:pack -- $tarball $env:VERSION $env:INTEGRITY
+          if ($LASTEXITCODE -ne 0) { throw 'Exact candidate smoke failed' }
