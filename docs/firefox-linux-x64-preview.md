@@ -1,6 +1,6 @@
 # Mozilla Firefox Linux x64 preview
 
-This preview manages **one old, exact build**: official Mozilla Firefox ESR `140.0esr`, `en-US`, Linux x64. Use it only on trusted test content, preferably in an isolated test environment with a disposable browser profile. It is not a current or automatically updated Firefox build.
+This preview manages **one old, exact build**: official Mozilla Firefox ESR `140.0esr`, `en-US`, Linux x64. Use it only on trusted test content, in an isolated environment with a disposable browser profile. This is not current Firefox. chvm does not manage or disable Firefox's own updater; the verified launch used a loopback-only network namespace.
 
 Requirements: Linux x86-64, Node.js 20 or newer, a **non-root** user, GNU tar at `/usr/bin/tar`, `xz`, and Firefox's normal runtime libraries (e.g. GTK 3 on Ubuntu). Use a user-owned `CHVM_HOME` that is not group- or world-writable. The installer downloads the exact Mozilla archive, verifies its pinned size and SHA-256, and installs it under `CHVM_HOME/providers/firefox-mozilla/linux64/140.0esr`.
 
