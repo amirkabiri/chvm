@@ -2,6 +2,7 @@
  * Mapping module - Revision to Version mapping
  */
 import { Version } from '../manifest/shared/types';
+import { fetchHttp } from './http-transport.js';
 
 export interface Revision {
   revision: string;
@@ -60,10 +61,10 @@ export async function fetchRevisions(
       url.searchParams.set('pageToken', pageToken);
     }
 
-    const response = await fetch(url.toString());
+    const response = await fetchHttp(url.toString());
 
     if (!response.ok) {
-      throw new Error(`Failed to fetch revisions: ${response.statusText}`);
+      throw new Error(`Failed to fetch revisions: HTTP ${response.status}`);
     }
 
     const data = (await response.json()) as {
@@ -108,10 +109,10 @@ export async function fetchVersionMapping(
   url.searchParams.set('num', String(limit));
   url.searchParams.set('offset', String(offset));
 
-  const response = await fetch(url.toString());
+  const response = await fetchHttp(url.toString());
 
   if (!response.ok) {
-    throw new Error(`Failed to fetch version mapping: ${response.statusText}`);
+    throw new Error(`Failed to fetch version mapping: HTTP ${response.status}`);
   }
 
   const data = await response.json();
@@ -121,10 +122,10 @@ export async function fetchVersionMapping(
 export async function fetchMilestones(): Promise<unknown[]> {
   const url = 'https://chromiumdash.appspot.com/fetch_milestones';
 
-  const response = await fetch(url);
+  const response = await fetchHttp(url);
 
   if (!response.ok) {
-    throw new Error(`Failed to fetch milestones: ${response.statusText}`);
+    throw new Error(`Failed to fetch milestones: HTTP ${response.status}`);
   }
 
   const data = await response.json();

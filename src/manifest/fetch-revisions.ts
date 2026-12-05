@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { Revision } from './shared/types';
+import { fetchHttp } from '../lib/http-transport.js';
 
 async function fetchRevisions(): Promise<Revision[]> {
   let allRevisions: Revision[] = [];
@@ -16,10 +17,10 @@ async function fetchRevisions(): Promise<Revision[]> {
       url.searchParams.set('pageToken', pageToken);
     }
 
-    const response = await fetch(url.toString());
+    const response = await fetchHttp(url.toString());
 
     if (!response.ok) {
-      throw new Error(`Failed to fetch revisions: ${response.statusText}`);
+      throw new Error(`Failed to fetch revisions: HTTP ${response.status}`);
     }
 
     const data = (await response.json()) as {

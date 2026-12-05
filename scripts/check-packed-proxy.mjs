@@ -37,8 +37,9 @@ try {
   const [pack] = JSON.parse(execFileSync('npm', [
     'pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', work,
   ], { cwd: project, encoding: 'utf8' }));
+  await writeFile(join(work, 'package.json'), JSON.stringify({ private: true }));
   execFileSync('npm', [
-    'install', '--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--prefix', work,
+    'install', '--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--no-save', '--no-package-lock', '--prefix', work,
     join(work, pack.filename),
   ], { cwd: work, stdio: 'pipe' });
 
