@@ -19,10 +19,12 @@ jobs:
         include:
           - os: macos-15
             host: darwin/arm64
+            suffix: ""
           - os: windows-2025
             host: win32/x64
+            suffix: ".exe"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,3 +47,22 @@ jobs:
           node -e 'const {readFileSync}=require("node:fs");const {createHash}=require("node:crypto");const sri="sha512-"+createHash("sha512").update(readFileSync("artifact/chvm-1.8.0.tgz")).digest("base64");if(sri!==process.argv[1])process.exit(1)' 'sha512-UcJ5TO0DI/CpDeqb2Ung2r+P/ckbX6Syj/R3GLDsS82oSZnvF4onttZTFZD2gHt8ezbdl/3d4xxeadly0LkjVA=='
           tar -xzf artifact/chvm-1.8.0.tgz -C artifact package/dist/cli.cjs
           python docs/type-safety-fixtures/locator/baseline.py artifact/package/dist/cli.cjs
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Replay the shared locator fixtures with Go and Rust candidates
+        shell: bash
+        env:
+          SUFFIX: ${{ matrix.suffix }}
+          GOTELEMETRY: 'off'
+          GOTOOLCHAIN: local
+          RUST_VERSION: '1.100.1'
+        run: |
+          set -euo pipefail
+          root=docs/type-safety-fixtures/locator
+          go build -trimpath -o "artifact/go-locator${SUFFIX}" "$root/go/main.go"
+          python "$root/baseline.py" "artifact/go-locator${SUFFIX}" --candidate
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          cargo +"$RUST_VERSION" build --locked --manifest-path "$root/rust/Cargo.toml"
+          python "$root/baseline.py" "$root/rust/target/debug/chvm_locator_probe${SUFFIX}" --candidate

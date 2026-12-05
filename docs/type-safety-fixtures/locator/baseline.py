@@ -5,6 +5,7 @@ Optional --simulate-mac on Linux: test the macOS branch on local POSIX I/O.
 Windows native runs use the nested executable layout. No browser is launched.
 """
 import argparse
+import copy
 import json
 import os
 from pathlib import Path
@@ -28,7 +29,7 @@ def files_at(root):
     return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
-def exercise(case, root, cli, mac, simulate):
+def exercise(case, root, cli, mac, simulate, candidate=False):
     home = root / "home with spaces"
     install = home / "installs" / "current"
     executable = install / ("Contents/MacOS/Chromium" if mac else "chrome-win/chrome.exe")
@@ -43,23 +44,26 @@ def exercise(case, root, cli, mac, simulate):
     if "raw" in case:
         (home / "installed.json").write_text(case["raw"])
     elif "registry" in case:
-        records = case["registry"]
+        records = copy.deepcopy(case["registry"])
         if isinstance(records, dict):
             for record in records.values():
                 if isinstance(record, dict) and "path" in record:
                     record["path"] = str(home / record["path"])
         (home / "installed.json").write_text(json.dumps(records))
     before = files_at(home)
-    command = ["node"]
-    if simulate:
+    command = [] if candidate else ["node"]
+    if simulate and not candidate:
         preload = root / "simulated-host.cjs"
         preload.write_text("require('node:path');\n"
                            "Object.defineProperty(process, 'platform', {value:'darwin'});\n"
                            "Object.defineProperty(process, 'arch', {value:'arm64'});\n")
         command += ["--require", str(preload)]
     command += [str(cli), "which", case["query"], "--json"]
-    env = {k: v for k, v in os.environ.items() if k not in ("NODE_OPTIONS", "CHVM_HOME")}
-    run = subprocess.run(command, cwd=other, env=env | {"CHVM_HOME": str(home)},
+    env = {k: v for k, v in os.environ.items() if k not in ("NODE_OPTIONS", "CHVM_HOME", "CHVM_LOCATOR_SIMULATE_MAC")}
+    env["CHVM_HOME"] = str(home)
+    if candidate and simulate:
+        env["CHVM_LOCATOR_SIMULATE_MAC"] = "1"
+    run = subprocess.run(command, cwd=other, env=env,
                          timeout=15, capture_output=True, text=True)
     name = case["name"]
     assert files_at(home) == before and not (home / "profiles").exists() and not (home / "tmp").exists(), name
@@ -80,6 +84,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cli", type=Path)
     parser.add_argument("--simulate-mac", action="store_true")
+    parser.add_argument("--candidate", action="store_true", help="run a compiled candidate, not the npm CLI")
     args = parser.parse_args()
     cli = args.cli.resolve(strict=True)
     platform, arch = subprocess.check_output(
@@ -93,5 +98,5 @@ if __name__ == "__main__":
     print(f"Host: {platform}/{arch}" + (" (simulated macOS dispatch on real Linux filesystem)" if args.simulate_mac else " (native dispatch)"))
     for case in cases:
         with tempfile.TemporaryDirectory(prefix="chvm locator corpus ") as work:
-            exercise(case, Path(work).resolve(), cli, platform == "darwin" or args.simulate_mac, args.simulate_mac)
-    print(f"{len(cases)}/{len(cases)} packaged which fixture outcomes match")
+            exercise(case, Path(work).resolve(), cli, platform == "darwin" or args.simulate_mac, args.simulate_mac, args.candidate)
+    print(f"{len(cases)}/{len(cases)} {'candidate' if args.candidate else 'packaged'} which fixture outcomes match")
