@@ -26,8 +26,8 @@
     <g>
       <rect x="48" y="146" width="156" height="19" rx="5" fill="url(#checker)" stroke="#52647b" stroke-dasharray="3 3"/>
       <rect x="222" y="146" width="156" height="19" rx="5" fill="#8090a0"/>
-      <rect x="436" y="146" width="156" height="19" rx="5" fill="#90a0af"/>
-      <rect x="610" y="146" width="156" height="19" rx="5" fill="#90a0af"/>
+      <rect x="436" y="146" width="156" height="19" rx="5" fill="rgb(56.2745%,62.549%,68.8235%)"/>
+      <rect x="610" y="146" width="156" height="19" rx="5" fill="rgb(56.2745%,62.549%,68.8235%)"/>
     </g>
     <g font-size="13">
       <text x="48" y="187" fill="#ffc885">Transparent</text><text x="222" y="187" fill="#dce8f4">Fallback color</text>
