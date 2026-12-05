@@ -2,13 +2,20 @@
 
 **Reproduce a frontend bug in the browser build where it happens.** Install pinned browser builds side by side without replacing your everyday browser. Open a Chromium snapshot locally, or use the exact executable path in an end-to-end test.
 
-[Try the CSS comparison](https://github.com/amirkabiri/chvm/blob/main/docs/compatibility-color-mix.md) · [Use Playwright Test or Cypress](https://github.com/amirkabiri/chvm/tree/main/examples/e2e-pinned-chrome) · [Check verified browser coverage](https://github.com/amirkabiri/chvm/blob/main/docs/verified-browser-coverage.md)
-
 ![Chromium 108 leaves the color-mix-only swatch transparent but displays the fallback. Chromium 138 displays the mixed color in both swatches.](https://raw.githubusercontent.com/amirkabiri/chvm/main/docs/assets/color-mix-comparison.svg)
 
 Same local page, two results. The diagram uses [measured browser output](https://github.com/amirkabiri/chvm/actions/runs/47525027139) from native Apple Silicon and Windows x64 runs. This is a desktop Chromium comparison, not a TV device test.
 
-## Quick start
+## Start with a verified reproduction
+
+| What you want to try | Verified host | Start here |
+| --- | --- | --- |
+| See the same CSS behave differently in two exact Chromium builds | Apple Silicon macOS or Windows x64 | [Run the Chromium 108 vs. 138 comparison](https://github.com/amirkabiri/chvm/blob/main/docs/compatibility-color-mix.md) |
+| Use one exact Chrome build in a runnable Playwright Test or Cypress project | Ubuntu 22.04 x64 | [Copy the pinned npm example](https://github.com/amirkabiri/chvm/tree/main/examples/e2e-pinned-chrome) |
+
+Both use a local fixture and keep the browser separate from your everyday profile. Check [verified browser coverage](https://github.com/amirkabiri/chvm/blob/main/docs/verified-browser-coverage.md) before trying another platform or build. If a verified path behaves differently, [report the version and result](https://github.com/amirkabiri/chvm/issues/new?template=browser-compatibility.yml) without posting local paths or raw logs.
+
+### Install one desktop Chromium snapshot
 
 Requires Node.js 20 or newer. On Apple Silicon macOS and Windows x64, run these commands in your terminal, including PowerShell. No shell alias is needed.
 
@@ -33,7 +40,7 @@ npx --yes chvm@1.5.0 which 158.0.8127.107 --provider chrome-for-testing
 
 [Copy the runnable Playwright Test and Cypress example](examples/e2e-pinned-chrome/README.md) to try this with **published chvm 1.7.1** and a pinned browser on Ubuntu 22.04 x64. The example needs no chvm source build.
 
-[Managed runner CI](https://github.com/amirkabiri/chvm/actions/runs/47523751933) verified Playwright and Cypress with the path returned by `chvm which` on Ubuntu x64. See the [pinned runner lab](scripts/managed-cft-lab/README.md) for the tested versions and commands. This preview does not support other builds, platforms, `chvm open`, or `chvm uninstall` for this provider.
+[Managed runner CI](https://github.com/amirkabiri/chvm/actions/runs/47523751933) verified Playwright and Cypress with the path returned by `chvm which` on Ubuntu x64. For a non-runner-specific example, the [Jellyfin browser smoke case study](https://github.com/amirkabiri/chvm/blob/main/docs/external-browser-smoke.md) shows how an existing test accepts the executable path without rebuilding chvm. This preview does not support other builds, platforms, `chvm open`, or `chvm uninstall` for this provider.
 
 ### Firefox ESR preview on Linux x64
 
