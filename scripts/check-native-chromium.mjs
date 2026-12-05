@@ -7,19 +7,23 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { colorMixMarkup, colorMixProbe, colorMixStyles, validateColorMix } from './fixtures/native-color-mix.mjs';
 
-const revision = '1465706';
-const catalogVersion = '138.0.7204.185';
-const expectedBrowserVersion = '138.0.7204.0';
+const snapshots = [
+  { revision: '1465706', catalogVersion: '138.0.7204.185', browserVersion: '138.0.7204.0',
+    headless: '--headless=new', colorMix: true },
+  { revision: '1048383', catalogVersion: '108.0.5306.0', browserVersion: '108.0.5306.0',
+    headless: '--headless=chrome', macHeadless: '--headless', colorMix: false },
+];
 const targets = {
   'darwin-arm64': {
     runnerArch: 'ARM64', clientArch: 'arm', catalog: 'mac_arm',
-    asset: 'Mac_Arm/1465706/chrome-mac.zip',
+    assetPrefix: 'Mac_Arm', archive: 'chrome-mac.zip',
     executable: ['Contents', 'MacOS', 'Chromium'],
   },
   'win32-x64': {
     runnerArch: 'X64', clientArch: 'x86', catalog: 'win_x64',
-    asset: 'Win_x64/1465706/chrome-win.zip',
+    assetPrefix: 'Win_x64', archive: 'chrome-win.zip',
     executable: ['chrome.exe'],
   },
 };
@@ -27,19 +31,23 @@ const targets = {
 function fixture(nonce) {
   return [
     '<!doctype html><html lang="en"><meta charset="utf-8"><title>chvm smoke</title>',
-    '<style nonce="' + nonce + '">#probe { display: block; width: 120px; }</style>',
+    '<style nonce="' + nonce + '">#probe { display: block; width: 120px; }',
+    colorMixStyles,
+    '</style>',
     '<body><div id="probe"></div>',
+    colorMixMarkup,
     '<script nonce="' + nonce + '">',
     '(async () => {',
     '  const probe = document.getElementById("probe");',
     '  probe.textContent = "chvm native smoke rendered";',
     '  const width = probe.getBoundingClientRect().width;',
     '  try {',
+    colorMixProbe,
     '    const hints = await navigator.userAgentData.getHighEntropyValues(',
     '      ["architecture", "bitness", "fullVersionList", "uaFullVersion", "wow64"]);',
     '    await fetch("/evidence/' + nonce + '", { method: "POST",',
     '      headers: { "Content-Type": "application/json" },',
-    '      body: JSON.stringify({ width, text: probe.textContent, hints, userAgent: navigator.userAgent }) });',
+    '      body: JSON.stringify({ width, text: probe.textContent, hints, userAgent: navigator.userAgent, colors }) });',
     '  } catch (error) {',
     '    await fetch("/evidence/' + nonce + '", { method: "POST",',
     '      body: JSON.stringify({ error: String(error) }) });',
@@ -123,21 +131,32 @@ async function executableArchitectures(executable) {
   }
 }
 
-function validateRender(result, target) {
+function validateRender(result, target, snapshot) {
   assert.ok(!result.error, 'Fixture could not report browser metadata: ' + result.error);
   assert.equal(result.text, 'chvm native smoke rendered');
   assert.equal(result.width, 120, 'Browser must calculate the fixture layout');
-  assert.equal(result.hints?.architecture, target.clientArch, 'Unexpected browser-reported architecture');
-  assert.equal(result.hints?.bitness, '64', 'Browser must be 64-bit');
+  const classicMac = target.runnerArch === 'ARM64' && snapshot.macHeadless === '--headless';
+  const architectureHint = result.hints?.architecture;
+  const bitnessHint = result.hints?.bitness;
+  // M108's classic macOS mode can omit these hints. That case separately
+  // requires an ARM64-only Mach-O and a successful native render.
+  if (!classicMac || architectureHint) {
+    assert.equal(architectureHint, target.clientArch, 'Unexpected browser-reported architecture');
+  }
+  if (!classicMac || bitnessHint) assert.equal(bitnessHint, '64', 'Browser must be 64-bit');
   assert.notEqual(result.hints?.wow64, true, 'Browser is running under WOW64');
-  const fullVersion = result.hints.fullVersionList?.find(entry => entry.brand === 'Chromium')?.version
-    ?? result.hints.uaFullVersion;
+  let fullVersion = result.hints?.fullVersionList?.find(entry => entry.brand === 'Chromium')?.version
+    ?? result.hints?.uaFullVersion;
+  if (classicMac && (!fullVersion || /\.0\.0$/.test(fullVersion))) {
+    fullVersion = result.userAgent?.match(/(?:HeadlessChrome|Chrome)\/(\d+\.\d+\.\d+\.\d+)/)?.[1];
+  }
   assert.match(fullVersion ?? '', /^\d+\.\d+\.\d+\.\d+$/, 'Browser did not report a full version');
-  assert.equal(fullVersion, expectedBrowserVersion, 'Running snapshot version does not match the pinned artifact');
-  return { fullVersion, userAgent: result.userAgent, hints: result.hints, layoutWidth: result.width };
+  assert.equal(fullVersion, snapshot.browserVersion, 'Running snapshot version does not match the pinned artifact');
+  validateColorMix(result.colors, snapshot.colorMix);
+  return { fullVersion, userAgent: result.userAgent, hints: result.hints, layoutWidth: result.width, colors: result.colors };
 }
 
-async function observeBrowser(executable, profile, target) {
+async function observeBrowser(executable, profile, target, snapshot) {
   const nonce = randomBytes(24).toString('hex');
   // Restrict browser traffic with a local reject proxy and blocked hostname resolution.
   // This is browser configuration, not a host firewall; Chromium's loopback bypass serves the fixture.
@@ -171,7 +190,7 @@ async function observeBrowser(executable, profile, target) {
       request.on('end', () => {
         response.writeHead(204).end();
         try {
-          receive(validateRender(JSON.parse(body), target));
+          receive(validateRender(JSON.parse(body), target, snapshot));
         } catch (error) {
           rejectEvidence(error);
         }
@@ -188,7 +207,8 @@ async function observeBrowser(executable, profile, target) {
     const proxyPort = await listen(denyProxy);
     const pagePort = await listen(localPage);
     browser = spawn(executable, [
-      '--headless=new',
+      (process.platform === 'darwin' && snapshot.macHeadless) || snapshot.headless,
+      '--enable-logging=stderr',
       '--user-data-dir=' + profile,
       '--disable-background-networking',
       '--disable-component-update',
@@ -230,7 +250,8 @@ async function observeBrowser(executable, profile, target) {
   }
 }
 
-async function smoke(packageDir, scratch) {
+async function smoke(packageDir, scratch, snapshot) {
+  const { revision, catalogVersion } = snapshot;
   const host = process.platform + '-' + process.arch;
   const target = targets[host];
   assert.ok(target, 'Unsupported native smoke host: ' + host);
@@ -287,23 +308,32 @@ async function smoke(packageDir, scratch) {
     'Executable is not in the fresh chvm install directory');
   const executableArch = await executableArchitectures(executable);
   assert.ok(executableArch.includes(process.arch), 'Downloaded executable has no matching native slice');
+  if (target.runnerArch === 'ARM64' && snapshot.macHeadless === '--headless') {
+    assert.deepEqual(executableArch, ['arm64'], 'Classic Mac snapshot must have only a native ARM64 slice');
+  }
   const profile = await mkdtemp(join(scratch, 'isolated-profile-'));
   console.log('Packaged CLI which returned the independently verified executable. Launching with a disposable profile and local-only fixture.');
-  const observed = await observeBrowser(executable, profile, target);
-  const evidence = { host, packageVersion: manifest.version, revision, catalogVersion, asset: target.asset,
+  const asset = [target.assetPrefix, revision, target.archive].join('/');
+  const observed = await observeBrowser(executable, profile, target, snapshot);
+  const evidence = { host, packageVersion: manifest.version, revision, catalogVersion, asset,
     executableArch, observed };
   console.log(JSON.stringify(evidence, null, 2));
   if (process.env.GITHUB_STEP_SUMMARY) {
     await appendFile(process.env.GITHUB_STEP_SUMMARY, [
-      '### Chromium native smoke: ' + host,
+      '### Chromium native smoke: ' + host + ' / revision ' + revision,
       '- Packaged CLI: ' + manifest.version,
-      '- Snapshot object: ' + target.asset,
+      '- Snapshot object: ' + asset,
       '- Catalog label: ' + catalogVersion,
       '- Browser-reported full version: ' + observed.fullVersion,
-      '- Browser-reported architecture: ' + observed.hints.architecture + '/' + observed.hints.bitness,
+      observed.hints?.architecture && observed.hints?.bitness
+        ? '- Browser-reported architecture: ' + observed.hints.architecture + '/' + observed.hints.bitness
+        : '- Browser architecture hint absent; verified by the ARM64-only executable and successful native render.',
       '- Executable architectures: ' + executableArch.join(', '),
       '- Exact path from chvm which: passed',
       '- Loopback HTML/JS/layout: passed',
+      '- CSS color-mix supported: ' + observed.colors.supported,
+      '- Literal fallback and modern cascade: passed',
+      '- Desktop engine evidence only; no TV devices were tested.',
       '',
     ].join('\n'));
   }
@@ -314,7 +344,16 @@ assert.ok(packageDir, 'Pass the path of the packed-and-installed chvm package');
 // The GitHub runner's temporary directory avoids the Windows user-profile Temp ACL.
 const scratch = await mkdtemp(join(process.env.RUNNER_TEMP || tmpdir(), 'chvm-native-'));
 try {
-  await smoke(packageDir, scratch);
+  const failures = [];
+  for (const snapshot of snapshots) {
+    try {
+      await smoke(packageDir, scratch, snapshot);
+    } catch (error) {
+      console.error('Snapshot ' + snapshot.revision + ' failed:', error);
+      failures.push(error);
+    }
+  }
+  if (failures.length) throw new AggregateError(failures, 'Native Chromium checks failed');
 } finally {
   await rm(scratch, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
 }

@@ -1,3 +1,19 @@
+## [1.5.2](https://github.com/amirkabiri/chvm/compare/v1.5.1...v1.5.2) (2026-12-05)
+
+### 🐛 Bug Fixes
+
+* launch managed Chromium with literal native arguments ([#47](https://github.com/amirkabiri/chvm/issues/47)) ([079fee0](https://github.com/amirkabiri/chvm/commit/079fee0956cc850337e434e5fabfbc05a30e7ec4))
+
+### ✅ Tests
+
+* verify the CSS color-mix fallback on Chromium 108 and 138 ([#46](https://github.com/amirkabiri/chvm/issues/46)) ([2a29ae8](https://github.com/amirkabiri/chvm/commit/2a29ae8f48131a96720159d3ffb31a8e3dc81a3d))
+
+## [1.5.1](https://github.com/amirkabiri/chvm/compare/v1.5.0...v1.5.1) (2026-12-05)
+
+### 📚 Documentation
+
+* verify the pinned Windows and macOS quick start ([#45](https://github.com/amirkabiri/chvm/issues/45)) ([600f258](https://github.com/amirkabiri/chvm/commit/600f25808be884bf2b69c1c2d82eeb1fbb2d22c3))
+
 ## [1.5.0](https://github.com/amirkabiri/chvm/compare/v1.4.3...v1.5.0) (2026-12-05)
 
 ### ✨ Features

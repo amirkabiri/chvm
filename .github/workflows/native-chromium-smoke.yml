@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/native-chromium-smoke.yml'
       - 'scripts/check-native-chromium.mjs'
+      - 'scripts/fixtures/native-color-mix.mjs'
       - 'src/commands/install.ts'
       - 'src/lib/installer.ts'
 
@@ -62,7 +63,7 @@ jobs:
           } finally {
             Pop-Location
           }
-      - name: Install pinned Chromium and render a loopback fixture
+      - name: Compare pinned Chromium versions on a loopback fixture
         shell: pwsh
         run: |
           $package = Join-Path $env:RUNNER_TEMP 'chvm-native-pack/consumer/node_modules/chvm'
