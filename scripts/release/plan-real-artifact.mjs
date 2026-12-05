@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import {
-  chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+  appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,7 +10,10 @@ import { pathToFileURL } from 'node:url';
 import semanticRelease from 'semantic-release';
 import { prepare as prepareChangelog } from '@semantic-release/changelog';
 import { prepare as prepareNpm } from '@semantic-release/npm';
-import { prepareArtifact } from './npm-artifact.mjs';
+import { prepareArtifact, integrityFor } from './npm-artifact.mjs';
+import {
+  acceptPreparedCandidate, describePreparedContext, materializeCandidateAssets,
+} from './accept-prepared-candidate.mjs';
 
 const canonical = 'https://github.com/amirkabiri/chvm.git';
 const expected = [
@@ -47,8 +49,6 @@ const git = (args, cwd, options = env) => {
   if (result.status !== 0) throw new Error('Local Git mirror command failed: ' + result.stderr);
   return result.stdout.trim();
 };
-const hash = input => createHash('sha256').update(input).digest('hex');
-const hashFile = path => hash(readFileSync(path));
 function seal(path, restore = false) {
   if (restore) chmodSync(path, 0o755);
   for (const entry of readdirSync(path, { withFileTypes: true })) {
@@ -126,13 +126,46 @@ try {
     mkdirSync(output);
     copyFileSync(artifact.path, join(output, 'release-candidate.tgz'));
     const descriptor = {
-      sourceSha, notesDate: date, lastTag: lastRelease.gitTag, lastTagSha: lastRelease.gitHead,
-      version: nextRelease.version, tag: nextRelease.gitTag, notesHash: hash(nextRelease.notes),
-      packageHash: hashFile(join(work, 'package.json')),
-      changelogHash: hashFile(join(work, 'CHANGELOG.md')),
-      policyHash: hashFile(policyPath),
+      ...describePreparedContext(work, lastRelease, nextRelease),
       integrity: artifact.integrity,
     };
+    const candidate = {
+      cwd: work, lastRelease, nextRelease, descriptor,
+      expectedIntegrity: artifact.integrity,
+      tarball: join(output, 'release-candidate.tgz'),
+    };
+    const assets = acceptPreparedCandidate(candidate);
+    const stagedAssets = join(scratch, 'staged-assets', 'package');
+    mkdirSync(join(scratch, 'staged-assets'));
+    materializeCandidateAssets(stagedAssets, assets);
+    assert.deepEqual(readFileSync(join(stagedAssets, 'dist', 'cli.cjs')),
+      readFileSync(join(work, 'dist', 'cli.cjs')));
+    for (const key of ['sourceSha', 'lastTagSha', 'notesHash', 'readmeHash', 'policyHash']) {
+      assert.throws(() => acceptPreparedCandidate({
+        ...candidate, descriptor: { ...descriptor, [key]: '0'.repeat(40) },
+      }), /descriptor does not match/);
+    }
+    assert.throws(() => acceptPreparedCandidate({
+      ...candidate, nextRelease: { ...nextRelease, notes: nextRelease.notes + '\\nchanged' },
+    }), /descriptor does not match/);
+    const changedBytes = join(scratch, 'changed-bytes.tgz');
+    copyFileSync(candidate.tarball, changedBytes);
+    appendFileSync(changedBytes, 'changed');
+    assert.throws(() => acceptPreparedCandidate({
+      ...candidate, tarball: changedBytes,
+    }), /archive integrity mismatch/);
+    appendFileSync(join(stagedAssets, 'README.md'), '\\nchanged');
+    const changedReadme = join(scratch, 'changed-readme.tgz');
+    const repack = spawnSync('tar', ['-czf', changedReadme, '-C', join(scratch, 'staged-assets'),
+      'package/README.md', 'package/CHANGELOG.md', 'package/package.json', 'package/dist/cli.cjs'],
+    { env, timeout: 15_000, encoding: 'utf8' });
+    assert.equal(repack.status, 0, repack.stderr);
+    const changedReadmeIntegrity = await integrityFor(changedReadme);
+    assert.throws(() => acceptPreparedCandidate({
+      ...candidate, tarball: changedReadme, expectedIntegrity: changedReadmeIntegrity,
+      descriptor: { ...descriptor, integrity: changedReadmeIntegrity },
+    }), /README.md in archive does not match/);
+    console.log('Pre-tag rehearsal accepted the prepared archive and rejected stale descriptors, changed notes, changed bytes and a different packaged README.');
     writeFileSync(join(output, 'descriptor.json'), JSON.stringify(descriptor, null, 2) + '\n');
     console.log('Shadow plan produced ' + descriptor.version + ' and ' + descriptor.integrity);
   }
