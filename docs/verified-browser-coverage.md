@@ -7,10 +7,10 @@ This table records observed results, not every browser or catalog entry. An offi
 | Chromium snapshot, managed by chvm | `1048383`; binary `108.0.5306.0` | Apple Silicon macOS, Windows x64 | [Rendered the local CSS fallback fixture](https://github.com/amirkabiri/chvm/actions/runs/47525027139). |
 | Chromium snapshot, managed by chvm | `1465706`; binary `138.0.7204.0` | Apple Silicon macOS, Windows x64 | [Rendered the local CSS fixture](https://github.com/amirkabiri/chvm/actions/runs/47525027139). A [separate native test](https://github.com/amirkabiri/chvm/actions/runs/47525217723) also verified a visible window via `chvm open`. |
 | Chrome for Testing preview, managed by chvm | `158.0.8127.107` | Ubuntu 22.04 x64 | [Playwright and Cypress passed](https://github.com/amirkabiri/chvm/actions/runs/47523751933), using the path returned by `chvm which`. |
-| Mozilla Firefox ESR, supplied binary | `140.0esr` | Ubuntu 22.04 x64 | [Rendered the isolated fixture](https://github.com/amirkabiri/chvm/actions/runs/47526133870) with content-process seccomp active. Not a chvm-managed install. |
+| Mozilla Firefox ESR preview, managed by chvm | `140.0esr` (en-US) | Ubuntu 22.04 x64 | [Packed chvm installed, located and rendered the local fixture](https://github.com/amirkabiri/chvm/actions/runs/47527565680/job/145697402037) with content-process sandboxing active. No managed open/uninstall. |
 
-| Microsoft Edge, system install | `158.0.4370.45` | Windows x64 | [Read-only discovery verified](https://github.com/amirkabiri/chvm/actions/runs/47526585072). No install, launch, or user-facing command in this proof. |
-| Apple Safari, system install | `27.2` | Apple Silicon macOS | [Read-only discovery verified](https://github.com/amirkabiri/chvm/actions/runs/47526585072). Safari Technology Preview was absent; no install or launch tested. |
+| Microsoft Edge, system install | `158.0.4370.45` | Windows x64 | [Read-only detection through the npm-installed CLI verified](https://github.com/amirkabiri/chvm/actions/runs/47527106904). No install or launch; use `chvm detect`. |
+| Apple Safari, system install | `27.2` | Apple Silicon macOS | [Read-only detection through the npm-installed CLI verified](https://github.com/amirkabiri/chvm/actions/runs/47527106904). Safari Technology Preview was absent; no install or launch tested. |
 
 ## Not supported by the current preview
 
