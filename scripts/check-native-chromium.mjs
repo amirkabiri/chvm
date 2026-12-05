@@ -10,14 +10,15 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const revision = '1465706';
 const catalogVersion = '138.0.7204.185';
+const expectedBrowserVersion = '138.0.7204.0';
 const targets = {
   'darwin-arm64': {
-    runnerArch: 'ARM64', clientArch: 'arm',
+    runnerArch: 'ARM64', clientArch: 'arm', catalog: 'mac_arm',
     asset: 'Mac_Arm/1465706/chrome-mac.zip',
     executable: ['Contents', 'MacOS', 'Chromium'],
   },
   'win32-x64': {
-    runnerArch: 'X64', clientArch: 'x86',
+    runnerArch: 'X64', clientArch: 'x86', catalog: 'win_x64',
     asset: 'Win_x64/1465706/chrome-win.zip',
     executable: ['chrome.exe'],
   },
@@ -132,6 +133,7 @@ function validateRender(result, target) {
   const fullVersion = result.hints.fullVersionList?.find(entry => entry.brand === 'Chromium')?.version
     ?? result.hints.uaFullVersion;
   assert.match(fullVersion ?? '', /^\d+\.\d+\.\d+\.\d+$/, 'Browser did not report a full version');
+  assert.equal(fullVersion, expectedBrowserVersion, 'Running snapshot version does not match the pinned artifact');
   return { fullVersion, userAgent: result.userAgent, hints: result.hints, layoutWidth: result.width };
 }
 
@@ -233,6 +235,14 @@ async function smoke(packageDir, scratch) {
   const target = targets[host];
   assert.ok(target, 'Unsupported native smoke host: ' + host);
   assert.equal(process.env.RUNNER_ARCH, target.runnerArch, 'Runner is not the required architecture');
+
+  for (const platform of Object.values(targets)) {
+    const url = new URL('../public/manifest/' + platform.catalog + '.json', import.meta.url);
+    const committed = JSON.parse(await readFile(url, 'utf8'));
+    assert.ok(committed.some(entry => entry.version === catalogVersion &&
+      String(entry.chromium_main_branch_position) === revision),
+    'Pinned version/revision has disappeared from ' + platform.catalog + ' catalog');
+  }
 
   const manifest = JSON.parse(await readFile(join(packageDir, 'package.json'), 'utf8'));
   assert.equal(manifest.name, 'chvm');
