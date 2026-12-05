@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/release-shadow.yml'
       - 'scripts/release/plan-real-artifact.mjs'
+      - 'scripts/release/accept-prepared-candidate.mjs'
   workflow_dispatch:
 
 permissions:
