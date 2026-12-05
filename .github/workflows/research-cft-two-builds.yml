@@ -38,12 +38,12 @@ jobs:
           unzip -q "$d/older.zip" -d "$d/older"
           supplied="$d/older/chrome-linux64/chrome"
           file -b "$supplied" | grep -q 'ELF 64-bit .*x86-64'
-          curl --proto '=https' -fsS --max-time 60 https://registry.npmjs.org/chvm/-/chvm-1.7.3.tgz -o "$d/chvm.tgz"
+          curl --proto '=https' -fsS --max-time 60 https://registry.npmjs.org/chvm/-/chvm-1.7.1.tgz -o "$d/chvm.tgz"
           got="sha512-$(openssl dgst -sha512 -binary "$d/chvm.tgz" | openssl base64 -A)"
-          test "$got" = 'sha512-FAx7HxrV6NPX4ZsFsW3+7kX188ztT9iJDLmK/69V+oyzVJJxMyd5PrkqXkIrMlzYFcEoBjQVub6SgG/fRimiaQ=='
+          test "$got" = 'sha512-7ZaKWXh5tJ3mIbQeW8s7V28pHwqTZYX7WPZ7uofU1OZZort3iyTHAGoQzXF3ehj53HJkIhIGvo4B5g8NiAdE1Q=='
           npm install --offline --ignore-scripts --no-audit --no-fund --no-save --no-package-lock --prefix "$d/consumer" "$d/chvm.tgz"
           cli="$d/consumer/node_modules/.bin/chvm"
-          test "$("$cli" --version)" = 1.7.3
+          test "$("$cli" --version)" = 1.7.1
           export CHVM_HOME="$d/chvm home"
           "$cli" install 158.0.8127.107 --provider chrome-for-testing
           managed="$("$cli" which 158.0.8127.107 --provider chrome-for-testing)"
