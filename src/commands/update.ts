@@ -125,7 +125,7 @@ export async function updateCommand(
     try {
       const response = await fetch(
         `https://raw.githubusercontent.com/amirkabiri/chvm/refs/heads/main/public/manifest/${getManifestPlatform()}.json`,
-        { cache: options.force ? 'no-store' : 'default' }
+        options.force ? { headers: { 'Cache-Control': 'no-cache' } } : undefined
       );
 
       if (!response.ok) {
