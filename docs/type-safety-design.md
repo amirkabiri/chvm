@@ -1,12 +1,12 @@
 # Type safety design for chvm
 
-**Status:** proposed. No language migration approved by this design. **Audit base:** `0b3fcc9ab2222d43ce6426cf507fd2d708fdb1e4`.
+**Decision:** keep TypeScript, Node and npm for the next delivery milestones. The first source change is in review; no language migration is planned. **Audit base:** `0b3fcc9ab2222d43ce6426cf507fd2d708fdb1e4`.
 
-## Decision to make
+## Decision and rationale
 
 Which language and architecture best prevent chvm from confusing a version with a revision, a listed artifact with a verified install, or an artifact target with a host that can run it? The [project roadmap](roadmap.md) treats TypeScript as the delivery baseline. This document tests that choice against the safety properties chvm actually needs; it does not assume the language is settled.
 
-**Recommendation now:** use TypeScript for the first narrow safety patch because it can fix an existing trust-boundary gap without changing distribution or state formats. Compare a TypeScript implementation against Go and Rust on the same contract before making a longer-term language decision. Rust is the strongest candidate if compile-time enforcement of closed states and transitions is the deciding factor. Go is a candidate if it can satisfy the same invariants and materially simplify native distribution or maintenance. Neither observation warrants a rewrite today.
+**Why stay:** the checked TypeScript and Rust domain probes caught the closed-dispatch omissions; Go required additional guards. Go matched the tested native file-resolution contract, while the Rust prototype differed in two cases. Both standalone prototypes started faster in a scoped Linux experiment, but that is not an equivalent release comparison or a demonstrated user-facing bottleneck. Keep the current npm delivery and ship narrow boundary improvements first. [The first `which` refactor](https://github.com/amirkabiri/chvm/pull/91) validates raw selected receipts and preserves selectors, file format, writers and CLI output. It does not change duplicate-member decoding. Reopen the language choice only for an identified safety invariant the current stack cannot enforce reasonably, or a measured startup/distribution budget it cannot meet.
 
 ## What happens today
 
@@ -59,7 +59,7 @@ argv, env, HTTP, disk, archive metadata (untrusted)
 
 ## Parser parity before domain comparison
 
-[The registry corpus](type-safety-fixtures/registry-parser-parity.json) carries each registry as a **string of JSON bytes**; pass the decoded string directly to each candidate, never through a generic map or a format-and-reparse step. v1 controls are a normal registry and one with an unrelated additive field. Both should resolve the same revision. The read-only candidates must reject duplicate decoded names (even when spelled with an escape), and reject case-only variants of known identity fields, even beside a correctly spelled field. Known fields are exact-case; unrelated additive fields remain accepted. This is an intentional stricter rule for the installed registry. The available catalog and provider receipts retain their own documented compatibility policies.
+[The registry corpus](type-safety-fixtures/registry-parser-parity.json) carries each registry as a **string of JSON bytes**; pass the decoded string directly to each candidate, never through a generic map or a format-and-reparse step. v1 controls are a normal registry and one with an unrelated additive field. Both should resolve the same revision. The read-only candidates must reject duplicate decoded names (even when spelled with an escape), and reject case-only variants of known identity fields, even beside a correctly spelled field. Known fields are exact-case; unrelated additive fields remain accepted. This is a proposed stricter rule tested in this parser probe. It is not the behavior of the published CLI, the legacy-compatibility locator experiments, or the first `which` refactor. The available catalog and provider receipts retain their own documented compatibility policies.
 
 | Probe | Observed default behavior or planned handling |
 | --- | --- |
@@ -99,7 +99,7 @@ Run the [shared probe](type-safety-fixtures/domain-probe/run.py) with Python 3 a
 python3 docs/type-safety-fixtures/domain-probe/run.py
 ```
 
-Observed on Linux x64. TypeScript and Rust enforce closed dispatch in these particular implementations; Go's typed boundary rejects the common accidental mistakes, but the enum-like switch and zero-constructible values need separate runtime or coverage controls. TypeScript's result assumes ordinary typed calls: an unchecked assertion, `any`, or a JavaScript caller can bypass it. Rust's result applies to the private-field, safe-code API as written. Go's guard is intentional, not proof that all possible future callers are guarded. This does not measure v1 CLI serialization, actual registry-to-filesystem resolution, startup or native distribution. Keep TypeScript for a reversible production boundary fix while the same offline `which --json` corpus and packaged cross-platform benchmarks are still pending.
+Observed on Linux x64. TypeScript and Rust enforce closed dispatch in these particular implementations; Go's typed boundary rejects the common accidental mistakes, but the enum-like switch and zero-constructible values need separate runtime or coverage controls. TypeScript's result assumes ordinary typed calls: an unchecked assertion, `any`, or a JavaScript caller can bypass it. Rust's result applies to the private-field, safe-code API as written. Go's guard is intentional, not proof that all possible future callers are guarded. This does not measure v1 CLI serialization, actual registry-to-filesystem resolution, startup or native distribution. The separate locator corpus below tests command behavior; native performance and equivalent packaged cross-platform comparisons are still pending.
 
 ### Published CLI locator baseline
 
@@ -131,7 +131,7 @@ The [benchmark harness](type-safety-fixtures/locator/benchmark.py) runs new proc
 | Go 1.27.4 locator-only build, default optimization, unstripped | 2.544 | 3.832 | 4,370,631-byte ELF |
 | Rust 1.100.1 locator-only dev build, unstripped | 1.738 | 3.248 | 6,919,832-byte ELF |
 
-The verified npm archive was 215,152 bytes; the standalone Node executable on that machine was 126,951,512 bytes. These are raw input sizes, not equivalent distribution sizes. The narrow TypeScript control reuses only the unchanged locator, platform, and storage source from the 1.8.0 tag; it matched all 14 fixture outcomes with macOS dispatch on Linux. The JavaScript entries differ in command scope, and the two native binaries have different build modes. Those factors are not isolated. A rewrite still needs a user-facing startup target, comparable release builds, cold and warm measurements on native hosts, and a distribution control such as Node SEA.
+The verified npm archive was 215,152 bytes; the standalone Node executable on that machine was 126,951,512 bytes. These are raw input sizes, not equivalent distribution sizes. The narrow TypeScript control at research commit `af86863e1ec7b8d9471c82d1f995466b43cfe168` uses the locator, platform, and storage source unchanged from the 1.8.0 tag. It matched all 14 cases with simulated macOS dispatch on Linux and [all 14 per native host](https://github.com/amirkabiri/chvm/actions/runs/47586981612) on macOS ARM64 and Windows x64. Those native runs established behavior, not startup time. Check out the indicated research commit to reproduce the original TypeScript input; later refactors can change the relative imports' contents and compiled size. The JavaScript entries differ in command scope, and the two native binaries have different build modes. Those factors are not isolated. A rewrite still needs a user-facing startup target, comparable release builds, cold and warm measurements on native hosts, and a distribution control such as Node SEA.
 
 See the [TypeScript control instructions](type-safety-fixtures/locator/ts/README.md) for the build and four-arm reproduction.
 
