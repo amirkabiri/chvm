@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFile, mkdtemp, open, readFile, realpath, rm } from 'node:fs/promises';
+import { appendFile, lstat, mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { colorMixMarkup, colorMixProbe, colorMixStyles, validateColorMix } from './fixtures/native-color-mix.mjs';
 
 const snapshots = [
@@ -15,6 +17,26 @@ const snapshots = [
   { revision: '1048383', catalogVersion: '108.0.5306.0', browserVersion: '108.0.5306.0',
     headless: '--headless=chrome', macHeadless: '--headless', colorMix: false },
 ];
+// A deliberate research pair, not provider data. Order is the gate: the
+// older guest must not start unless the same-job M108 control has succeeded.
+const cssMaxResearchSnapshots = [
+  { revision: '1048383', browserVersion: '108.0.5306.0', headless: '--headless=chrome',
+    cssMax: { width: 140, supported: true } },
+  { revision: '664998', browserVersion: '76.0.3809.0', headless: '--headless',
+    cssMax: { width: 100, supported: false }, legacyUserAgent: true },
+];
+// Exact official bytes measured separately from the original rendering run.
+// These pins are confined to the optional research harness, not the catalog.
+const cssMaxArchivePins = {
+  '1048383': {
+    generation: '1663421320473480', bytes: 199785786,
+    sha256: 'd3b31da43c035190d532f91298506ba64896ff24a19184233fa6b9194bce9b82',
+  },
+  '664998': {
+    generation: '1559265393045561', bytes: 147359781,
+    sha256: '2856c7bbf1a0bf682c772f6d553273dc26ff46d9d8bdf7915f236cb232302da8',
+  },
+};
 const targets = {
   'darwin-arm64': {
     runnerArch: 'ARM64', clientArch: 'arm', catalog: 'mac_arm',
@@ -55,6 +77,50 @@ function fixture(nonce) {
     '})();',
     '</script></body></html>',
   ].join('\n');
+}
+
+function cssMaxFixture(nonce) {
+  return [
+    '<!doctype html><html lang="en"><meta charset="utf-8"><title>chvm local CSS max research</title>',
+    '<style nonce="' + nonce + '">#probe { display: block; width: 100px; width: max(120px, 140px); }</style>',
+    '<body><div id="probe">Local CSS max fixture</div>',
+    '<script nonce="' + nonce + '">',
+    '(async () => {',
+    '  const hints = navigator.userAgentData',
+    '    ? await navigator.userAgentData.getHighEntropyValues(["architecture", "bitness", "fullVersionList", "uaFullVersion", "wow64"])',
+    '    : null;',
+    '  const width = document.getElementById("probe").getBoundingClientRect().width;',
+    '  const supported = CSS.supports("width", "max(120px, 140px)");',
+    '  await fetch("/evidence/' + nonce + '", { method: "POST", headers: { "Content-Type": "application/json" },',
+    '    body: JSON.stringify({ width, supported, hints, userAgent: navigator.userAgent }) });',
+    '})();',
+    '</script></body></html>',
+  ].join('\n');
+}
+
+function validateCssMaxRender(result, requestUserAgent, snapshot) {
+  assert.equal(typeof result.userAgent, 'string', 'Missing user agent from the live guest');
+  assert.equal(result.userAgent, requestUserAgent, 'HTTP and browser user agents differ');
+  const uaVersion = result.userAgent.match(/(?:HeadlessChrome|Chrome)\/(\d+\.\d+\.\d+\.\d+)/)?.[1];
+  assert.ok(uaVersion, 'Guest did not report a full browser user-agent version');
+  const hints = result.hints;
+  let fullVersion;
+  if (snapshot.legacyUserAgent) {
+    // The legacy guest predates UA Client Hints. Native image attribution
+    // and PE checks are separate; this uses its own unmodified full UA.
+    fullVersion = uaVersion;
+  } else {
+    const hintsVersion = hints?.fullVersionList?.find(entry => entry.brand === 'Chromium')?.version;
+    fullVersion = hintsVersion ?? hints?.uaFullVersion;
+    assert.equal(hints?.architecture, 'x86');
+    assert.equal(hints?.bitness, '64');
+    assert.notEqual(hints?.wow64, true);
+    assert.equal(uaVersion.split('.')[0], fullVersion?.split('.')[0], 'User-agent milestone contradicts client hints');
+  }
+  assert.equal(fullVersion, snapshot.browserVersion, 'Running snapshot does not match the research pin');
+  const cssMax = { width: result.width, supported: result.supported };
+  assert.deepEqual(cssMax, snapshot.cssMax, 'CSS max fixture did not report the expected layout and CSS.supports result');
+  return { fullVersion, userAgent: result.userAgent, hints, cssMax };
 }
 
 async function listen(server) {
@@ -156,7 +222,29 @@ function validateRender(result, target, snapshot) {
   return { fullVersion, userAgent: result.userAgent, hints: result.hints, layoutWidth: result.width, colors: result.colors };
 }
 
-async function observeBrowser(executable, profile, target, snapshot) {
+async function inspectWindowsRenderer(browser, executable, profile) {
+  assert.ok(browser.pid && !childExited(browser), 'The attributed browser must still be running');
+  const shell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const observer = fileURLToPath(new URL('./check-windows-renderer-token.ps1', import.meta.url));
+  const { stdout } = await promisify(execFile)(shell, [
+    '-NoProfile', '-NonInteractive', '-File', observer,
+    '-BrowserPid', String(browser.pid), '-BrowserPath', executable, '-ProfilePath', profile,
+  ], { encoding: 'utf8', timeout: 45_000, windowsHide: true });
+  const result = JSON.parse(stdout);
+  assert.equal(result.schemaVersion, 1);
+  assert.equal(result.status, 'observed-restricted-renderer');
+  assert.equal(result.browserPid, browser.pid);
+  assert.ok(Number.isSafeInteger(result.rendererPid) && result.rendererPid > 0 && result.rendererPid !== browser.pid);
+  for (const value of [result.rendererIntegrityRid, result.browserIntegrityRid,
+    result.rendererRestrictedSidCount, result.browserRestrictedSidCount]) {
+    assert.ok(Number.isSafeInteger(value) && value >= 0, 'Token observation must be numeric');
+  }
+  assert.ok(result.rendererIntegrityRid < result.browserIntegrityRid);
+  assert.ok(result.rendererRestrictedSidCount > result.browserRestrictedSidCount);
+  return result;
+}
+
+async function observeBrowser(executable, profile, target, snapshot, rendererControl) {
   const nonce = randomBytes(24).toString('hex');
   // Restrict browser traffic with a local reject proxy and blocked hostname resolution.
   // This is browser configuration, not a host firewall; Chromium's loopback bypass serves the fixture.
@@ -169,6 +257,7 @@ async function observeBrowser(executable, profile, target, snapshot) {
   });
   let fixtureRequests = 0;
   let evidenceRequests = 0;
+  let legacyTokenObservation;
   const localPage = http.createServer((request, response) => {
     if (request.method === 'GET' && request.url === '/fixture/' + nonce) {
       fixtureRequests++;
@@ -178,7 +267,19 @@ async function observeBrowser(executable, profile, target, snapshot) {
         'Content-Security-Policy': "default-src 'none'; script-src 'nonce-" + nonce +
           "'; style-src 'nonce-" + nonce + "'; connect-src 'self'",
       });
-      response.end(fixture(nonce));
+      const html = snapshot.cssMax ? cssMaxFixture(nonce) : fixture(nonce);
+      if (snapshot.legacyUserAgent && !legacyTokenObservation) {
+        // Old headless can exit once navigation is complete. Keep this one
+        // local response open while the read-only observer samples the guest.
+        response.write(html);
+        legacyTokenObservation = inspectWindowsRenderer(browser, executable, profile);
+        legacyTokenObservation.then(
+          () => response.end(),
+          error => { response.end(); rejectEvidence(error); }
+        );
+      } else {
+        response.end(html);
+      }
     } else if (request.method === 'POST' && request.url === '/evidence/' + nonce) {
       evidenceRequests++;
       let body = '';
@@ -190,7 +291,10 @@ async function observeBrowser(executable, profile, target, snapshot) {
       request.on('end', () => {
         response.writeHead(204).end();
         try {
-          receive(validateRender(JSON.parse(body), target, snapshot));
+          const result = JSON.parse(body);
+          receive(snapshot.cssMax
+            ? validateCssMaxRender(result, request.headers['user-agent'], snapshot)
+            : validateRender(result, target, snapshot));
         } catch (error) {
           rejectEvidence(error);
         }
@@ -233,7 +337,15 @@ async function observeBrowser(executable, profile, target, snapshot) {
     const timeout = new Promise((_, reject) => {
       deadline = setTimeout(() => reject(new Error('Chromium did not render the loopback fixture in 60 seconds')), 60_000);
     });
-    return await Promise.race([evidence, exited, timeout]);
+    const observed = await Promise.race([evidence, exited, timeout]);
+    if (rendererControl) {
+      observed.rendererToken = await (legacyTokenObservation ?? inspectWindowsRenderer(browser, executable, profile));
+    }
+    if (snapshot.cssMax) {
+      assert.equal(fixtureRequests, 1, 'Expected exactly one request of the CSS max fixture');
+      assert.equal(evidenceRequests, 1, 'Expected exactly one nonce-bound CSS max evidence report');
+    }
+    return observed;
   } catch (error) {
     console.error('Loopback fixture GETs: %d; browser evidence POSTs: %d', fixtureRequests, evidenceRequests);
     if (stderr) console.error('Chromium stderr:\n' + stderr);
@@ -250,7 +362,7 @@ async function observeBrowser(executable, profile, target, snapshot) {
   }
 }
 
-async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath) {
+async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath, rendererControl) {
   const { revision, catalogVersion } = snapshot;
   const host = process.platform + '-' + process.arch;
   const target = targets[host];
@@ -321,7 +433,7 @@ async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath
   const profile = await mkdtemp(join(scratch, 'isolated-profile-'));
   console.log('Packaged CLI which returned the independently verified executable. Launching with a disposable profile and local-only fixture.');
   const asset = [target.assetPrefix, revision, target.archive].join('/');
-  const observed = await observeBrowser(executable, profile, target, snapshot);
+  const observed = await observeBrowser(executable, profile, target, snapshot, rendererControl);
   const evidence = { host, packageVersion: manifest.version, revision, catalogVersion, asset,
     executableArch, observed };
   console.log(JSON.stringify(evidence, null, 2));
@@ -346,29 +458,202 @@ async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath
   }
 }
 
-const [packageDir, revision, existingHome, quickstartPath] = process.argv.slice(2);
+// Serialized into a CJS preload for the one published CLI install child. This
+// intercepts its fetch transport rather than changing its install/extract path.
+function installPinnedArchiveFetch({ revision, archive, ledger, pin }) {
+  const { createHash } = require('node:crypto');
+  const fs = require('node:fs');
+  const assert = require('node:assert/strict');
+  const record = entry => fs.appendFileSync(ledger, JSON.stringify(entry) + '\n');
+  const object = 'Win_x64/' + revision + '/chrome-win.zip';
+  const origin = 'https://storage.googleapis.com/chromium-browser-snapshots/';
+  const source = origin + object + '?generation=' + pin.generation;
+  const metadata = new URL('https://www.googleapis.com/storage/v1/b/chromium-browser-snapshots/o');
+  metadata.searchParams.set('delimiter', '/');
+  metadata.searchParams.set('prefix', 'Win_x64/' + revision + '/');
+  metadata.searchParams.set('fields', 'items(kind,mediaLink,metadata,name,size,updated),kind,prefixes,nextPageToken');
+
+  let state = 'metadata';
+  globalThis.fetch = async (input, init) => {
+    if (init?.method !== undefined && init.method !== 'GET') {
+      record({ kind: 'rejected' });
+      throw new Error('Historical research fetch refused an unexpected method');
+    }
+    if (input === metadata.href && state === 'metadata') {
+      state = 'archive';
+      record({ kind: 'metadata' });
+      return Response.json({ items: [{ name: object, mediaLink: source, size: String(pin.bytes) }] });
+    }
+    if (input !== source || state !== 'archive') {
+      record({ kind: 'rejected' });
+      throw new Error('Historical research fetch refused an unexpected request');
+    }
+    state = 'done';
+    // Verify and serve the same private buffer, never reopening the file for
+    // extraction. Bound the read even if the file changes during preflight.
+    const fd = fs.openSync(archive, 'r');
+    let bytes;
+    try {
+      const info = fs.fstatSync(fd);
+      assert.ok(info.isFile());
+      assert.equal(info.size, pin.bytes, 'Historical archive length mismatch');
+      bytes = Buffer.alloc(pin.bytes);
+      for (let offset = 0; offset < bytes.length;) {
+        const count = fs.readSync(fd, bytes, offset, bytes.length - offset, offset);
+        assert.ok(count > 0, 'Historical archive cut short while reading');
+        offset += count;
+      }
+      assert.equal(fs.readSync(fd, Buffer.alloc(1), 0, 1, bytes.length), 0, 'Historical archive grew while reading');
+    } finally {
+      fs.closeSync(fd);
+    }
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    assert.equal(sha256, pin.sha256, 'Historical archive SHA-256 mismatch');
+    let offset = 0;
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (offset === bytes.length) {
+          record({ kind: 'archive', generation: pin.generation, bytes: offset, sha256 });
+          controller.close();
+          return;
+        }
+        const next = Math.min(offset + 64 * 1024, bytes.length);
+        controller.enqueue(bytes.subarray(offset, next));
+        offset = next;
+      },
+    });
+    return new Response(stream, { headers: { 'Content-Length': String(bytes.length) } });
+  };
+}
+
+async function researchArchiveDirectory(raw) {
+  assert.ok(raw && isAbsolute(raw), 'Set CHVM_RESEARCH_ARCHIVES to an absolute research archive directory');
+  const runnerTemp = await realpath(process.env.RUNNER_TEMP);
+  const candidate = await realpath(raw);
+  const child = relative(runnerTemp, candidate);
+  assert.ok(child && child !== '..' && !child.startsWith('..' + sep) && !isAbsolute(child),
+    'The archive directory must be confined to the disposable runner temp');
+  assert.ok((await lstat(candidate)).isDirectory());
+  return candidate;
+}
+
+async function installResearchArchive(bin, chvmHome, scratch, archives, revision) {
+  const pin = cssMaxArchivePins[revision];
+  assert.ok(pin, 'Unknown pinned historical archive');
+  const archive = join(archives, revision + '.zip');
+  assert.ok((await lstat(archive)).isFile(), 'Expected a direct research archive file');
+  assert.equal(relative(archive, await realpath(archive)), '', 'Research archive resolved elsewhere');
+  const preload = join(scratch, 'archive-' + revision + '.cjs');
+  const ledger = join(scratch, 'archive-' + revision + '.jsonl');
+  const config = { revision, archive, ledger, pin };
+  await writeFile(preload, '(' + installPinnedArchiveFetch.toString() + ')(' + JSON.stringify(config) + ');\n', { flag: 'wx' });
+  await writeFile(ledger, '', { flag: 'wx' });
+  execFileSync(process.execPath, ['--require', preload, bin, 'install', revision], {
+    encoding: 'utf8', timeout: 360_000, windowsHide: true,
+    env: { ...process.env, NODE_OPTIONS: '', CHVM_HOME: chvmHome, NO_COLOR: '1' },
+  });
+  const parsed = (await readFile(ledger, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(parsed, [{ kind: 'metadata' }, { kind: 'archive', ...pin }],
+    'Expected exactly one authorized metadata and complete archive response');
+  return pin;
+}
+
+async function researchWindowsCssMax(packageDir, scratch) {
+  const manifest = JSON.parse(await readFile(join(packageDir, 'package.json'), 'utf8'));
+  assert.equal(manifest.name, 'chvm');
+  assert.match(manifest.bin?.chvm ?? '', /^(?:\.\/)?dist\/cli\.cjs$/);
+  const bin = resolve(packageDir, manifest.bin.chvm);
+  const chvmHome = await mkdtemp(join(scratch, 'research browser home with spaces-'));
+  const archives = await researchArchiveDirectory(process.env.CHVM_RESEARCH_ARCHIVES);
+  assert.equal(manifest.version, '1.8.7', 'Expected published chvm 1.8.7');
+  const runAt = (cwd, ...args) => execFileSync(process.execPath, [bin, ...args], {
+    cwd, encoding: 'utf8', timeout: 360_000, windowsHide: true,
+    env: { ...process.env, CHVM_HOME: chvmHome, NO_COLOR: '1' },
+  });
+  const run = (...args) => runAt(process.cwd(), ...args);
+  assert.equal(run('--version').trim(), manifest.version);
+  assert.deepEqual(JSON.parse(run('ls', '--json')), { available: [], installed: {} });
+  const catalog = cssMaxResearchSnapshots.map(({ revision }) => ({
+    version: '', chromium_main_branch_position: Number(revision),
+  }));
+  await writeFile(join(chvmHome, 'available.json'), JSON.stringify(catalog), { flag: 'wx' });
+  assert.deepEqual(JSON.parse(run('ls', '--json')), { available: catalog, installed: {} });
+  const evidence = [];
+  for (const snapshot of cssMaxResearchSnapshots) {
+    const { revision } = snapshot;
+    // Deliberately no update, fallback, or caught error in this loop. Even
+    // installation of the legacy guest waits for all stock control evidence.
+    const archiveEvidence = await installResearchArchive(bin, chvmHome, scratch, archives, revision);
+    const installed = JSON.parse(run('ls', '--json'));
+    assert.deepEqual(installed.available, catalog, 'Scratch catalog unexpectedly changed');
+    assert.deepEqual(Object.keys(installed.installed).sort(), [...evidence.map(row => row.revision), revision].sort());
+    const receipt = installed.installed[revision];
+    const absoluteHome = await realpath(chvmHome);
+    const directDirectory = join(absoluteHome, 'installs', revision);
+    assert.equal(receipt?.revision, revision);
+    assert.ok(isAbsolute(receipt.path), 'Expected an absolute numeric receipt path');
+    assert.equal(relative(directDirectory, receipt.path), '', 'Receipt is not for its exact managed child');
+    assert.equal(relative(directDirectory, await realpath(directDirectory)), '', 'Managed installation resolved elsewhere');
+    const path = join(directDirectory, 'chrome.exe');
+    const executable = await realpath(path);
+    assert.equal(relative(path, executable), '', 'Managed executable resolved elsewhere');
+    assert.equal(runAt(scratch, 'which', revision), executable + '\n');
+    assert.deepEqual(JSON.parse(runAt(scratch, 'which', revision, '--json')), {
+      schemaVersion: 1, provider: 'chromium-snapshot', versionLabel: revision, revision, executablePath: executable,
+    });
+    assert.deepEqual(await executableArchitectures(executable), ['x64']);
+    const profile = await mkdtemp(join(scratch, 'research isolated-profile-'));
+    const observed = await observeBrowser(executable, profile, targets['win32-x64'], snapshot, true);
+    evidence.push({
+      host: 'win32-x64', packageVersion: manifest.version, revision,
+      asset: 'Win_x64/' + revision + '/chrome-win.zip', executableArch: ['x64'],
+      archiveEvidence, observed,
+    });
+  }
+  console.log(JSON.stringify({ research: 'css-max', evidence }, null, 2));
+}
+
+const [packageDir, requested, existingHome, quickstartPath] = process.argv.slice(2);
+const rendererControl = requested === '--windows-renderer-control';
+const cssMaxResearch = requested === '--windows-css-max-research';
+const revision = rendererControl ? '1048383' : requested;
 assert.ok(packageDir, 'Pass the path of the packed-and-installed chvm package');
-assert.ok(process.argv.length === 3 || process.argv.length === 6,
+if (rendererControl) {
+  assert.equal(process.argv.length, 4, 'The Windows renderer control requires only an installed package path');
+  assert.equal(process.platform + '-' + process.arch, 'win32-x64', 'The renderer control is Windows x64 only');
+}
+if (cssMaxResearch) {
+  assert.equal(process.argv.length, 4, 'The Windows CSS max research requires only an installed package path');
+  assert.equal(process.platform + '-' + process.arch, 'win32-x64', 'The CSS max research is Windows x64 only');
+  assert.equal(process.env.RUNNER_ARCH, 'X64', 'Expected the required runner architecture');
+  assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted', 'Expected the disposable GitHub-hosted runner');
+  assert.ok(process.env.RUNNER_TEMP && isAbsolute(process.env.RUNNER_TEMP), 'Expected an absolute runner temp directory');
+}
+assert.ok(rendererControl || cssMaxResearch || process.argv.length === 3 || process.argv.length === 6,
   'Pass either the package path or the package path, exact revision, installed home and observed npx path');
 if (existingHome !== undefined) {
   assert.ok(isAbsolute(existingHome), 'The quickstart home must be absolute');
   assert.ok(isAbsolute(quickstartPath), 'The npx quickstart must report an absolute executable');
 }
-const selectedSnapshots = revision === undefined ? snapshots : snapshots.filter(snapshot => snapshot.revision === revision);
+const selectedSnapshots = cssMaxResearch || revision === undefined ? snapshots : snapshots.filter(snapshot => snapshot.revision === revision);
 assert.ok(selectedSnapshots.length, 'Unknown pinned native smoke revision');
 // The GitHub runner's temporary directory avoids the Windows user-profile Temp ACL.
 const scratch = await mkdtemp(join(process.env.RUNNER_TEMP || tmpdir(), 'chvm-native-'));
 try {
-  const failures = [];
-  for (const snapshot of selectedSnapshots) {
-    try {
-      await smoke(packageDir, scratch, snapshot, existingHome, quickstartPath);
-    } catch (error) {
-      console.error('Snapshot ' + snapshot.revision + ' failed:', error);
-      failures.push(error);
+  if (cssMaxResearch) {
+    await researchWindowsCssMax(packageDir, scratch);
+  } else {
+    const failures = [];
+    for (const snapshot of selectedSnapshots) {
+      try {
+        await smoke(packageDir, scratch, snapshot, existingHome, quickstartPath, rendererControl);
+      } catch (error) {
+        console.error('Snapshot ' + snapshot.revision + ' failed:', error);
+        failures.push(error);
+      }
     }
+    if (failures.length) throw new AggregateError(failures, 'Native Chromium checks failed');
   }
-  if (failures.length) throw new AggregateError(failures, 'Native Chromium checks failed');
 } finally {
   await rm(scratch, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
 }

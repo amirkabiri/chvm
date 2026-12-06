@@ -1,0 +1,82 @@
+name: Digest-pinned Windows Chromium research
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-renderer-control.yml'
+      - 'scripts/check-windows-renderer-token.ps1'
+      - 'scripts/check-native-chromium.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  css-max-control-and-candidate:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: windows-2025
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - name: Install the exact published chvm package without scripts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'chvm-renderer-control'
+          $consumer = Join-Path $root 'consumer'
+          New-Item -ItemType Directory -Path $consumer -Force | Out-Null
+          $archive = Join-Path $root 'chvm-1.8.7.tgz'
+          Invoke-WebRequest -Uri 'https://registry.npmjs.org/chvm/-/chvm-1.8.7.tgz' -OutFile $archive
+          $actual = [Convert]::ToBase64String([Convert]::FromHexString((Get-FileHash $archive -Algorithm SHA512).Hash))
+          if ($actual -cne 'eRIfehb9s23XgcCJCzKRFaoCgZ/uZ9Yd+uMWQiYj0ybS5XTQdHK15EZwxh9op5XDLSu/A9otPnmVD6PCUbShOg==') {
+            throw 'Unexpected published package bytes'
+          }
+          Set-Content -Path (Join-Path $consumer 'package.json') -Value '{"private":true}'
+          Push-Location $consumer
+          try {
+            npm install --offline --ignore-scripts --no-audit --no-fund --no-save --no-package-lock $archive
+            if ($LASTEXITCODE -ne 0) { throw 'Offline npm install failed' }
+          } finally {
+            Pop-Location
+          }
+      - name: Verify exact sources and require the M108 control before launching M76
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archives = Join-Path $env:RUNNER_TEMP ('chvm-pinned-archives-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $archives | Out-Null
+          $pins = @(
+            @{ Revision = '1048383'; Generation = '1663421320473480'; Bytes = 199785786; SHA256 = 'd3b31da43c035190d532f91298506ba64896ff24a19184233fa6b9194bce9b82' },
+            @{ Revision = '664998'; Generation = '1559265393045561'; Bytes = 147359781; SHA256 = '2856c7bbf1a0bf682c772f6d553273dc26ff46d9d8bdf7915f236cb232302da8' }
+          )
+          foreach ($pin in $pins) {
+            $uri = "https://storage.googleapis.com/chromium-browser-snapshots/Win_x64/$($pin.Revision)/chrome-win.zip?generation=$($pin.Generation)"
+            $zip = Join-Path $archives ($pin.Revision + '.zip')
+            $response = Invoke-WebRequest -Uri $uri -MaximumRedirection 0 -TimeoutSec 90 -OutFile $zip -PassThru
+            if ($response.StatusCode -ne 200 -or ($response.Headers['x-goog-generation'] -join '') -cne $pin.Generation) {
+              throw "Unexpected archive generation for $($pin.Revision)"
+            }
+            if ((Get-Item -LiteralPath $zip).Length -ne $pin.Bytes) { throw "Unexpected archive size for $($pin.Revision)" }
+            $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($sha -cne $pin.SHA256) { throw "Unexpected archive digest for $($pin.Revision)" }
+            Write-Host "Verified official revision $($pin.Revision), generation $($pin.Generation), $($pin.Bytes) bytes, SHA-256 $sha"
+          }
+          $env:CHVM_RESEARCH_ARCHIVES = $archives
+          $package = Join-Path $env:RUNNER_TEMP 'chvm-renderer-control/consumer/node_modules/chvm'
+          $result = node ./scripts/check-native-chromium.mjs $package --windows-css-max-research | Out-String
+          if ($LASTEXITCODE -ne 0) { throw 'Windows CSS research did not produce the complete control and candidate evidence' }
+          $evidence = $result | ConvertFrom-Json
+          if ($evidence.research -cne 'css-max' -or $evidence.evidence.Count -ne 2) { throw 'Expected the complete research result' }
+          for ($i = 0; $i -lt $pins.Count; $i++) {
+            $pin = $pins[$i]
+            $row = $evidence.evidence[$i]
+            if ($row.revision -cne $pin.Revision -or $row.packageVersion -cne '1.8.7' -or
+                $row.archiveEvidence.generation -cne $pin.Generation -or $row.archiveEvidence.bytes -ne $pin.Bytes -or
+                $row.archiveEvidence.sha256 -cne $pin.SHA256) { throw "Unbound run for revision $($pin.Revision)" }
+          }
+          Write-Output $result
