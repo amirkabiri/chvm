@@ -5,7 +5,7 @@
 import chalk from 'chalk';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'fs/promises';
-import { join, resolve } from 'node:path';
+import { join, relative } from 'node:path';
 import { Command } from 'commander';
 import {
   getChvmHome,
@@ -42,6 +42,18 @@ async function verifyMacBundleEntry(directory: string): Promise<void> {
   throw new Error('The installed Chromium app bundle does not name its managed Chromium executable.');
 }
 
+async function ensureDirectProfileDirectory(directory: string): Promise<void> {
+  // mkdir without recursive traversal cannot create children through an
+  // existing directory link. Validate each component before using it.
+  await fs.mkdir(directory).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'EEXIST') throw error;
+  });
+  if (!(await fs.lstat(directory)).isDirectory() ||
+      relative(directory, await fs.realpath(directory)) !== '') {
+    throw new Error('The managed Chromium profile directory is redirected or invalid.');
+  }
+}
+
 export async function openCommand(
   version: string,
   options: OpenCommandOptions
@@ -63,7 +75,7 @@ export async function openCommand(
 
     // Auto-install may have changed the registry. Re-read it and verify that
     // the selected label still identifies the same pinned revision.
-    const { directory, executablePath } = await findSelectedSnapshotLaunch(
+    const { canonicalHome, directory, executablePath } = await findSelectedSnapshotLaunch(
       versionToOpen, await readSnapshots(), chvmHome
     );
     if (isMacOSArm()) await verifyMacBundleEntry(directory);
@@ -77,8 +89,10 @@ export async function openCommand(
     }
 
     // Prepare profile directory
-    const profileDir = resolve(chvmHome, 'profiles', versionToOpen.version);
-    await fs.mkdir(profileDir, { recursive: true });
+    const profiles = join(canonicalHome, 'profiles');
+    const profileDir = join(profiles, versionToOpen.version);
+    await ensureDirectProfileDirectory(profiles);
+    await ensureDirectProfileDirectory(profileDir);
 
     const args: string[] = [`--user-data-dir=${profileDir}`];
     if (options.disableCors) {

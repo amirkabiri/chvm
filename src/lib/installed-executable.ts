@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { access, realpath, stat } from 'node:fs/promises';
+import { access, lstat, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isMacOSArm, isWindows } from './platform-check.js';
 
@@ -104,7 +104,11 @@ export async function findSelectedSnapshotLaunch(
   selected: { version: string; revision: string },
   installed: unknown,
   home: string
-): Promise<{ directory: string; executablePath: string }> {
+): Promise<{ canonicalHome: string; directory: string; executablePath: string }> {
+  const mac = isMacOSArm();
+  if (!mac && !isWindows()) {
+    throw new Error('Managed Chromium snapshots support only macOS Apple Silicon and Windows x64.');
+  }
   if (!isRecord(installed) || !Object.hasOwn(installed, selected.version)) {
     throw new Error('The selected Chromium installation is no longer recorded.');
   }
@@ -112,7 +116,33 @@ export async function findSelectedSnapshotLaunch(
   if (receipt.revision !== selected.revision) {
     throw new Error('The selected Chromium installation changed before launch.');
   }
-  return locateSnapshotDirectory(receipt, home);
+  // The installer writes one direct child per validated label. A configured
+  // home alias is allowed, but redirected descendants or a sibling receipt
+  // are not launch targets for this selection. which keeps its legacy lookup.
+  const canonicalHome = await realpath(home);
+  const name = mac ? `${selected.version}.app` : selected.version;
+  const root = join(canonicalHome, 'installs');
+  const expected = join(root, name);
+  if (relative(expected, resolve(receipt.path)) !== '' &&
+      relative(resolve(home, 'installs', name), resolve(receipt.path)) !== '') {
+    throw new Error('The installed Chromium directory does not match its selected label.');
+  }
+  await requireDirectSnapshotDirectory(root);
+  await requireDirectSnapshotDirectory(expected);
+  const located = await locateSnapshotDirectory({ ...receipt, path: expected }, canonicalHome);
+  if (relative(expected, located.directory) !== '') {
+    throw new Error('The installed Chromium directory does not match its selected label.');
+  }
+  return { canonicalHome, ...located };
+}
+
+async function requireDirectSnapshotDirectory(path: string): Promise<void> {
+  const metadata = await lstat(path).catch(() => {
+    throw new Error('The installed Chromium directory is missing or unreadable.');
+  });
+  if (!metadata.isDirectory() || relative(path, await realpath(path)) !== '') {
+    throw new Error('The managed Chromium launch directory is redirected or invalid.');
+  }
 }
 
 async function locateSnapshotDirectory(

@@ -175,7 +175,7 @@ try {
   const proxyPort = await listen(denyProxy);
   const pagePort = await listen(web);
   const expectedArgs = mac
-    ? ['-n', '-a', app, '--args', '--user-data-dir=' + profile]
+    ? ['-n', '-a', await realpath(app), '--args', '--user-data-dir=' + profile]
     : ['--user-data-dir=' + profile];
   const runtime = [
     '--disable-background-networking', '--disable-component-update',
@@ -187,7 +187,10 @@ try {
   const preload = join(scratch, 'loopback-only.cjs');
   // Observe the real argv, then append fixture setup. The CLI has no test-only
   // flags and we do not alter its bundle/binary, profile, shell, or sandbox choice.
-  const config = { expectedArgs, runtime, launchLog, expectedFile: mac ? '/usr/bin/open' : executable };
+  const config = {
+    expectedArgs, runtime, launchLog, expectedFile: mac ? '/usr/bin/open' : executable,
+    expectedMetadata: mac ? join(await realpath(app), 'Contents', 'Info.plist') : null,
+  };
   await writeFile(preload, [
     "const assert = require('node:assert/strict');",
     "const child = require('node:child_process');",
@@ -202,6 +205,11 @@ try {
     "if (process.platform === 'darwin') {",
     "  const original = child.execFile;",
     "  child.execFile = (file, args, options, callback) => {",
+    "    if (file === '/usr/libexec/PlistBuddy') {",
+    "      assert.deepEqual(args, ['-c', 'Print :CFBundleExecutable', config.expectedMetadata]);",
+    "      assert.equal(options.shell, false);",
+    "      return original(file, args, options, callback);",
+    "    }",
     "    check(file, args, options); return original(file, args.concat(config.runtime), options, callback);",
     "  };",
     "} else {",

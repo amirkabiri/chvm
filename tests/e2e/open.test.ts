@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runBuiltCli } from '../helpers/run-built-cli.js';
@@ -34,7 +34,7 @@ describe('chvm open (bundled CLI, offline)', () => {
   const newRevision = 885288;
 
   function writeRegistry() {
-    const path = join(home, 'installs', 'missing-browser');
+    const path = join(home, 'installs', process.platform === 'darwin' ? version + '.app' : version);
     const file = join(home, 'installed.json');
     writeFileSync(file, JSON.stringify({ [version]: { path, revision: String(oldRevision) } }));
     return file;
@@ -61,6 +61,40 @@ describe('chvm open (bundled CLI, offline)', () => {
     expect(result.stdout).not.toContain('Opening Chromium');
     expect(existsSync(join(home, 'profiles', version))).toBe(false);
     expect(readFileSync(join(home, 'installed.json'), 'utf8')).toBe(raw);
+  });
+
+  it('refuses a changed revision under the already selected label', () => {
+    const file = writeRegistry();
+    const initial = readFileSync(file, 'utf8');
+    const changed = JSON.stringify({
+      [version]: { path: join(home, 'installs', version), revision: String(newRevision) },
+    });
+    const preload = join(home, 'change-second-receipt-read.cjs');
+    writeFileSync(preload, [
+      "const fs = require('node:fs/promises');",
+      "const child = require('node:child_process');",
+      "const previous = fs.readFile; let reads = 0;",
+      "fs.readFile = (filename, ...args) => filename === " + JSON.stringify(file) + " && ++reads === 2",
+      "  ? Promise.resolve(" + JSON.stringify(changed) + ") : previous(filename, ...args);",
+      "child.execFile = child.spawn = () => { throw new Error('unexpected launch'); };",
+    ].join('\n'));
+    const cli = fileURLToPath(new URL('../../dist/cli.cjs', import.meta.url));
+    const result = spawnSync(process.execPath, ['--require', preload, cli, 'open', version], {
+      encoding: 'utf8',
+      env: { ...process.env, CHVM_HOME: home, NO_COLOR: '1' },
+      timeout: 10_000,
+    });
+    if (result.error) throw result.error;
+    expect(result.status).toBe(1);
+    // Unsupported hosts refuse first, independently of the receipt identity.
+    const supported = process.platform === 'darwin' && process.arch === 'arm64' ||
+      process.platform === 'win32' && process.arch === 'x64';
+    expect(result.stderr).toContain(supported
+      ? 'selected Chromium installation changed before launch'
+      : 'support only macOS Apple Silicon and Windows x64');
+    expect(result.stdout).not.toContain('Opening Chromium');
+    expect(existsSync(join(home, 'profiles', version))).toBe(false);
+    expect(readFileSync(file, 'utf8')).toBe(initial);
   });
 
   it('refuses to open the stale installation when the catalog remaps its label', () => {
@@ -111,7 +145,7 @@ describe('chvm open (bundled CLI, offline)', () => {
 
   (macArm || winX64 ? it : it.skip)('passes literal native arguments and propagates a launch error', () => {
     const spacedHome = join(home, 'home with spaces');
-    const app = join(spacedHome, 'installs', macArm ? 'Chromium Test.app' : 'Chrome Test');
+    const app = join(spacedHome, 'installs', macArm ? version + '.app' : version);
     const executable = macArm ? join(app, 'Contents', 'MacOS', 'Chromium') : join(app, 'chrome.exe');
     mkdirSync(dirname(executable), { recursive: true });
     // The executable is a fixture; the GUI subprocess is never run.
@@ -121,7 +155,9 @@ describe('chvm open (bundled CLI, offline)', () => {
       '<?xml version="1.0" encoding="UTF-8"?>' +
       '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>' +
       entry + '</string></dict></plist>');
-    writeFileSync(join(spacedHome, 'installed.json'), JSON.stringify({ [version]: { path: app, revision: String(oldRevision) } }));
+    const installed = join(spacedHome, 'installed.json');
+    const writeReceipt = (path: string) => writeFileSync(installed,
+      JSON.stringify({ [version]: { path, revision: String(oldRevision) } }));
 
     const preload = join(home, 'capture-launch.cjs');
     const capturedPath = join(home, 'launch.json');
@@ -152,6 +188,18 @@ describe('chvm open (bundled CLI, offline)', () => {
       },
       timeout: 10_000,
     });
+    // Reject a selected receipt that names a different inert managed sibling.
+    const sibling = join(spacedHome, 'installs', macArm ? '92.0.4515.160.app' : '92.0.4515.160');
+    mkdirSync(sibling);
+    writeReceipt(sibling);
+    const mismatched = runLaunch();
+    if (mismatched.error) throw mismatched.error;
+    expect(mismatched.status).toBe(1);
+    expect(mismatched.stderr).toContain('does not match its selected label');
+    expect(existsSync(capturedPath)).toBe(false);
+    expect(existsSync(join(spacedHome, 'profiles'))).toBe(false);
+    writeReceipt(app);
+
     if (macArm) {
       writeBundleEntry('Fixture');
       const rejected = runLaunch();
@@ -163,9 +211,32 @@ describe('chvm open (bundled CLI, offline)', () => {
       writeBundleEntry('Chromium');
     }
 
+    // A redirected profiles root must not be used or get a new profile.
+    const otherProfiles = join(spacedHome, 'inert profiles');
+    const profiles = join(spacedHome, 'profiles');
+    mkdirSync(otherProfiles);
+    symlinkSync(otherProfiles, profiles, macArm ? 'dir' : 'junction');
+    const redirected = runLaunch();
+    if (redirected.error) throw redirected.error;
+    expect(redirected.status).toBe(1);
+    expect(redirected.stderr).toContain('profile directory is redirected');
+    expect(existsSync(capturedPath)).toBe(false);
+    expect(existsSync(join(otherProfiles, version))).toBe(false);
+    rmSync(profiles);
+
+    mkdirSync(profiles);
+    const linkedProfile = join(profiles, version);
+    symlinkSync(otherProfiles, linkedProfile, macArm ? 'dir' : 'junction');
+    const redirectedProfile = runLaunch();
+    if (redirectedProfile.error) throw redirectedProfile.error;
+    expect(redirectedProfile.status).toBe(1);
+    expect(redirectedProfile.stderr).toContain('profile directory is redirected');
+    expect(existsSync(capturedPath)).toBe(false);
+    rmSync(linkedProfile);
+
     const result = runLaunch();
     if (result.error) throw result.error;
-    const profile = '--user-data-dir=' + join(spacedHome, 'profiles', version);
+    const profile = '--user-data-dir=' + join(realpathSync(spacedHome), 'profiles', version);
     expect(result.status).toBe(0);
     expect(result.stderr).toBe('');
     const launch = JSON.parse(readFileSync(capturedPath, 'utf8'));
