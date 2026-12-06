@@ -73,9 +73,8 @@ export async function writeAvailableVersions(
   await fs.writeFile(availablePath, JSON.stringify(data, null, 2), 'utf8');
 }
 
-export async function readInstalledVersions(
-  chvmHome: string
-): Promise<InstalledVersions> {
+// Registry bytes are untrusted until a caller validates the records it uses.
+export async function readInstalledRegistry(chvmHome: string): Promise<unknown> {
   const installedPath = join(chvmHome, 'installed.json');
 
   if (!existsSync(installedPath)) {
@@ -84,6 +83,12 @@ export async function readInstalledVersions(
 
   const content = await fs.readFile(installedPath, 'utf8');
   return JSON.parse(content);
+}
+
+// Legacy callers still rely on the stored shape. Migrate them individually
+// before changing loader behavior or what the writers accept.
+export async function readInstalledVersions(chvmHome: string): Promise<InstalledVersions> {
+  return (await readInstalledRegistry(chvmHome)) as InstalledVersions;
 }
 
 export async function writeInstalledVersions(

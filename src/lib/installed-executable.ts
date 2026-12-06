@@ -11,6 +11,43 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+declare const catalogVersionBrand: unique symbol;
+declare const snapshotRevisionBrand: unique symbol;
+type CatalogVersion = string & { readonly [catalogVersionBrand]: true };
+type SnapshotRevision = string & { readonly [snapshotRevisionBrand]: true };
+
+type ExactSelector =
+  | { readonly kind: 'catalog-version'; readonly value: CatalogVersion }
+  | { readonly kind: 'revision'; readonly value: SnapshotRevision };
+
+interface LocatorReceipt {
+  readonly revision: SnapshotRevision;
+  readonly path: string;
+}
+
+function isCatalogVersion(value: string): value is CatalogVersion {
+  return fullVersion.test(value);
+}
+
+function isSnapshotRevision(value: string): value is SnapshotRevision {
+  return revisionNumber.test(value);
+}
+
+function parseExactSelector(query: string): ExactSelector {
+  if (isCatalogVersion(query)) return { kind: 'catalog-version', value: query };
+  if (isSnapshotRevision(query)) return { kind: 'revision', value: query };
+  throw new Error('Provide an exact installed Chromium revision or full four-part catalog version.');
+}
+
+function parseLocatorReceipt(label: string, record: unknown): LocatorReceipt {
+  if (!isRecord(record) || typeof record.revision !== 'string' ||
+    !isSnapshotRevision(record.revision) || typeof record.path !== 'string' ||
+    !record.path || (!isCatalogVersion(label) && label !== record.revision)) {
+    throw new Error('The installed Chromium record is invalid.');
+  }
+  return { revision: record.revision, path: record.path };
+}
+
 function isWithin(parent: string, child: string): boolean {
   const fromParent = relative(parent, child);
   return Boolean(fromParent) && !isAbsolute(fromParent) &&
@@ -34,17 +71,15 @@ export async function findInstalledExecutable(
   if (!mac && !isWindows()) {
     throw new Error('Managed Chromium snapshots support only macOS Apple Silicon and Windows x64.');
   }
-  if (!revisionNumber.test(query) && !fullVersion.test(query)) {
-    throw new Error('Provide an exact installed Chromium revision or full four-part catalog version.');
-  }
+  const selector = parseExactSelector(query);
   if (!isRecord(installed)) {
     throw new Error('Invalid installed Chromium registry.');
   }
 
   // Resolve from the stored installation, never from the mutable catalog.
   const matches = Object.entries(installed).filter(([label, record]) =>
-    fullVersion.test(query) ? label === query :
-      isRecord(record) && record.revision === query
+    selector.kind === 'catalog-version' ? label === selector.value :
+      isRecord(record) && record.revision === selector.value
   );
   if (matches.length === 0) {
     throw new Error('No installed Chromium snapshot matches the requested selector.');
@@ -52,18 +87,14 @@ export async function findInstalledExecutable(
   if (matches.length > 1) {
     throw new Error('Multiple installations record this revision. Select an exact catalog version instead.');
   }
-  const [[versionLabel, record]] = matches;
-  if (!isRecord(record) || typeof record.revision !== 'string' ||
-    !revisionNumber.test(record.revision) || typeof record.path !== 'string' ||
-    !record.path || !fullVersion.test(versionLabel) && versionLabel !== record.revision) {
-    throw new Error('The installed Chromium record is invalid.');
-  }
+  const [[versionLabel, rawReceipt]] = matches;
+  const receipt = parseLocatorReceipt(versionLabel, rawReceipt);
 
   const installsPath = resolve(home, 'installs');
   const installs = await realpath(installsPath).catch(() => {
     throw new Error('The Chromium installs directory is missing or unreadable.');
   });
-  const storedPath = resolve(record.path);
+  const storedPath = resolve(receipt.path);
   if (!isWithin(installsPath, storedPath) && !isWithin(installs, storedPath)) {
     throw new Error('The installed Chromium path is outside the chvm installs directory.');
   }
@@ -91,7 +122,7 @@ export async function findInstalledExecutable(
         schemaVersion: 1,
         provider: snapshotProvider,
         versionLabel,
-        revision: record.revision,
+        revision: receipt.revision,
         executablePath,
       };
     } catch (error) {
