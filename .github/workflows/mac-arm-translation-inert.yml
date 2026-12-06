@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/mac-arm-translation-inert.yml'
       - 'scripts/probe-mac-translation.c'
+      - 'scripts/check-mac-translation-cli.sh'
 
 permissions:
   contents: read
@@ -17,7 +18,7 @@ jobs:
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
        (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: macos-15
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,3 +42,6 @@ jobs:
           /usr/bin/clang -std=c11 -Wall -Wextra -Werror -arch x86_64 scripts/probe-mac-translation.c -o "$work/translated"
           "$work/translated"
           printf '%s\n' '{"rosettaReceiptFound":true,"intelProbeExecuted":true,"browserExecuted":false}'
+      - name: Verify catalog choice with native and translated Node, without fetching catalogs or browsers
+        shell: bash
+        run: bash scripts/check-mac-translation-cli.sh
