@@ -116,12 +116,15 @@ let acceptEvidence;
 let rejectEvidence;
 let deadline;
 let executable;
+let fixtureGets = 0;
+let fixtureReports = 0;
 const evidence = new Promise((accept, reject) => {
   acceptEvidence = accept;
   rejectEvidence = reject;
 });
 const web = http.createServer((request, response) => {
   if (request.method === 'GET' && request.url === '/fixture/' + nonce) {
+    fixtureGets++;
     response.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
@@ -147,6 +150,7 @@ const web = http.createServer((request, response) => {
       '</script>',
     ].join('\n'));
   } else if (request.method === 'POST' && request.url === '/evidence/' + nonce) {
+    fixtureReports++;
     let body = '';
     request.setEncoding('utf8');
     request.on('data', chunk => {
@@ -238,7 +242,11 @@ try {
   ].join('\n'));
 
   const timer = new Promise((_, reject) => {
-    deadline = setTimeout(() => reject(new Error('Interactive Chromium did not return the local fixture result')), 60000);
+    deadline = setTimeout(() => {
+      let visible;
+      try { visible = visibleWindowCount(executable, profile, macProbe); } catch { visible = "unknown"; }
+      reject(new Error(`No local fixture result (page requests: ${fixtureGets}, reports: ${fixtureReports}, visible windows: ${visible})`));
+    }, 60000);
   });
   const [launch, rendered] = await Promise.all([
     call(process.execPath, ['--require', preload, bin, 'open', revision], { env, timeout: 20000, windowsHide: true }),
@@ -273,7 +281,17 @@ try {
 } finally {
   clearTimeout(deadline);
   try {
-    if (executable) stopOwnedBrowser(executable, profile);
+    if (executable) {
+      stopOwnedBrowser(executable, profile);
+      // The published comparison opens the next bundle on the same host.
+      // Wait for this profile's exact macOS process to quit after SIGTERM.
+      if (mac) {
+        for (let attempt = 0; attempt < 40 && ownedMacPids(executable, profile).length; attempt++) {
+          await delay(250);
+        }
+        assert.equal(ownedMacPids(executable, profile).length, 0, 'The owned Chromium process did not exit');
+      }
+    }
   } finally {
     web.closeAllConnections();
     web.close();
