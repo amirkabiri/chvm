@@ -2,6 +2,7 @@
  * Storage module - Manage JSON files and directory structure
  */
 
+import { randomUUID } from 'node:crypto';
 import { homedir } from 'os';
 import { join } from 'path';
 import fs from 'fs/promises';
@@ -99,7 +100,27 @@ export async function writeInstalledVersions(
   data: InstalledVersions
 ): Promise<void> {
   const installedPath = join(chvmHome, 'installed.json');
-  await fs.writeFile(installedPath, JSON.stringify(data, null, 2), 'utf8');
+  const existing = await fs.lstat(installedPath).catch((error: unknown) => {
+    if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 'ENOENT') throw error;
+    return undefined;
+  });
+  if (existing && (!existing.isFile() || existing.nlink !== 1)) {
+    throw new Error('The installed.json registry must be a direct, unshared file.');
+  }
+
+  const serialized = JSON.stringify(data, null, 2);
+  const temporary = join(chvmHome, '.installed.json-' + randomUUID() + '.tmp');
+  const stage = await fs.open(temporary, 'wx', 0o600);
+  try {
+    await stage.writeFile(serialized, 'utf8');
+    await stage.close();
+    // Never remove the old registry or copy over it if replacement fails.
+    await fs.rename(temporary, installedPath);
+  } catch (error) {
+    await stage.close().catch(() => {});
+    await fs.rm(temporary, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 export async function addInstalledVersion(

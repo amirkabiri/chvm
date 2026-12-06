@@ -9,6 +9,7 @@ on:
       - 'scripts/fixtures/native-color-mix.mjs'
       - 'src/commands/install.ts'
       - 'src/lib/installer.ts'
+      - 'src/lib/storage.ts'
 
 permissions:
   contents: read
