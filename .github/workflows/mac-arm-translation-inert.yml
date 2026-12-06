@@ -1,0 +1,43 @@
+name: Apple Silicon inert Rosetta probe
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/mac-arm-translation-inert.yml'
+      - 'scripts/probe-mac-translation.c'
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare native and already-installed translation with inert binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(id -u)" -ne 0
+          sw_vers
+          printf 'Runner image %s\n' "${ImageVersion:-unreported}"
+          work="$(mktemp -d "$RUNNER_TEMP/chvm-translation-probe.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          /usr/bin/clang -std=c11 -Wall -Wextra -Werror -arch arm64 scripts/probe-mac-translation.c -o "$work/native"
+          "$work/native"
+          if ! /usr/sbin/pkgutil --pkg-info com.apple.pkg.RosettaUpdateAuto >/dev/null 2>&1; then
+            printf '%s\n' '{"rosettaReceiptFound":false,"intelProbeExecuted":false,"browserExecuted":false}'
+            exit 0
+          fi
+          /usr/bin/clang -std=c11 -Wall -Wextra -Werror -arch x86_64 scripts/probe-mac-translation.c -o "$work/translated"
+          "$work/translated"
+          printf '%s\n' '{"rosettaReceiptFound":true,"intelProbeExecuted":true,"browserExecuted":false}'

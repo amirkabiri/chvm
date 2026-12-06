@@ -31,6 +31,10 @@ The [moving upstream ARM pointer](https://storage.googleapis.com/chromium-browse
 3. Test the ARM build first. Require the expected browser version, actual native execution, and a rendered local page in a fresh profile. Test M50 separately on an eligible guest with Rosetta already available and verified translation. [Old headless mode started at milestone 59 on Mac](https://developer.chrome.com/docs/automation-and-testing/headless-chrome-shell); M50 needs a GUI test. Never install or activate Rosetta automatically.
 4. Only after a successful trial, offer the verified build by explicit exact revision, without changing the other architecture's selection or existing installs. Use more verified milestone samples to fill gaps rather than claiming a continuous range.
 
+## Check translation before an Intel browser trial
+
+The [inert probe](../scripts/probe-mac-translation.c) reports the architecture it was compiled for and uses [Apple's in-process translation check](https://developer.apple.com/documentation/apple-silicon/about-the-rosetta-translation-environment). The hosted job only attempts its x86_64 control when an existing Rosetta installation receipt is found. It never installs Rosetta or starts Chromium. A hosted result is evidence about that tiny process on that host; repeat the inert control in the exact offline guest before attempting the Intel browser there.
+
 ## Local fixture (does not launch a browser)
 
 Inside that independently disconnected guest, the [fixture](../scripts/fixtures/historical-mac-loopback.mjs) can serve a local 120px layout check for `arm92` or `intel50`. It binds only to loopback and reports the version the page presents. The transport tests use synthetic reports; neither a report nor the loopback bind proves the guest is disconnected, that the intended binary ran, or that a browser sandbox is active. In a later authorized run, keep the GUI test tab visible on M50 and the M92 browser session alive until a report arrives. M92's [one-shot DOM mode](https://chromium.googlesource.com/chromium/src/+/refs/tags/92.0.4506.0/headless/app/headless_shell.cc) can exit before the asynchronous report.
