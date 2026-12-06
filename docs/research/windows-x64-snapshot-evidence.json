@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "kind": "historical-snapshot-research-evidence",
+  "downloadObservedOnUtc": "2026-12-06",
+  "runtimeEvidence": "https://github.com/amirkabiri/chvm/actions/runs/47596572041/job/145914831777",
+  "archiveDigestsMeasuredInRuntimeJob": false,
+  "observations": [
+    {
+      "revision": "664998",
+      "runtimeReportedChromium": "76.0.3809.0",
+      "artifactTarget": "Win_x64",
+      "officialObject": "https://storage.googleapis.com/chromium-browser-snapshots/Win_x64/664998/chrome-win.zip",
+      "generation": "1559265393045561",
+      "bytes": 147359781,
+      "sha256": "2856c7bbf1a0bf682c772f6d553273dc26ff46d9d8bdf7915f236cb232302da8",
+      "cssMaxSupported": false,
+      "fixtureWidthPx": 100,
+      "inDefaultCatalog": false
+    },
+    {
+      "revision": "1048383",
+      "runtimeReportedChromium": "108.0.5306.0",
+      "artifactTarget": "Win_x64",
+      "officialObject": "https://storage.googleapis.com/chromium-browser-snapshots/Win_x64/1048383/chrome-win.zip",
+      "generation": "1663421320473480",
+      "bytes": 199785786,
+      "sha256": "d3b31da43c035190d532f91298506ba64896ff24a19184233fa6b9194bce9b82",
+      "cssMaxSupported": true,
+      "fixtureWidthPx": 140,
+      "inDefaultCatalog": true
+    }
+  ]
+}
