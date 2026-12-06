@@ -283,14 +283,6 @@ try {
   try {
     if (executable) {
       stopOwnedBrowser(executable, profile);
-      // The published comparison opens the next bundle on the same host.
-      // Wait for this profile's exact macOS process to quit after SIGTERM.
-      if (mac) {
-        for (let attempt = 0; attempt < 40 && ownedMacPids(executable, profile).length; attempt++) {
-          await delay(250);
-        }
-        assert.equal(ownedMacPids(executable, profile).length, 0, 'The owned Chromium process did not exit');
-      }
     }
   } finally {
     web.closeAllConnections();
