@@ -24,6 +24,9 @@ def need(condition, message):
         raise ValueError(message)
 
 def stage(archive, output):
+    # macOS may report a /var temporary path that resolves under /private/var.
+    # Use that same canonical root for writes and the inward-link check.
+    output = output.resolve(strict=True)
     # Use the same open file for the digest and parsing. No symlink input paths,
     # no generic archive support, and no writes outside the caller's private stage.
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
