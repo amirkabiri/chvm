@@ -14,6 +14,10 @@ This table records observed results, not every browser or catalog entry. An offi
 
 The Firefox WebDriver canary used fresh profiles in a loopback-only network namespace on hosted Ubuntu 22.04 image `20261129.378.1` and Ubuntu 24.04 image `20261129.29.1`. On each, one observed managed Firefox web-content process ran in seccomp mode 2 with one extra filter versus the harness and `NoNewPrivs=1`. Ubuntu 24.04 also logged an internal namespace denial (`EPERM`). This is evidence for the exact fixture and versions above, not equivalent isolation, general Firefox support, or a Firefox test with Cypress or Playwright.
 
+## Older Chromium on Apple Silicon
+
+The ordinary macOS ARM64 catalog starts at Chromium 93, but the measured native render results above cover only the named 108 and 138 revisions. Chromium 92 ARM64 and Chromium 50 Intel have been inspected as archives only; neither is available through chvm's ordinary Mac catalog or verified to launch on Apple Silicon. Follow the [historical compatibility tests](apple-silicon-historical-coverage.md) for evidence on both tracks.
+
 ## Windows Chromium 76 CSS fallback research
 
 On [GitHub-hosted Windows x64](https://github.com/amirkabiri/chvm/actions/runs/47596572041/job/145914831777), published chvm 1.8.5 installed and located two official Chromium snapshots from a disposable numeric catalog. The same local CSS `max()` fixture gave different results:
