@@ -250,7 +250,7 @@ async function observeBrowser(executable, profile, target, snapshot) {
   }
 }
 
-async function smoke(packageDir, scratch, snapshot) {
+async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath) {
   const { revision, catalogVersion } = snapshot;
   const host = process.platform + '-' + process.arch;
   const target = targets[host];
@@ -269,7 +269,7 @@ async function smoke(packageDir, scratch, snapshot) {
   assert.equal(manifest.name, 'chvm');
   assert.match(manifest.bin?.chvm ?? '', /^(?:\.\/)?dist\/cli\.cjs$/);
   const bin = resolve(packageDir, manifest.bin.chvm);
-  const chvmHome = await mkdtemp(join(scratch, 'browser home with spaces-'));
+  const chvmHome = existingHome ?? await mkdtemp(join(scratch, 'browser home with spaces-'));
   const runAt = (cwd, ...args) => execFileSync(process.execPath, [bin, ...args], {
     cwd,
     encoding: 'utf8',
@@ -279,14 +279,18 @@ async function smoke(packageDir, scratch, snapshot) {
   });
   const run = (...args) => runAt(process.cwd(), ...args);
   assert.equal(run('--version').trim(), manifest.version);
-  assert.deepEqual(JSON.parse(run('ls', '--json')), { available: [], installed: {} });
-  run('update');
+  if (!existingHome) {
+    assert.deepEqual(JSON.parse(run('ls', '--json')), { available: [], installed: {} });
+    run('update');
+  }
   const selected = JSON.parse(run('ls', '--json')).available.find(
     entry => String(entry.chromium_main_branch_position) === revision
   );
   assert.equal(selected?.version, catalogVersion, 'Pinned revision is missing or its catalog label changed');
-  console.log('Resolved catalog label ' + catalogVersion + ' to snapshot revision ' + revision + '. Downloading.');
-  run('install', revision);
+  if (!existingHome) {
+    console.log('Resolved catalog label ' + catalogVersion + ' to snapshot revision ' + revision + '. Downloading.');
+    run('install', revision);
+  }
 
   const installed = JSON.parse(run('ls', '--json')).installed[catalogVersion];
   assert.equal(installed?.revision, revision);
@@ -295,6 +299,9 @@ async function smoke(packageDir, scratch, snapshot) {
   const executableOutput = runAt(scratch, 'which', revision);
   assert.equal(executableOutput, independentlyLocated + '\n');
   const executable = executableOutput.slice(0, -1);
+  if (quickstartPath !== undefined) {
+    assert.equal(quickstartPath, executable, 'The npx quickstart did not report the verified executable');
+  }
   assert.deepEqual(JSON.parse(runAt(scratch, 'which', catalogVersion, '--json')), {
     schemaVersion: 1,
     provider: 'chromium-snapshot',
@@ -339,15 +346,23 @@ async function smoke(packageDir, scratch, snapshot) {
   }
 }
 
-const packageDir = process.argv[2];
+const [packageDir, revision, existingHome, quickstartPath] = process.argv.slice(2);
 assert.ok(packageDir, 'Pass the path of the packed-and-installed chvm package');
+assert.ok(process.argv.length === 3 || process.argv.length === 6,
+  'Pass either the package path or the package path, exact revision, installed home and observed npx path');
+if (existingHome !== undefined) {
+  assert.ok(isAbsolute(existingHome), 'The quickstart home must be absolute');
+  assert.ok(isAbsolute(quickstartPath), 'The npx quickstart must report an absolute executable');
+}
+const selectedSnapshots = revision === undefined ? snapshots : snapshots.filter(snapshot => snapshot.revision === revision);
+assert.ok(selectedSnapshots.length, 'Unknown pinned native smoke revision');
 // The GitHub runner's temporary directory avoids the Windows user-profile Temp ACL.
 const scratch = await mkdtemp(join(process.env.RUNNER_TEMP || tmpdir(), 'chvm-native-'));
 try {
   const failures = [];
-  for (const snapshot of snapshots) {
+  for (const snapshot of selectedSnapshots) {
     try {
-      await smoke(packageDir, scratch, snapshot);
+      await smoke(packageDir, scratch, snapshot, existingHome, quickstartPath);
     } catch (error) {
       console.error('Snapshot ' + snapshot.revision + ' failed:', error);
       failures.push(error);
