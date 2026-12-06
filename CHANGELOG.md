@@ -1,3 +1,9 @@
+## [1.8.3](https://github.com/amirkabiri/chvm/compare/v1.8.2...v1.8.3) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* **open:** validate the selected managed snapshot before launch ([#96](https://github.com/amirkabiri/chvm/issues/96)) ([3859e31](https://github.com/amirkabiri/chvm/commit/3859e319f058cd2e3b0fceeb62681339f3bd65fe))
+
 ## [1.8.2](https://github.com/amirkabiri/chvm/compare/v1.8.1...v1.8.2) (2026-12-06)
 
 ### 🐛 Bug Fixes
