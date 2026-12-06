@@ -1,3 +1,9 @@
+## [1.10.6](https://github.com/amirkabiri/chvm/compare/v1.10.5...v1.10.6) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* honor quiet mode for ordinary Chromium snapshot installs ([137c92e](https://github.com/amirkabiri/chvm/commit/137c92e9292a8f20cc7a9ff151e3c265425cf9e4))
+
 ## [1.10.5](https://github.com/amirkabiri/chvm/compare/v1.10.4...v1.10.5) (2026-12-06)
 
 ### 🐛 Bug Fixes

@@ -1,6 +1,6 @@
 {
   "name": "chvm",
-  "version": "1.10.5",
+  "version": "1.10.6",
   "description": "Install pinned Chromium snapshots on Apple Silicon macOS and Windows x64, with Chrome for Testing and Firefox ESR previews on Linux x64.",
   "type": "module",
   "main": "./dist/cli.cjs",
