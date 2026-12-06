@@ -17,7 +17,7 @@ import {
 import { createLogger } from '../lib/logger.js';
 import { resolveVersion } from '../lib/mapping.js';
 import {
-  fetchRevisionMetadata,
+  fetchRevisionArchive,
   downloadWithProgress,
 } from '../lib/downloader.js';
 import {
@@ -182,7 +182,7 @@ export async function installChromium(
         return { version: installKey, path: directory };
       }
 
-      const platform = getChromiumPlatformPrefix();
+      getChromiumPlatformPrefix();
       const home = await fs.realpath(chvmHome);
       const installs = join(home, 'installs');
       const tmp = join(home, 'tmp');
@@ -203,17 +203,12 @@ export async function installChromium(
       });
       const spinner = ora('Fetching revision metadata...').start();
       try {
-        const metadata = await fetchRevisionMetadata(revision);
-        const expectedZipName = platform === 'Win_x64' ? 'chrome-win.zip' : 'chrome-mac.zip';
-        const chromeZip = metadata.items.find(item => item.name.includes(expectedZipName));
-        if (!chromeZip) {
-          throw new Error(`${expectedZipName} not found in revision`);
-        }
+        const archiveObject = await fetchRevisionArchive(revision);
 
         spinner.text = `Downloading Chromium ${displayVersion}...`;
         const size = await withSnapshotWorkspace(tmp, async downloadDir => {
           const archive = join(downloadDir, 'browser.zip');
-          await downloadWithProgress(chromeZip.mediaLink, archive, progress => {
+          await downloadWithProgress(archiveObject.mediaLink, archive, progress => {
             spinner.text = `Downloading: ${progress.percentage}% (${Math.round(progress.downloaded / 1024 / 1024)}MB / ${Math.round(progress.total / 1024 / 1024)}MB)`;
           });
 

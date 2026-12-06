@@ -8,18 +8,83 @@ import { pipeline } from 'node:stream/promises';
 import { getChromiumPlatformPrefix } from './platform-check.js';
 import { fetchHttp } from './http-transport.js';
 
-export interface RevisionMetadata {
-  items: Array<{
-    kind: string;
-    mediaLink: string;
-    metadata?: Record<string, unknown>;
-    name: string;
-    size: string;
-    updated: string;
-  }>;
-  kind: string;
-  prefixes?: string[];
-  nextPageToken?: string;
+const browserArchiveByPlatform = {
+  Mac_Arm: 'chrome-mac.zip',
+  Win_x64: 'chrome-win.zip',
+} as const;
+type SnapshotPlatform = keyof typeof browserArchiveByPlatform;
+
+export interface SnapshotArchive {
+  name: string;
+  mediaLink: string;
+}
+
+const mediaOrigins = new Set([
+  'https://www.googleapis.com',
+  'https://storage.googleapis.com',
+  'https://content-storage.googleapis.com',
+]);
+const mediaPaths = [
+  '/download/storage/v1/b/chromium-browser-snapshots/o/',
+  '/storage/v1/b/chromium-browser-snapshots/o/',
+];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validateMediaLink(value: unknown, objectName: string): string {
+  if (typeof value === 'string' && !/[\s\\#]/.test(value)) {
+    try {
+      const url = new URL(value);
+      const authority = /^https:\/\/([^/?#]+)/i.exec(value)?.[1];
+      const base = mediaPaths.find(path => url.pathname.startsWith(path));
+      const encodedObject = base && url.pathname.slice(base.length);
+      const format = url.searchParams.getAll('alt');
+      const generation = url.searchParams.getAll('generation');
+      if (mediaOrigins.has(url.origin) && authority && !authority.includes('@') &&
+          !url.username && !url.password && !url.port &&
+          encodedObject && !encodedObject.includes('/') && decodeURIComponent(encodedObject) === objectName &&
+          format.length === 1 && format[0] === 'media' &&
+          (generation.length === 0 || (generation.length === 1 && /^[1-9]\d*$/.test(generation[0])))) {
+        return value;
+      }
+    } catch {
+      // Don't echo an untrusted URL, query, or parser error.
+    }
+  }
+  throw new Error('Invalid Chromium snapshot archive download URL.');
+}
+
+export function decodeSnapshotArchive(
+  payload: unknown,
+  platform: SnapshotPlatform,
+  revision: string
+): SnapshotArchive {
+  if (!isRecord(payload) || (payload.items !== undefined && !Array.isArray(payload.items))) {
+    throw new Error('Invalid Chromium snapshot metadata listing.');
+  }
+  const items: unknown[] = payload.items ?? [];
+  if (items.length === 0) {
+    throw new Error(`No files found for revision ${revision}`);
+  }
+
+  const name = `${platform}/${revision}/${browserArchiveByPlatform[platform]}`;
+  let selected: Record<string, unknown> | undefined;
+  for (const item of items) {
+    if (!isRecord(item) || typeof item.name !== 'string') {
+      throw new Error('Invalid Chromium snapshot metadata listing.');
+    }
+    if (item.name !== name) continue;
+    if (selected) {
+      throw new Error(`Multiple exact Chromium snapshot archives found for revision ${revision}.`);
+    }
+    selected = item;
+  }
+  if (!selected) {
+    throw new Error(`No exact Chromium snapshot archive found for revision ${revision}.`);
+  }
+  return { name, mediaLink: validateMediaLink(selected.mediaLink, name) };
 }
 
 export interface DownloadProgress {
@@ -43,10 +108,13 @@ export interface ValidationResult {
   size: number;
 }
 
-export async function fetchRevisionMetadata(
+export async function fetchRevisionArchive(
   revision: string
-): Promise<RevisionMetadata> {
+): Promise<SnapshotArchive> {
   const platformPrefix = getChromiumPlatformPrefix();
+  if (platformPrefix !== 'Mac_Arm' && platformPrefix !== 'Win_x64') {
+    throw new Error('Unsupported Chromium snapshot platform.');
+  }
   // Use URL object for proper encoding
   const url = new URL(
     'https://www.googleapis.com/storage/v1/b/chromium-browser-snapshots/o'
@@ -66,13 +134,13 @@ export async function fetchRevisionMetadata(
     );
   }
 
-  const data = (await response.json()) as RevisionMetadata;
-
-  if (!data.items || data.items.length === 0) {
-    throw new Error(`No files found for revision ${revision}`);
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error('Invalid Chromium snapshot metadata JSON.');
   }
-
-  return data;
+  return decodeSnapshotArchive(payload, platformPrefix, revision);
 }
 
 export async function downloadWithProgress(
