@@ -5,12 +5,12 @@
 Requires Node.js 20 or newer. On Apple Silicon macOS and Windows x64, run these commands in your terminal, including PowerShell. No shell alias is needed.
 
 ```text
-npx --yes chvm@1.5.0 update
-npx --yes chvm@1.5.0 install 1465706
-npx --yes chvm@1.5.0 which 1465706
+npx --yes chvm@1.8.0 update
+npx --yes chvm@1.8.0 install 1465706
+npx --yes chvm@1.8.0 which 1465706
 ```
 
-Revision `1465706` is labeled `138.0.7204.185` in the catalog. The binary reports Chromium `138.0.7204.0`. [Native CI](https://github.com/amirkabiri/chvm/actions/runs/47501069567) installed and rendered a local test page with this revision on both platforms. A [separate native GUI smoke](https://github.com/amirkabiri/chvm/actions/runs/47525217723) verified `chvm open` for this revision on both platforms. Use chvm 1.5.2 or newer for the tested launcher.
+Revision `1465706` is labeled `138.0.7204.185` in the catalog. The binary reports Chromium `138.0.7204.0`. [Native CI](https://github.com/amirkabiri/chvm/actions/runs/47588395640) ran these exact chvm 1.8.0 commands on both hosts with Node.js 20.20.2, located the executable, and rendered a loopback test page headlessly. A [separate native GUI smoke](https://github.com/amirkabiri/chvm/actions/runs/47525217723) verified `chvm open` for this revision on both platforms. Use chvm 1.5.2 or newer for the tested launcher.
 
 For a bare `chvm` command, run `npm install --global chvm`. Use `chvm ls --json` for your platform's catalog. The selector `latest` means the newest entry in that catalog, not the latest public Google Chrome release. A catalog entry alone does not prove the browser will run. Use old snapshots only with isolated profiles and local fixtures.
 

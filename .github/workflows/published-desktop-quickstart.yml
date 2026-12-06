@@ -1,6 +1,7 @@
 name: Published desktop Chromium quickstart
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - '.github/workflows/published-desktop-quickstart.yml'
@@ -10,7 +11,7 @@ permissions:
 
 jobs:
   published-quickstart:
-    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.repository == 'amirkabiri/chvm' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     name: Published desktop quickstart on ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -29,6 +30,13 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $commands = @('npx --yes chvm@1.8.0 update', 'npx --yes chvm@1.8.0 install 1465706', 'npx --yes chvm@1.8.0 which 1465706')
+          foreach ($path in @('README.md', 'docs/index.html', 'docs/cli-guide.md')) {
+            $document = Get-Content -LiteralPath $path -Raw
+            foreach ($command in $commands) {
+              if (-not $document.Contains($command)) { throw "$path does not show the tested desktop command: $command" }
+            }
+          }
           $root = Join-Path $env:RUNNER_TEMP ('desktop quickstart ' + [Guid]::NewGuid().ToString('N'))
           $consumer = Join-Path $root 'empty consumer'
           $verified = Join-Path $root 'verified npm package'
