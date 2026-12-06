@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   downloadWithProgress,
   fetchRevisionMetadata,
@@ -51,6 +53,32 @@ describe(`downloader with guarded fetch and local fixtures (${host})`, () => {
     jest.restoreAllMocks();
     await rm(home, { recursive: true, force: true });
   });
+
+  function runChildFixture(fixture: string): void {
+    // A regressed early sink error can terminate Node. Isolate these checks
+    // so the failure is reported by Jest instead of crashing its own process.
+    const script = `
+      import assert from 'node:assert/strict';
+      import { join } from 'node:path';
+      import { downloadWithProgress } from ${JSON.stringify(new URL('../../src/lib/downloader.ts', import.meta.url).href)};
+      const home = ${JSON.stringify(home)};
+      const outputPath = ${JSON.stringify(outputPath)};
+      const assetUrl = ${JSON.stringify(assetUrl)};
+      process.env.no_proxy = '*';
+      function useMockResponse(response) {
+        globalThis.fetch = async input => {
+          assert.equal(String(input), assetUrl);
+          return response;
+        };
+      }
+      ${fixture}
+    `;
+    execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', script], {
+      cwd: fileURLToPath(new URL('../../', import.meta.url)),
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+  }
 
   (target ? it : it.skip)('requests metadata for exactly the native snapshot prefix and revision', async () => {
     const revision = '1465706';
@@ -128,6 +156,94 @@ describe(`downloader with guarded fetch and local fixtures (${host})`, () => {
 
     expect(existsSync(outputPath)).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not open any destination when a successful response has no body', async () => {
+    await writeFile(outputPath, marker);
+
+    // Check from the parent after the child exits, so a late asynchronous
+    // open in the old implementation cannot race ahead of the assertions.
+    runChildFixture(`
+      useMockResponse(new Response(null, { status: 200 }));
+      await assert.rejects(downloadWithProgress(assetUrl, outputPath), /Response body is null/);
+      await assert.rejects(downloadWithProgress(assetUrl, outputPath + '.missing'), /Response body is null/);
+    `);
+
+    expect(await readFile(outputPath)).toEqual(marker);
+    expect(existsSync(outputPath + '.missing')).toBe(false);
+  });
+
+  it('rejects and cancels a waiting response when opening the destination fails', () => {
+    runChildFixture(`
+      let canceled = false;
+      useMockResponse(new Response(new ReadableStream({
+        pull() { return new Promise(() => {}); },
+        cancel() { canceled = true; },
+      })));
+      await assert.rejects(downloadWithProgress(assetUrl, join(home, 'missing', 'archive.zip')), { code: 'ENOENT' });
+      assert.equal(canceled, true);
+    `);
+  });
+
+  it('reports a body interruption after its first progress sample', async () => {
+    const failure = new Error('fixture body stopped');
+    let stop!: () => void;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(Uint8Array.from(marker.subarray(0, 2)));
+        stop = () => controller.error(failure);
+      },
+    });
+    fetchMock.mockResolvedValueOnce(new Response(body, {
+      headers: { 'content-length': String(marker.length) },
+    }));
+    const progress: DownloadProgress[] = [];
+    await expect(downloadWithProgress(assetUrl, outputPath, sample => {
+      progress.push(sample);
+      stop();
+    })).rejects.toBe(failure);
+
+    expect(progress).toEqual([{ downloaded: 2, total: 5, percentage: 40 }]);
+  });
+
+  it('rejects if the progress callback throws', async () => {
+    const failure = new Error('fixture callback stopped');
+    fetchMock.mockResolvedValueOnce(new Response(fixtureStream(), {
+      headers: { 'content-length': String(marker.length) },
+    }));
+    await expect(downloadWithProgress(assetUrl, outputPath, () => { throw failure; })).rejects.toBe(failure);
+  });
+
+  it('lets file backpressure pace an eager response body', () => {
+    runChildFixture(`
+      import { WriteStream } from 'node:fs';
+      import { stat } from 'node:fs/promises';
+      const chunkBytes = 256 * 1024;
+      const chunkCount = 16;
+      let pulled = 0;
+      let pulledAtFirstDrain;
+      let observing = false;
+      const write = WriteStream.prototype.write;
+      WriteStream.prototype.write = function (...args) {
+        if (!observing) {
+          observing = true;
+          this.once('drain', () => { pulledAtFirstDrain = pulled; });
+        }
+        return write.apply(this, args);
+      };
+      useMockResponse(new Response(new ReadableStream({
+        pull(controller) {
+          if (pulled === chunkCount) controller.close();
+          else {
+            pulled++;
+            controller.enqueue(new Uint8Array(chunkBytes));
+          }
+        },
+      })));
+      await downloadWithProgress(assetUrl, outputPath);
+      assert.ok(pulledAtFirstDrain > 0 && pulledAtFirstDrain < chunkCount);
+      assert.equal((await stat(outputPath)).size, chunkCount * chunkBytes);
+    `);
   });
 
   it('returns response bytes as a stream', async () => {
