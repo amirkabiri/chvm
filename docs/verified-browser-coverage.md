@@ -14,6 +14,17 @@ This table records observed results, not every browser or catalog entry. An offi
 
 The Firefox WebDriver canary used fresh profiles in a loopback-only network namespace on hosted Ubuntu 22.04 image `20261129.378.1` and Ubuntu 24.04 image `20261129.29.1`. On each, one observed managed Firefox web-content process ran in seccomp mode 2 with one extra filter versus the harness and `NoNewPrivs=1`. Ubuntu 24.04 also logged an internal namespace denial (`EPERM`). This is evidence for the exact fixture and versions above, not equivalent isolation, general Firefox support, or a Firefox test with Cypress or Playwright.
 
+## Windows Chromium 76 CSS fallback research
+
+On [GitHub-hosted Windows x64](https://github.com/amirkabiri/chvm/actions/runs/47596572041/job/145914831777), published chvm 1.8.5 installed and located two official Chromium snapshots from a disposable numeric catalog. The same local CSS `max()` fixture gave different results:
+
+| Snapshot revision | Running Chromium | CSS `max()` | Width |
+| --- | --- | --- | --- |
+| `664998` | `76.0.3809.0` | Unsupported | 100px fallback |
+| `1048383` | `108.0.5306.0` | Supported | 140px |
+
+The harness confirmed both AMD64 binaries and observed one same-image renderer per browser with lower integrity and a restricting SID relative to its broker. The successful run sampled during the local response because the earlier attempt did not observe the older broker after navigation. This is desktop research only. Revision `664998` is not in the shipped catalog; the result does not establish Smart TV support, host-wide network isolation, or complete sandbox coverage.
+
 ## Not supported by the current preview
 
 Chrome for Testing is limited to those two Linux x64 pins. The 158 build was investigated on [macOS ARM64](https://github.com/amirkabiri/chvm/pull/49) and [Windows x64](https://github.com/amirkabiri/chvm/pull/53), but native acceptance did not pass without changing stock security settings. Neither platform is advertised for this provider. The Chromium snapshot installs tested on those hosts are separate and remain supported for the cases above.
