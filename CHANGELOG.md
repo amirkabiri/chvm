@@ -1,3 +1,9 @@
+## [1.10.12](https://github.com/amirkabiri/chvm/compare/v1.10.11...v1.10.12) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* revalidate Chromium receipts before registry mutations ([f2b4f86](https://github.com/amirkabiri/chvm/commit/f2b4f86a51041c68194b788e6dc3619f8213efcd))
+
 ## [1.10.11](https://github.com/amirkabiri/chvm/compare/v1.10.10...v1.10.11) (2026-12-06)
 
 ### 🐛 Bug Fixes
