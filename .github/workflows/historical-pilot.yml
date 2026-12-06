@@ -122,20 +122,33 @@ jobs:
                 probeErrorName: error && error.name,
               }));
               if (error && error.killed) {
-                const later = Date.now();
-                // Diagnostic only: repeat the identical read-only query with a
-                // longer bound, never feed its result back to the CLI gate.
-                exec.call(this, file, args, { ...options, timeout: 20000 }, (nextError, nextOut, nextErr) => {
-                  const markers = String(nextOut || '').trim().split(/\r?\n/).filter(Boolean);
-                  console.error(JSON.stringify({
-                    longerReadOnlyProbe: true,
-                    code: nextError && nextError.code,
-                    killed: !!(nextError && nextError.killed),
-                    elapsedMs: Date.now() - later,
-                    stockX64: markers.length > 0 && markers.every(x => x === 'chvm-processor-architecture=9'),
-                    hasStderr: !!nextErr,
-                  }));
-                });
+                const flags = args.slice(0, -2);
+                const script = args.at(-1);
+                const traced = "[Console]::WriteLine('diagnostic-start')\n" + script
+                  .replace('Import-Module -Name', "[Console]::WriteLine('diagnostic-import')\nImport-Module -Name")
+                  .replace('$processors =', "[Console]::WriteLine('diagnostic-query')\n$processors =");
+                const trials = [
+                  ['fixed-print', '-Command', "[Console]::WriteLine('diagnostic-start')"],
+                  ['encoded-cim', '-EncodedCommand', Buffer.from(traced, 'utf16le').toString('base64')],
+                ];
+                const runTrial = (index) => {
+                  if (index >= trials.length) return;
+                  const [trial, mode, command] = trials[index];
+                  const since = Date.now();
+                  const child = exec(file, [...flags, mode, command], {...options, timeout: 12000}, (e, out, err) => {
+                    const lines = String(out || '').trim().split(/\r?\n/).filter(Boolean);
+                    console.error(JSON.stringify({
+                      diagnosticTrial: trial, code: e && e.code, killed: !!(e && e.killed),
+                      elapsedMs: Date.now() - since, hasStderr: !!err,
+                      markers: lines.filter(x => /^(?:diagnostic-(?:start|import|query)|chvm-processor-architecture=\d+)$/.test(x)),
+                      moduleError: /module|cannot find path/i.test(String(err || '')),
+                      wmiError: /CimException|WinRM|Get-CimInstance|RPC/i.test(String(err || '')),
+                    }));
+                    runTrial(index + 1);
+                  });
+                  child.stdin?.end();
+                };
+                runTrial(0);
               }
               callback(error, stdout, stderr);
             });
