@@ -1,3 +1,9 @@
+## [1.9.0](https://github.com/amirkabiri/chvm/compare/v1.8.7...v1.9.0) (2026-12-06)
+
+### ✨ Features
+
+* **research:** add an isolated Windows historical snapshot pilot ([#110](https://github.com/amirkabiri/chvm/issues/110)) ([43a2f8e](https://github.com/amirkabiri/chvm/commit/43a2f8e1f78368e93d20f812c3b90854f753e33a))
+
 ## [1.8.7](https://github.com/amirkabiri/chvm/compare/v1.8.6...v1.8.7) (2026-12-06)
 
 ### 🐛 Bug Fixes
