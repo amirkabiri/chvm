@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acquireLock } from '../../src/lib/lock.js';
@@ -63,33 +63,42 @@ describe('chvm uninstall (bundled CLI)', () => {
 
     const canonicalHome = realpathSync(home);
     const lockDirectory = join(canonicalHome, 'chvm.lock.lock');
-    const probe = join(home, 'observe lock collision.cjs');
-    // Observe the real filesystem callback without delaying or replacing it.
-    // Report only the first EEXIST for this fixture's exact lock path.
-    writeFileSync(probe, `
-      const fs = require('node:fs');
-      const { relative } = require('node:path');
-      const mkdir = fs.mkdir;
-      globalThis.fetch = () => { throw new Error('Unexpected network request in uninstall test'); };
-      let observed = false;
-      fs.mkdir = function (path, ...args) {
-        if (typeof path !== 'string' || relative(path, ${JSON.stringify(lockDirectory)}) !== '') {
-          return mkdir.call(this, path, ...args);
-        }
-        const callback = args.pop();
-        return mkdir.call(this, path, ...args, function (error, ...result) {
-          if (!observed && error?.code === 'EEXIST') {
-            observed = true;
-            process.send('fixture lock mkdir returned EEXIST');
-          }
-          callback.call(this, error, ...result);
-        });
-      };
-    `);
-
     const release = await acquireLock(canonicalHome, { timeout: 0 });
     let held = true;
     try {
+      const { dev, ino } = statSync(lockDirectory, { bigint: true });
+      const probe = join(home, 'observe lock collision.cjs');
+      // Observe the real callback. Match the held directory's filesystem
+      // identity rather than assuming the same canonical path spelling.
+      writeFileSync(probe, `
+        const fs = require('node:fs');
+        const { basename } = require('node:path');
+        const mkdir = fs.mkdir;
+        globalThis.fetch = () => { throw new Error('Unexpected network request in uninstall test'); };
+        let observed = false;
+        fs.mkdir = function (path, ...args) {
+          if (typeof path !== 'string' || basename(path).toLowerCase() !== 'chvm.lock.lock') {
+            return mkdir.call(this, path, ...args);
+          }
+          const callback = args.pop();
+          return mkdir.call(this, path, ...args, function (error, ...result) {
+            if (!observed) {
+              observed = true;
+              let sameDirectory = false;
+              let statError = null;
+              try {
+                const actual = fs.statSync(path, { bigint: true });
+                sameDirectory = String(actual.dev) === ${JSON.stringify(dev.toString())} &&
+                  String(actual.ino) === ${JSON.stringify(ino.toString())};
+              } catch (error) {
+                statError = error?.code || 'unknown';
+              }
+              process.send({ event: 'fixture lock mkdir', code: error?.code || null, sameDirectory, statError });
+            }
+            callback.call(this, error, ...result);
+          });
+        };
+      `);
       const cli = fileURLToPath(new URL('../../dist/cli.cjs', import.meta.url));
       const child = spawn(process.execPath, ['--require', probe, cli, 'uninstall', target], {
         env: { ...process.env, CHVM_HOME: home, NO_COLOR: '1' },
@@ -112,7 +121,9 @@ describe('chvm uninstall (bundled CLI)', () => {
         if (!('message' in first)) {
           throw new Error(`CLI closed before observed contention: ${JSON.stringify(first.result)} ${childError ?? stderr}`);
         }
-        expect(first.message).toBe('fixture lock mkdir returned EEXIST');
+        expect(first.message).toEqual({
+          event: 'fixture lock mkdir', code: 'EEXIST', sameDirectory: true, statError: null,
+        });
         expect(existsSync(lockDirectory)).toBe(true);
         expect(readFileSync(registry, 'utf8')).toBe(original);
         for (const dir of selected.dirs) expect(readFileSync(join(dir, 'fixture.txt'), 'utf8')).toBe(target);
