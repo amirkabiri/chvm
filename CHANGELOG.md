@@ -1,3 +1,9 @@
+## [1.10.5](https://github.com/amirkabiri/chvm/compare/v1.10.4...v1.10.5) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* verify Chromium snapshot transfers before extraction ([768dc37](https://github.com/amirkabiri/chvm/commit/768dc37c35b68b519d48bc30ef64a3c1b39fc186))
+
 ## [1.10.4](https://github.com/amirkabiri/chvm/compare/v1.10.3...v1.10.4) (2026-12-06)
 
 ### 🐛 Bug Fixes
