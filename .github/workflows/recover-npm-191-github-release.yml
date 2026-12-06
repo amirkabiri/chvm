@@ -1,0 +1,76 @@
+name: Recover verified chvm 1.9.1 GitHub release
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/recover-npm-191-github-release.yml'
+      - 'scripts/release/recover-npm-191-github-release.sh'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/recover-npm-191-github-release.yml'
+
+permissions: {}
+
+jobs:
+  verify:
+    name: Verify the existing tag and published npm bytes
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    outputs:
+      artifact_id: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify pinned tag, notes, npm digest and release assets
+        shell: bash
+        run: bash scripts/release/recover-npm-191-github-release.sh verify "$RUNNER_TEMP/chvm-recovery"
+      - uses: actions/upload-artifact@v4
+        id: bundle
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: verified-chvm-191-github-release-recovery
+          path: ${{ runner.temp }}/chvm-recovery
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Complete the missing GitHub release only
+    needs: verify
+    if: github.repository == 'amirkabiri/chvm' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: chvm-main-privileged-publisher
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the verified same-run artifact ID
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ needs.verify.outputs.artifact_id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/chvm-recovery
+      - name: Create GitHub release without republishing npm or modifying tags
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/release/recover-npm-191-github-release.sh publish "$RUNNER_TEMP/chvm-recovery"

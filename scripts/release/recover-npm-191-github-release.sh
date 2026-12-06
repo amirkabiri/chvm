@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Reconcile only the GitHub side of the already-published chvm 1.9.1 release.
+# This script has no npm publishing, credential, or tag mutation operation.
+set -euo pipefail
+
+repo=amirkabiri/chvm
+version=1.9.1
+tag=v1.9.1
+tag_commit=cc9935a4182510d3dab399ef38048238bf94d37b
+sri='sha512-EQqZp732OpN/rHOlCsmM2GoQcOKemze90Rl+HD1GuBKgO+qgGPt0HxrJrzU9mtaRi+xQL/GOpmctbkF/98UA0Q=='
+registry=https://registry.npmjs.org
+github=https://api.github.com
+asset_paths=(dist/cli.cjs CHANGELOG.md package.json README.md)
+
+die() { printf '%s\n' "$*" >&2; exit 1; }
+[[ $# = 2 ]] || die 'Usage: recover-npm-191-github-release.sh verify|publish staging-directory'
+mode=$1
+stage=$2
+download() {
+  curl -fsS --proto '=https' --max-time 30 -H 'Cache-Control: no-cache' \
+    "$1?verification=recovery-${GITHUB_RUN_ID:-local}-$$-$RANDOM" -o "$2"
+}
+check_local_tag() {
+  [[ $(git rev-parse --verify "refs/tags/$tag") = "$tag_commit" ]] || die 'Unexpected local release tag.'
+}
+check_remote_tag() {
+  download "$github/repos/$repo/git/ref/tags/$tag" "$stage/tag.json"
+  jq -e --arg tag "$tag" --arg sha "$tag_commit" \
+    '.ref == ("refs/tags/" + $tag) and .object.type == "commit" and .object.sha == $sha' \
+    "$stage/tag.json" >/dev/null || die 'Unexpected public tag or commit.'
+}
+verified_archive() {
+  jq -e --arg v "$version" --arg sri "$sri" --arg tar "$registry/chvm/-/chvm-$version.tgz" \
+    '.name == "chvm" and .version == $v and .dist.integrity == $sri and .dist.tarball == $tar' \
+    "$stage/npm.json" >/dev/null || die 'Unexpected published npm metadata.'
+  [[ "sha512-$(openssl dgst -sha512 -binary "$stage/release.tgz" | openssl base64 -A)" = "$sri" ]] \
+    || die 'Published tarball does not match the sealed candidate.'
+}
+expected_notes() {
+  git show -s --format=%B "$tag_commit" | sed '1,2d'
+}
+validate_assets() {
+  local path file
+  for path in "${asset_paths[@]}"; do
+    file="$stage/assets/${path##*/}"
+    tar -xOzf "$stage/release.tgz" "package/$path" | cmp -s - "$file" \
+      || die "Broken or changed asset: $path"
+    if [[ "$path" != "dist/cli.cjs" ]]; then
+      git show "$tag_commit:$path" | cmp -s - "$file" || die "Tag bytes do not match npm: $path"
+    fi
+  done
+  expected_notes | cmp -s - "$stage/notes.md" || die 'Prepared notes differ from the existing tag.'
+  grep -Fq 'reject damaged local Chromium catalogs' "$stage/notes.md" || die 'Expected release notes missing.'
+}
+ensure_remote_absence() {
+  local response
+  response=$(curl -sS --proto '=https' --max-time 15 -o "$stage/release-state.json" -w '%{http_code}' \
+    "$github/repos/$repo/releases/tags/$tag")
+  [[ "$response" = 404 ]] || die "Expected definitive missing GitHub release, got HTTP $response."
+}
+
+case "$mode" in
+  verify)
+    mkdir -- "$stage"
+    chmod 700 "$stage"
+    mkdir -- "$stage/assets"
+    check_local_tag
+    check_remote_tag
+    download "$registry/chvm/$version" "$stage/npm.json"
+    download "$registry/chvm/-/chvm-$version.tgz" "$stage/release.tgz"
+    verified_archive
+    for path in "${asset_paths[@]}"; do
+      tar -xOzf "$stage/release.tgz" "package/$path" >"$stage/assets/${path##*/}"
+    done
+    expected_notes >"$stage/notes.md"
+    validate_assets
+    printf 'Verified published npm archive, four assets, and existing %s tag.\n' "$tag"
+    ;;
+  publish)
+    [[ ${GITHUB_EVENT_NAME:-} = push && ${GITHUB_REF:-} = refs/heads/main && ${GITHUB_REPOSITORY:-} = "$repo" && -n ${GH_TOKEN:-} ]] \
+      || die 'Publishing is allowed only in the approved main push job.'
+    check_local_tag
+    check_remote_tag
+    verified_archive
+    validate_assets
+    ensure_remote_absence
+    download "$registry/-/package/chvm/dist-tags" "$stage/dist-tags.json"
+    jq -e --arg v "$version" '.latest == $v' "$stage/dist-tags.json" >/dev/null \
+      || die 'Only reconcile when the fixed version is still the latest on npm.'
+    # Authenticated scan also catches an existing draft, which public REST does not expose.
+    gh api --paginate "repos/$repo/releases?per_page=100" | jq -es --arg tag "$tag" \
+      'length > 0 and all(.[]; type == "array") and all(.[][]; .tag_name != $tag)' >/dev/null || die 'A release or draft for this tag already exists.'
+    gh release create "$tag" --repo "$repo" --verify-tag --draft --title "$tag" --notes-file "$stage/notes.md"
+    gh release upload "$tag" --repo "$repo" "$stage/assets/cli.cjs" "$stage/assets/CHANGELOG.md" \
+      "$stage/assets/package.json" "$stage/assets/README.md"
+    url=$(gh release view "$tag" --repo "$repo" --json apiUrl --jq .apiUrl)
+    [[ "$url" =~ ^https://api\.github\.com/repos/amirkabiri/chvm/releases/[0-9]+$ ]] || die 'Unexpected draft API URL.'
+    gh api "${url#"$github/"}" >"$stage/draft.json"
+    jq -e --arg tag "$tag" '.draft == true and .tag_name == $tag and (.assets | length == 4)' \
+      "$stage/draft.json" >/dev/null || die 'Unexpected draft metadata.'
+    for path in "${asset_paths[@]}"; do
+      name=${path##*/}
+      expected="sha256:$(sha256sum "$stage/assets/$name" | cut -d' ' -f1)"
+      jq -e --arg name "$name" --arg digest "$expected" \
+        '[.assets[] | select(.name == $name and .digest == $digest and .state == "uploaded")] | length == 1' \
+        "$stage/draft.json" >/dev/null || die "GitHub did not confirm expected uploaded bytes for $name."
+    done
+    gh release edit "$tag" --repo "$repo" --draft=false --latest
+    printf 'Published verified GitHub page for existing %s; npm was not written.\n' "$tag"
+    ;;
+  *) die 'Unknown recovery mode.' ;;
+esac
