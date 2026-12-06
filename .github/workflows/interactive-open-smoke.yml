@@ -87,6 +87,14 @@ jobs:
           - os: macos-15
             label: M138
             revisions: '1465706'
+          # Bounded investigation: same runner image, package, both installs,
+          # one home per job, tested in the two possible launch orders.
+          - os: macos-15
+            label: same-home M108 then M138
+            revisions: '1048383 1465706'
+          - os: macos-15
+            label: same-home M138 then M108
+            revisions: '1465706 1048383'
           - os: windows-2025
             label: M108 then M138
             revisions: '1048383 1465706'
@@ -106,6 +114,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $revisions = @($env:CHVM_TEST_REVISIONS -split ' ')
+          $installOrder = $revisions
+          if ($revisions.Count -eq 2) {
+            $installOrder = @('1048383','1465706')
+          }
           $root = Join-Path $env:RUNNER_TEMP ('chvm published css ' + [Guid]::NewGuid().ToString('N'))
           $consumer = Join-Path $root 'consumer'
           $env:CHVM_HOME = Join-Path $root 'browser home'
@@ -131,7 +143,7 @@ jobs:
               $env:npm_config_offline = 'true'
               npx --yes chvm@1.10.9 update
               if ($LASTEXITCODE -ne 0) { throw 'update failed' }
-              foreach ($revision in $revisions) {
+              foreach ($revision in $installOrder) {
                 npx --yes chvm@1.10.9 install $revision
                 if ($LASTEXITCODE -ne 0) { throw "install failed for $revision" }
                 $which = @(npx --yes chvm@1.10.9 which $revision)

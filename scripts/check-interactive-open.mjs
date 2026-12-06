@@ -35,13 +35,17 @@ function listen(server) {
   });
 }
 
-function ownedMacPids(executable, profile) {
+function ownedMacProcesses(executable, profile) {
   const output = execFileSync('/bin/ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8', timeout: 5000 });
   return output.split('\n').flatMap(line => {
     const match = /^\s*(\d+)\s+(.+)$/.exec(line);
     return match?.[2].startsWith(executable + ' --user-data-dir=' + profile + ' ')
-      ? [Number(match[1])] : [];
+      ? [{ pid: Number(match[1]), command: match[2] }] : [];
   });
+}
+
+function ownedMacPids(executable, profile) {
+  return ownedMacProcesses(executable, profile).map(({ pid }) => pid);
 }
 
 const winProcessFilter = [
@@ -200,6 +204,7 @@ try {
   }
   const proxyPort = await listen(denyProxy);
   const pagePort = await listen(web);
+  const fixtureUrl = 'http://127.0.0.1:' + pagePort + '/fixture/' + nonce;
   const expectedArgs = mac
     ? ['-n', '-a', await realpath(app), '--args', '--user-data-dir=' + profile]
     : ['--user-data-dir=' + profile];
@@ -208,7 +213,7 @@ try {
     '--no-first-run', '--no-default-browser-check',
     '--proxy-server=http://127.0.0.1:' + proxyPort,
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
-    'http://127.0.0.1:' + pagePort + '/fixture/' + nonce,
+    fixtureUrl,
   ];
   const preload = join(scratch, 'loopback-only.cjs');
   // Observe the real argv, then append fixture setup. The CLI has no test-only
@@ -250,7 +255,15 @@ try {
     deadline = setTimeout(() => {
       let visible;
       try { visible = visibleWindowCount(executable, profile, macProbe); } catch { visible = "unknown"; }
-      reject(new Error(`No local fixture result (page requests: ${fixtureGets}, reports: ${fixtureReports}, visible windows: ${visible})`));
+      let argvObservation = '';
+      if (mac) {
+        try {
+          const owned = ownedMacProcesses(executable, profile);
+          const withFixtureArg = owned.filter(({ command }) => command.endsWith(' ' + fixtureUrl)).length;
+          argvObservation = `, owned browser processes: ${owned.length}, with fixture argument: ${withFixtureArg}`;
+        } catch { argvObservation = ', owned browser processes: unknown'; }
+      }
+      reject(new Error(`No local fixture result (page requests: ${fixtureGets}, reports: ${fixtureReports}, visible windows: ${visible}${argvObservation})`));
     }, 60000);
   });
   const [launch, rendered] = await Promise.all([
