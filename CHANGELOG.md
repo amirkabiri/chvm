@@ -1,3 +1,9 @@
+## [1.10.9](https://github.com/amirkabiri/chvm/compare/v1.10.8...v1.10.9) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* list recorded Chromium installs when they are not in the catalog ([b56a159](https://github.com/amirkabiri/chvm/commit/b56a159e6af53a2266113ab282f836dd10934efb))
+
 ## [1.10.8](https://github.com/amirkabiri/chvm/compare/v1.10.7...v1.10.8) (2026-12-06)
 
 ### 📚 Documentation
