@@ -139,6 +139,26 @@ describe('chvm which (bundled CLI, offline)', () => {
     }
   });
 
+  onSupportedHost('rejects ambiguous receipt identities without emitting a path or rewriting data', () => {
+    const { directory } = fixture();
+    const encoded = JSON.stringify(directory);
+    const installedPath = join(home, 'installed.json');
+    const cases = [
+      `{"${versionLabel}":{"revision":"${revisionA}","Revision":"${revisionB}","path":${encoded}}}`,
+      `{"${versionLabel}":{"revision":"${revisionA}","path":${encoded},"path":${encoded}}}`,
+      `{"${versionLabel}":{"revision":"${revisionA}","path":${encoded}},"${versionLabel}":{"revision":"${revisionA}","path":${encoded}}}`,
+    ];
+    for (const bytes of cases) {
+      writeFileSync(installedPath, bytes);
+      const result = runBuiltCli(['which', versionLabel, '--json'], home);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toContain('Ambiguous installed Chromium registry identity');
+      expect(result.stderr).not.toContain(directory);
+      expect(readFileSync(installedPath, 'utf8')).toBe(bytes);
+    }
+  });
+
   onSupportedHost('does not resolve partial selectors', () => {
     fixture();
     const result = runBuiltCli(['which', 'latest'], home);

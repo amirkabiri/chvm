@@ -74,7 +74,10 @@ export async function writeAvailableVersions(
 }
 
 // Registry bytes are untrusted until a caller validates the records it uses.
-export async function readInstalledRegistry(chvmHome: string): Promise<unknown> {
+export async function readInstalledRegistry(
+  chvmHome: string,
+  decode: (bytes: string) => unknown = JSON.parse
+): Promise<unknown> {
   const installedPath = join(chvmHome, 'installed.json');
 
   if (!existsSync(installedPath)) {
@@ -82,7 +85,7 @@ export async function readInstalledRegistry(chvmHome: string): Promise<unknown> 
   }
 
   const content = await fs.readFile(installedPath, 'utf8');
-  return JSON.parse(content);
+  return decode(content);
 }
 
 // Legacy callers still rely on the stored shape. Migrate them individually
