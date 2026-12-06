@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFile, mkdtemp, open, readFile, realpath, rm } from 'node:fs/promises';
 import http from 'node:http';
@@ -7,6 +7,8 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { colorMixMarkup, colorMixProbe, colorMixStyles, validateColorMix } from './fixtures/native-color-mix.mjs';
 
 const snapshots = [
@@ -156,7 +158,29 @@ function validateRender(result, target, snapshot) {
   return { fullVersion, userAgent: result.userAgent, hints: result.hints, layoutWidth: result.width, colors: result.colors };
 }
 
-async function observeBrowser(executable, profile, target, snapshot) {
+async function inspectWindowsRenderer(browser, executable, profile) {
+  assert.ok(browser.pid && !childExited(browser), 'The attributed browser must still be running');
+  const shell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const observer = fileURLToPath(new URL('./check-windows-renderer-token.ps1', import.meta.url));
+  const { stdout } = await promisify(execFile)(shell, [
+    '-NoProfile', '-NonInteractive', '-File', observer,
+    '-BrowserPid', String(browser.pid), '-BrowserPath', executable, '-ProfilePath', profile,
+  ], { encoding: 'utf8', timeout: 45_000, windowsHide: true });
+  const result = JSON.parse(stdout);
+  assert.equal(result.schemaVersion, 1);
+  assert.equal(result.status, 'observed-restricted-renderer');
+  assert.equal(result.browserPid, browser.pid);
+  assert.ok(Number.isSafeInteger(result.rendererPid) && result.rendererPid > 0 && result.rendererPid !== browser.pid);
+  for (const value of [result.rendererIntegrityRid, result.browserIntegrityRid,
+    result.rendererRestrictedSidCount, result.browserRestrictedSidCount]) {
+    assert.ok(Number.isSafeInteger(value) && value >= 0, 'Token observation must be numeric');
+  }
+  assert.ok(result.rendererIntegrityRid < result.browserIntegrityRid);
+  assert.ok(result.rendererRestrictedSidCount > result.browserRestrictedSidCount);
+  return result;
+}
+
+async function observeBrowser(executable, profile, target, snapshot, rendererControl) {
   const nonce = randomBytes(24).toString('hex');
   // Restrict browser traffic with a local reject proxy and blocked hostname resolution.
   // This is browser configuration, not a host firewall; Chromium's loopback bypass serves the fixture.
@@ -233,7 +257,9 @@ async function observeBrowser(executable, profile, target, snapshot) {
     const timeout = new Promise((_, reject) => {
       deadline = setTimeout(() => reject(new Error('Chromium did not render the loopback fixture in 60 seconds')), 60_000);
     });
-    return await Promise.race([evidence, exited, timeout]);
+    const observed = await Promise.race([evidence, exited, timeout]);
+    if (rendererControl) observed.rendererToken = await inspectWindowsRenderer(browser, executable, profile);
+    return observed;
   } catch (error) {
     console.error('Loopback fixture GETs: %d; browser evidence POSTs: %d', fixtureRequests, evidenceRequests);
     if (stderr) console.error('Chromium stderr:\n' + stderr);
@@ -250,7 +276,7 @@ async function observeBrowser(executable, profile, target, snapshot) {
   }
 }
 
-async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath) {
+async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath, rendererControl) {
   const { revision, catalogVersion } = snapshot;
   const host = process.platform + '-' + process.arch;
   const target = targets[host];
@@ -321,7 +347,7 @@ async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath
   const profile = await mkdtemp(join(scratch, 'isolated-profile-'));
   console.log('Packaged CLI which returned the independently verified executable. Launching with a disposable profile and local-only fixture.');
   const asset = [target.assetPrefix, revision, target.archive].join('/');
-  const observed = await observeBrowser(executable, profile, target, snapshot);
+  const observed = await observeBrowser(executable, profile, target, snapshot, rendererControl);
   const evidence = { host, packageVersion: manifest.version, revision, catalogVersion, asset,
     executableArch, observed };
   console.log(JSON.stringify(evidence, null, 2));
@@ -346,9 +372,15 @@ async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath
   }
 }
 
-const [packageDir, revision, existingHome, quickstartPath] = process.argv.slice(2);
+const [packageDir, requested, existingHome, quickstartPath] = process.argv.slice(2);
+const rendererControl = requested === '--windows-renderer-control';
+const revision = rendererControl ? '1048383' : requested;
 assert.ok(packageDir, 'Pass the path of the packed-and-installed chvm package');
-assert.ok(process.argv.length === 3 || process.argv.length === 6,
+if (rendererControl) {
+  assert.equal(process.argv.length, 4, 'The Windows renderer control requires only an installed package path');
+  assert.equal(process.platform + '-' + process.arch, 'win32-x64', 'The renderer control is Windows x64 only');
+}
+assert.ok(rendererControl || process.argv.length === 3 || process.argv.length === 6,
   'Pass either the package path or the package path, exact revision, installed home and observed npx path');
 if (existingHome !== undefined) {
   assert.ok(isAbsolute(existingHome), 'The quickstart home must be absolute');
@@ -362,7 +394,7 @@ try {
   const failures = [];
   for (const snapshot of selectedSnapshots) {
     try {
-      await smoke(packageDir, scratch, snapshot, existingHome, quickstartPath);
+      await smoke(packageDir, scratch, snapshot, existingHome, quickstartPath, rendererControl);
     } catch (error) {
       console.error('Snapshot ' + snapshot.revision + ' failed:', error);
       failures.push(error);
