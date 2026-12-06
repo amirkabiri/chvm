@@ -1,0 +1,108 @@
+name: Desktop example download
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-example-download.yml'
+      - 'docs/index.html'
+      - 'docs/assets/chvm-desktop-example-1.8.7.zip'
+      - 'examples/desktop-color-mix/**'
+      - 'scripts/check-native-chromium.mjs'
+      - 'scripts/fixtures/native-color-mix.mjs'
+      - 'public/manifest/mac_arm.json'
+      - 'public/manifest/win_x64.json'
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    outputs:
+      sha256: ${{ steps.archive.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.0'
+      - name: Test the path-free result format and rejection cases
+        run: node --test examples/desktop-color-mix/run.test.mjs
+      - id: archive
+        name: Verify the published link and reproducible download bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          asset=docs/assets/chvm-desktop-example-1.8.7.zip
+          grep -Fq 'href="./assets/chvm-desktop-example-1.8.7.zip" download' docs/index.html
+          python3 examples/desktop-color-mix/build.py "$RUNNER_TEMP/desktop-example.zip"
+          cmp "$asset" "$RUNNER_TEMP/desktop-example.zip"
+          printf 'sha256=%s\n' "$(sha256sum "$asset" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+  compare:
+    name: Run downloaded desktop example on ${{ matrix.os }}
+    needs: archive
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            host: darwin-arm64
+          - os: windows-2025
+            host: win32-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/assets
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.0'
+      - name: Extract and run the exact download without repository source
+        shell: pwsh
+        env:
+          EXPECTED_SHA256: ${{ needs.archive.outputs.sha256 }}
+          EXPECTED_HOST: ${{ matrix.host }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = 'docs/assets/chvm-desktop-example-1.8.7.zip'
+          $sha = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sha -cne $env:EXPECTED_SHA256) { throw 'Unexpected desktop ZIP digest' }
+          $root = Join-Path $env:RUNNER_TEMP 'desktop example in a path with spaces'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $elapsed = [Diagnostics.Stopwatch]::StartNew()
+          Expand-Archive -LiteralPath $archive -DestinationPath $root
+          $env:npm_config_cache = Join-Path $root 'npm cache'
+          Push-Location (Join-Path $root 'chvm-desktop-example')
+          try {
+            npm ci --ignore-scripts
+            if ($LASTEXITCODE -ne 0) { throw 'Installing the locked example dependency failed' }
+            $lines = @(npm run compare)
+            if ($LASTEXITCODE -ne 0) { throw 'Desktop comparison did not produce verified results' }
+          } finally {
+            Pop-Location
+          }
+          $rows = @($lines | Where-Object { $_ -match '^\{' } | ForEach-Object { $_ | ConvertFrom-Json })
+          if ($rows.Count -ne 2) { throw 'Expected exactly two desktop browser results' }
+          $pins = @(
+            @{ Revision = '1048383'; Chromium = '108.0.5306.0'; Supported = $false },
+            @{ Revision = '1465706'; Chromium = '138.0.7204.0'; Supported = $true }
+          )
+          for ($i = 0; $i -lt $pins.Count; $i++) {
+            $row = $rows[$i]
+            $pin = $pins[$i]
+            if ($row.PSObject.Properties.Name.Count -ne 8 -or $row.host -cne $env:EXPECTED_HOST -or
+                $row.chvm -cne '1.8.7' -or $row.revision -cne $pin.Revision -or $row.chromium -cne $pin.Chromium -or
+                $row.layoutWidth -ne 120 -or $row.colorMixSupported -ne $pin.Supported -or
+                $row.modern -notmatch '^(?:rgba?\(|color\(srgb )' -or $row.fallback -notmatch '^(?:rgba?\(|color\(srgb )') {
+              throw "Unexpected desktop evidence for revision $($pin.Revision)"
+            }
+            if (($row.modern -ceq $row.fallback) -ne $pin.Supported) { throw 'CSS declaration outcome did not match' }
+          }
+          $rows | ForEach-Object { $_ | ConvertTo-Json -Compress }
+          Write-Host "Verified both CSS results $($elapsed.ElapsedMilliseconds) ms after starting ZIP extraction."
