@@ -1,3 +1,9 @@
+## [1.8.2](https://github.com/amirkabiri/chvm/compare/v1.8.1...v1.8.2) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* **uninstall:** restrict cleanup to the selected managed snapshot ([#95](https://github.com/amirkabiri/chvm/issues/95)) ([8eea65b](https://github.com/amirkabiri/chvm/commit/8eea65b943af6bbc00b3e9338824877e2e964272))
+
 ## [1.8.1](https://github.com/amirkabiri/chvm/compare/v1.8.0...v1.8.1) (2026-12-06)
 
 ### 🐛 Bug Fixes
