@@ -1,0 +1,67 @@
+name: Research Playwright with managed Chromium on Apple Silicon
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/research-macos27-playwright.yml'
+      - 'scripts/check-macos-playwright-chromium.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  published-canary:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.20.2'
+      - name: Record host and run Playwright on one managed Chromium revision
+        shell: bash
+        env:
+          npm_config_registry: https://registry.npmjs.org/
+          npm_config_ignore_scripts: 'true'
+          NO_COLOR: '1'
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          set -euo pipefail
+          sw_vers
+          [[ "$(sw_vers -productVersion)" == 27.* ]]
+          [[ "$(uname -m)" == arm64 ]]
+          [[ "$(node -p process.arch)" == arm64 ]]
+          printf 'Runner image: %s / %s\n' "${ImageOS:-unreported}" "${ImageVersion:-unreported}"
+          root="$(mktemp -d "$RUNNER_TEMP/chvm macos27.XXXXXXXX")"
+          trap 'rm -rf -- "$root"' EXIT
+          export npm_config_cache="$root/npm-cache"
+          export CHVM_HOME="$root/browser home"
+          mkdir "$root/consumer"
+          cd "$root/consumer"
+          printf '%s\n' '{"private":true}' > package.json
+          npm pack chvm@1.10.11 --ignore-scripts --pack-destination "$root"
+          tarball="$root/chvm-1.10.11.tgz"
+          npm pack playwright-core@1.53.2 --ignore-scripts --pack-destination "$root"
+          playwrightTarball="$root/playwright-core-1.53.2.tgz"
+          node --input-type=module - "$tarball" "$playwrightTarball" <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          import assert from 'node:assert/strict';
+          const digest = createHash('sha512').update(readFileSync(process.argv[2])).digest('base64');
+          assert.equal('sha512-' + digest,
+            'sha512-rOXOFcOZJC9Nno5vtxxlk2iJuB2cpJ/a3685rfQwJQTsdzbQlAYHl18XMqEQ6/yZTEVHAW2G3aAHmF+Hm2Nh9w==');
+          const playwrightDigest = createHash('sha512').update(readFileSync(process.argv[3])).digest('base64');
+          assert.equal('sha512-' + playwrightDigest,
+            'sha512-ox/OytMy+2w1jcYEYlOo1Hhp8hZkLCximMTUTMBXjGUA1KoFfiSZ+DU+3a739jsPY0yoKH2TFy9S2fsJas8yAw==');
+          NODE
+          npm install --offline --no-save --no-package-lock --ignore-scripts --no-audit --no-fund "$tarball" "$playwrightTarball"
+          [[ "$(./node_modules/.bin/chvm --version)" == 1.10.11 ]]
+          [[ ! -e "$CHVM_HOME" ]]
+          ./node_modules/.bin/chvm update
+          ./node_modules/.bin/chvm install 1465706
+          binary="$(./node_modules/.bin/chvm which 1465706)"
+          [[ -f "$binary" ]]
+          node "$GITHUB_WORKSPACE/scripts/check-macos-playwright-chromium.mjs" "$PWD"
