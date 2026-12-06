@@ -1,3 +1,9 @@
+## [1.8.5](https://github.com/amirkabiri/chvm/compare/v1.8.4...v1.8.5) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* **install:** preflight fresh Chromium snapshot destinations ([#99](https://github.com/amirkabiri/chvm/issues/99)) ([402ca54](https://github.com/amirkabiri/chvm/commit/402ca5446d1288356a96c983c015948853ef3d0e))
+
 ## [1.8.4](https://github.com/amirkabiri/chvm/compare/v1.8.3...v1.8.4) (2026-12-06)
 
 ### 🐛 Bug Fixes
