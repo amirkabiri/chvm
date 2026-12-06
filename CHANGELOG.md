@@ -1,3 +1,9 @@
+## [1.10.7](https://github.com/amirkabiri/chvm/compare/v1.10.6...v1.10.7) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* honor the Chromium install lock retry budget ([5b71c7f](https://github.com/amirkabiri/chvm/commit/5b71c7fa7da4579639386e55fc123d1cbad6592a))
+
 ## [1.10.6](https://github.com/amirkabiri/chvm/compare/v1.10.5...v1.10.6) (2026-12-06)
 
 ### 🐛 Bug Fixes
