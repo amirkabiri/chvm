@@ -1,3 +1,9 @@
+## [1.10.11](https://github.com/amirkabiri/chvm/compare/v1.10.10...v1.10.11) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* match only whole Chromium version components ([f5ebd4b](https://github.com/amirkabiri/chvm/commit/f5ebd4bdc50e844a68f41e9fa9f21eb478f3a278))
+
 ## [1.10.10](https://github.com/amirkabiri/chvm/compare/v1.10.9...v1.10.10) (2026-12-06)
 
 ### 🐛 Bug Fixes
