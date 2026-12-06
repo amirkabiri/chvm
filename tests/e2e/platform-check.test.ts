@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runBuiltCli } from '../helpers/run-built-cli.js';
+import { getManifestTarget } from '../../src/lib/chromium-catalog-target.js';
 import { cleanupTestDir, createTestDir } from '../helpers/test-utils.js';
 
 const host = `${process.platform}/${process.arch}`;
@@ -80,6 +81,16 @@ describe(`platform behavior (bundled CLI, offline, host ${host})`, () => {
       'https://raw.githubusercontent.com/amirkabiri/chvm/refs/heads/main/public/manifest/' +
         platformManifest + '.json',
     ]);
-    expect(JSON.parse(readFileSync(join(home, 'available.json'), 'utf8'))).toEqual(fixture);
+    expect(JSON.parse(readFileSync(join(home, `available.${platformManifest}.json`), 'utf8'))).toEqual(fixture);
   });
+});
+
+it('keeps catalog targets distinct from managed browser install support', () => {
+  expect(getManifestTarget('darwin', 'x64')).toBe('mac');
+  expect(getManifestTarget('darwin', 'arm64')).toBe('mac_arm');
+  expect(getManifestTarget('linux', 'arm')).toBe('linux_arm');
+  expect(getManifestTarget('linux', 'arm64')).toBe('linux_arm');
+  expect(getManifestTarget('win32', 'arm64')).toBe('win_arm64');
+  expect(getManifestTarget('win32', 'ia32')).toBe('win32');
+  expect(getManifestTarget('freebsd', 'x64')).toBeUndefined();
 });

@@ -183,7 +183,12 @@ try {
   assert.ok(executable.startsWith(join(home, 'installs') + (mac ? '/' : '\\')));
   assert.equal(run('which', revision).trim(), executable);
   // Remove only this private test's cached manifest to exercise the offline installed path.
-  if (!installedHome) await rm(join(home, 'available.json'));
+  if (!installedHome) {
+    await rm(join(home, mac ? 'available.mac_arm.json' : 'available.win_x64.json'));
+    const offline = JSON.parse(run('ls', '--json'));
+    assert.deepEqual(offline.available, []);
+    assert.deepEqual(offline.installed[versionLabel], record);
+  }
 
   let macProbe;
   if (mac) {

@@ -131,7 +131,10 @@ try {
   assert.match(received[0].url, /^\/amirkabiri\/chvm\/.*\/manifest\//);
   assert.equal(received[0].cache, 'no-cache');
   assert.equal(received[0].auth, undefined);
-  assert.deepEqual(JSON.parse(await readFile(join(home, 'available.json'), 'utf8')), version);
+  const manifestFilename = received[0].url.split('/').at(-1);
+  assert.match(manifestFilename, /^[a-z][a-z0-9_]*\.json$/);
+  const catalog = join(home, 'available.' + manifestFilename);
+  assert.deepEqual(JSON.parse(await readFile(catalog, 'utf8')), version);
   const secureProxy = `https://fixture-user:fixture-pass@127.0.0.1:${secureProxyPort}`;
   const proxyCount = requested.length;
   // Trusting the origin alone must not make an untrusted HTTPS proxy work.
@@ -144,6 +147,7 @@ try {
   assert.deepEqual(requested.at(-1), { scheme: 'https', authority: `${targetHost}:443`, auth });
   assert.equal(received.length, 2);
 
+  const priorCatalog = await readFile(catalog);
   let insecureHits = 0;
   const insecurePort = await listen(createProxy((_req, res) => {
     insecureHits++;
@@ -154,7 +158,7 @@ try {
     error.code === 1 && /Refusing an HTTPS-to-HTTP redirect/.test(error.stderr)
   );
   assert.equal(insecureHits, 0);
-  assert.deepEqual(JSON.parse(await readFile(join(home, 'available.json'), 'utf8')), version);
+  assert.deepEqual(await readFile(catalog), priorCatalog);
   console.log(`Packed chvm used HTTP and HTTPS proxies with normal TLS validation (Node ${process.version}).`);
 } finally {
   for (const socket of sockets) socket.destroy();
