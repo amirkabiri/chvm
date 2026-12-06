@@ -1,0 +1,48 @@
+name: Apple Silicon historical archive inspection
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/mac-arm-historical-archive.yml'
+      - 'scripts/check-mac-arm-historical-archive.mts'
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Inspect exact official archive bytes without launching Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(id -u)" -ne 0
+          sw_vers
+          printf 'Runner image %s, Node %s\n' "${ImageVersion:-unreported}" "$(node -v)"
+          work="$(mktemp -d "$RUNNER_TEMP/chvm-arm-archive.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          curl --fail --silent --show-error --max-time 120 --max-filesize 116242173 \
+            --proto '=https' --header 'Accept-Encoding: identity' \
+            --dump-header "$work/headers" --output "$work/snapshot.zip" \
+            'https://storage.googleapis.com/download/storage/v1/b/chromium-browser-snapshots/o/Mac_Arm%2F882387%2Fchrome-mac.zip?alt=media&generation=1620872122031953'
+          tr -d '\r' < "$work/headers" | grep -iq '^x-goog-generation: 1620872122031953$'
+          node --import tsx scripts/check-mac-arm-historical-archive.mts "$work/snapshot.zip"
