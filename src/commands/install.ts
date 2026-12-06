@@ -12,7 +12,7 @@ import {
   getChvmHome,
   ensureChvmDir,
   readAvailableVersions,
-  readInstalledVersions,
+  readInstalledRegistry,
   addInstalledVersion,
 } from '../lib/storage.js';
 import { createLogger } from '../lib/logger.js';
@@ -30,7 +30,7 @@ import {
 import { withLock } from '../lib/lock.js';
 import { chromeForTestingProvider, installChromeForTesting } from '../lib/chrome-for-testing.js';
 import { firefoxMozillaProvider, installFirefoxMozilla } from '../lib/firefox-mozilla.js';
-import { snapshotProvider } from '../lib/installed-executable.js';
+import { findSelectedSnapshotLaunch, snapshotProvider } from '../lib/installed-executable.js';
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
 
 export interface InstallCommandOptions {
@@ -43,6 +43,12 @@ export interface InstallCommandOptions {
 export interface InstalledBrowser {
   version: string;
   path: string;
+}
+
+const fullVersion = /^\d+\.\d+\.\d+\.\d+$/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 async function findStagedApp(extractPath: string): Promise<string> {
@@ -106,6 +112,10 @@ export async function installChromium(
         throw new Error(`No Chromium snapshot revision is available for ${resolved.version}.`);
       }
       const revision = String(branchPosition);
+      const installKey = resolved.version || revision;
+      if (typeof installKey !== 'string' || (!fullVersion.test(installKey) && installKey !== revision)) {
+        throw new Error('The Chromium catalog does not name a valid snapshot installation.');
+      }
       const displayVersion = resolved.version || `Revision ${revision}`;
       console.log(
         chalk.blue(
@@ -113,24 +123,24 @@ export async function installChromium(
         )
       );
 
-      // Check if already installed
-      const installed = await readInstalledVersions(chvmHome);
-      const installKey = resolved.version || revision;
+      // A matching registry label alone does not prove a usable cache entry.
+      const { decodeChromiumLocatorRegistry } = await import('../lib/chromium-locator-registry.js');
+      const installed = await readInstalledRegistry(chvmHome, decodeChromiumLocatorRegistry);
+      if (!isRecord(installed)) throw new Error('Invalid installed Chromium registry.');
       if (Object.hasOwn(installed, installKey)) {
         const existing = installed[installKey];
-        if (existing?.revision !== revision) {
+        if (!isRecord(existing) || existing.revision !== revision) {
           throw new Error(
             `Installed version ${displayVersion} records a different revision; refusing to replace it. Uninstall it explicitly before installing revision ${revision}.`
           );
         }
-        const { path } = existing;
-        if (typeof path !== 'string' || !path) {
-          throw new Error(`Installed version ${displayVersion} has no browser path.`);
-        }
+        const { directory } = await findSelectedSnapshotLaunch(
+          { version: installKey, revision }, installed, chvmHome
+        );
         console.log(
           chalk.yellow(`Version ${displayVersion} is already installed.`)
         );
-        return { version: installKey, path };
+        return { version: installKey, path: directory };
       }
 
       const spinner = ora('Fetching revision metadata...').start();
