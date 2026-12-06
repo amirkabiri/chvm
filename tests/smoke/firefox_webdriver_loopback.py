@@ -3,11 +3,13 @@
 
 import argparse
 from contextlib import contextmanager
+import hashlib
 import http.server
 import json
 import os
 from pathlib import Path
 import platform
+import re
 import signal
 import socket
 import subprocess
@@ -96,6 +98,28 @@ def driver_process(driver, profile_root, env, log):
             process.wait(timeout=5)
 
 
+def verified_process_image(pid, browser):
+    """Check the live image against the fresh, authenticated Mozilla install."""
+    proc_exe = Path("/proc") / str(pid) / "exe"
+    image = proc_exe.resolve(strict=True)
+    image_name = re.sub(r"[^a-zA-Z0-9_.-]", "?", image.name)[:64]
+    # Mozilla's launcher may replace itself with firefox-bin from the same
+    # archive directory. Do not accept system binaries, other directories,
+    # symlink aliases, or another basename from the managed directory.
+    allowed = (browser, browser.with_name("firefox-bin"))
+    require(image in allowed, f"Unexpected WebDriver process image basename: {image_name}")
+    require(not image.is_symlink() and image.is_file(), "Managed process image is not a regular file")
+    identity(image)
+    with proc_exe.open("rb") as live_file, image.open("rb") as expected_file:
+        live_stat, expected_stat = os.fstat(live_file.fileno()), os.fstat(expected_file.fileno())
+        require((live_stat.st_dev, live_stat.st_ino) == (expected_stat.st_dev, expected_stat.st_ino),
+                "Running process image does not match the validated managed path inode")
+        live_digest = hashlib.sha256(live_file.read()).hexdigest()
+        require(live_digest == hashlib.sha256(expected_file.read()).hexdigest(),
+                "Running process image bytes differ from the managed file")
+    return {"managed_image": image_name, "managed_image_sha256": live_digest}
+
+
 def smoke(driver, browser, work):
     home, runtime, profiles = (work / name for name in ("home", "runtime", "profiles"))
     for directory in (home, runtime, profiles):
@@ -132,8 +156,7 @@ def smoke(driver, browser, work):
                             caps.get("browserVersion") in ("140.0", BROWSER_VERSION) and
                             caps.get("acceptInsecureCerts") is False, "Unexpected WebDriver capabilities")
                     pid = int(caps["moz:processID"])
-                    require((Path("/proc") / str(pid) / "exe").resolve(strict=True) == browser,
-                            "WebDriver did not launch the exact managed binary")
+                    process_image = verified_process_image(pid, browser)
                     profile = Path(caps["moz:profile"]).resolve(strict=True)
                     require(profile.is_relative_to(profiles), "Session did not use its disposable profile")
                     webdriver("POST", session_path + "/url",
@@ -151,7 +174,8 @@ def smoke(driver, browser, work):
                     print(json.dumps({"stage": "webdriver_fixture", "driver": DRIVER_VERSION,
                                       "reported_version": caps["browserVersion"], "release": BROWSER_VERSION,
                                       "layout_width": result[1], "canvas_rgba": result[2],
-                                      "loopback_click": True, "managed_binary_match": True}), flush=True)
+                                      "loopback_click": True, "managed_binary_match": True,
+                                      **process_image}), flush=True)
                     evidence = until(lambda: content_sandbox_evidence(pid, filters), 8,
                                      "No managed Firefox web-content descendant with the required seccomp evidence")
                     print(json.dumps({"stage": "sandbox_evidence", **evidence,
