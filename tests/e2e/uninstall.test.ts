@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { acquireLock } from '../../src/lib/lock.js';
 import { runBuiltCli } from '../helpers/run-built-cli.js';
 import { cleanupTestDir, createTestDir } from '../helpers/test-utils.js';
 
@@ -49,6 +53,88 @@ describe('chvm uninstall (bundled CLI)', () => {
       expect(readFileSync(join(dir, 'fixture.txt'), 'utf8')).toBe(other);
     }
     expect(JSON.parse(readFileSync(registry, 'utf8'))).toEqual({ [other]: untouched.entry });
+  });
+
+  it('waits on the installer lock before removing an exact version', async () => {
+    const selected = fixture(target);
+    const untouched = fixture(other);
+    const original = JSON.stringify({ [target]: selected.entry, [other]: untouched.entry });
+    writeFileSync(registry, original);
+
+    const canonicalHome = realpathSync(home);
+    const lockDirectory = join(canonicalHome, 'chvm.lock.lock');
+    const probe = join(home, 'observe lock collision.cjs');
+    // Observe the real filesystem callback without delaying or replacing it.
+    // Report only the first EEXIST for this fixture's exact lock path.
+    writeFileSync(probe, `
+      const fs = require('node:fs');
+      const { relative } = require('node:path');
+      const mkdir = fs.mkdir;
+      globalThis.fetch = () => { throw new Error('Unexpected network request in uninstall test'); };
+      let observed = false;
+      fs.mkdir = function (path, ...args) {
+        if (typeof path !== 'string' || relative(path, ${JSON.stringify(lockDirectory)}) !== '') {
+          return mkdir.call(this, path, ...args);
+        }
+        const callback = args.pop();
+        return mkdir.call(this, path, ...args, function (error, ...result) {
+          if (!observed && error?.code === 'EEXIST') {
+            observed = true;
+            process.send('fixture lock mkdir returned EEXIST');
+          }
+          callback.call(this, error, ...result);
+        });
+      };
+    `);
+
+    const release = await acquireLock(canonicalHome, { timeout: 0 });
+    let held = true;
+    try {
+      const cli = fileURLToPath(new URL('../../dist/cli.cjs', import.meta.url));
+      const child = spawn(process.execPath, ['--require', probe, cli, 'uninstall', target], {
+        env: { ...process.env, CHVM_HOME: home, NO_COLOR: '1' },
+        stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+        timeout: 10_000,
+        killSignal: 'SIGKILL',
+      });
+      let stderr = '';
+      let childError: Error | undefined;
+      child.stderr?.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+      child.on('error', error => { childError = error; });
+      const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
+        child.once('close', (code, signal) => resolve({ code, signal }));
+      });
+      try {
+        const first = await Promise.race([
+          once(child, 'message').then(([message]: unknown[]) => ({ message })),
+          closed.then(result => ({ result })),
+        ]);
+        if (!('message' in first)) {
+          throw new Error(`CLI closed before observed contention: ${JSON.stringify(first.result)} ${childError ?? stderr}`);
+        }
+        expect(first.message).toBe('fixture lock mkdir returned EEXIST');
+        expect(existsSync(lockDirectory)).toBe(true);
+        expect(readFileSync(registry, 'utf8')).toBe(original);
+        for (const dir of selected.dirs) expect(readFileSync(join(dir, 'fixture.txt'), 'utf8')).toBe(target);
+        for (const dir of untouched.dirs) expect(readFileSync(join(dir, 'fixture.txt'), 'utf8')).toBe(other);
+
+        held = false; // A release callback must not be called twice.
+        await release();
+
+        expect(await closed).toEqual({ code: 0, signal: null });
+        expect(childError).toBeUndefined();
+        expect(stderr).toContain(`Uninstalled ${target}`);
+        for (const dir of selected.dirs) expect(existsSync(dir)).toBe(false);
+        for (const dir of untouched.dirs) expect(readFileSync(join(dir, 'fixture.txt'), 'utf8')).toBe(other);
+        expect(JSON.parse(readFileSync(registry, 'utf8'))).toEqual({ [other]: untouched.entry });
+        expect(existsSync(lockDirectory)).toBe(false);
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+        await closed;
+      }
+    } finally {
+      if (held) await release();
+    }
   });
 
   it('clears stale metadata when the version files are already missing', () => {
