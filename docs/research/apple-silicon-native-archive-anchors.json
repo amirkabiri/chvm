@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "observedOnUtc": "2026-12-06",
+  "sourceCatalogCommit": "5342225fa8c04c126d818862c4cd14751da07194",
+  "sourceCatalogPath": "public/manifest/mac_arm.json",
+  "bucket": "chromium-browser-snapshots",
+  "targetPrefix": "Mac_Arm",
+  "scope": "Selected ARM archive candidates only; no runtime or continuous availability claim.",
+  "anchors": [
+    {
+      "milestone": 93,
+      "catalogVersionLabel": "93.0.4548.0",
+      "revision": "894099",
+      "objectName": "Mac_Arm/894099/chrome-mac.zip",
+      "generation": "1624150523383804",
+      "sizeBytes": 116887760,
+      "crc32c": "Am5ZXQ==",
+      "source": "generation-pinned-head-200",
+      "archiveBytesRead": false,
+      "browserExecuted": false
+    },
+    {
+      "milestone": 96,
+      "catalogVersionLabel": "96.0.4640.2",
+      "revision": "920553",
+      "objectName": "Mac_Arm/920553/chrome-mac.zip",
+      "generation": "1631404859525403",
+      "sizeBytes": 119674649,
+      "crc32c": "LSl52Q==",
+      "source": "generation-pinned-head-200",
+      "archiveBytesRead": false,
+      "browserExecuted": false
+    },
+    {
+      "milestone": 100,
+      "catalogVersionLabel": "100.0.4855.0",
+      "revision": "963820",
+      "objectName": "Mac_Arm/963820/chrome-mac.zip",
+      "generation": "1643248030930399",
+      "sizeBytes": 114286868,
+      "crc32c": "AuUoZQ==",
+      "source": "generation-pinned-head-200",
+      "archiveBytesRead": false,
+      "browserExecuted": false
+    },
+    {
+      "milestone": 104,
+      "catalogVersionLabel": "104.0.5112.101",
+      "revision": "1012729",
+      "objectName": "Mac_Arm/1012729/chrome-mac.zip",
+      "generation": "1654815331088100",
+      "sizeBytes": 114637639,
+      "crc32c": "67NWJg==",
+      "source": "generation-pinned-head-200",
+      "archiveBytesRead": false,
+      "browserExecuted": false
+    }
+  ],
+  "upstreamPointerObservation": {
+    "sourceUrl": "https://storage.googleapis.com/chromium-browser-snapshots/Mac_Arm/LAST_CHANGE",
+    "revision": "1763829",
+    "objectName": "Mac_Arm/1763829/chrome-mac.zip",
+    "generation": "1796546498712132",
+    "sizeBytes": 186837431,
+    "crc32c": "FpopEQ==",
+    "source": "generation-pinned-head-200",
+    "inOrdinaryCatalog": false,
+    "archiveBytesRead": false,
+    "browserExecuted": false
+  }
+}

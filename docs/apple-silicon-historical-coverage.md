@@ -9,6 +9,21 @@ This is research, not a new supported range. The ordinary Mac ARM64 catalog stil
 
 These are exact Chromium **snapshot revisions**, not the similarly numbered Google Chrome stable releases. [Chromium's archive notes](https://www.chromium.org/getting-involved/download-chromium/#downloading-old-builds-of-chrome--chromium) explain the distinction. [Apple documents general-purpose Rosetta through macOS 27](https://developer.apple.com/news/?id=w5ngl9k2). That does not guarantee a build will start on a particular Mac.
 
+## Native coverage test ladder
+
+The four entries below already exist in the ordinary ARM catalog. On December 6, 2026, Google's generation-pinned download endpoints returned matching length and transfer-checksum headers. We did not read the ZIP bodies, inspect their binaries, or test browser launches in this check. These are catalog labels, not executable versions or exact Google Chrome releases.
+
+| Milestone | Catalog label | Exact snapshot revision | This check |
+| --- | --- | --- | --- |
+| 93 | `93.0.4548.0` | `894099` | Archive metadata only |
+| 96 | `96.0.4640.2` | `920553` | Archive metadata only |
+| 100 | `100.0.4855.0` | `963820` | Archive metadata only |
+| 104 | `104.0.5112.101` | `1012729` | Archive metadata only |
+
+See the [recorded object generations and checksums](research/apple-silicon-native-archive-anchors.json). Use the already-rendered M108 snapshot as a control in the same offline guest before testing M92. Then test the ordinary floor at M93 and a midpoint at M100. Use M96 and M104 to narrow gaps if outcomes differ; a pass at either endpoint does not imply anything about the builds between them. Keep the Intel/Rosetta track separate: the [issue](https://github.com/amirkabiri/chvm/issues/142) also records M60, M70 and M80 candidates, none verified under Rosetta.
+
+The [moving upstream ARM pointer](https://storage.googleapis.com/chromium-browser-snapshots/Mac_Arm/LAST_CHANGE) returned revision `1763829` in the same check. Its generation-pinned archive returned HTTP 200 with matching headers, but it is not in chvm's ordinary catalog. This observation is not a valid reason to change chvm's `latest` alias or claim that this is the latest stable Chrome release.
+
 ## Verification sequence
 
 1. Verify the official archive bytes, executable architecture and declared version. Stage the complete bundle in a temporary tree, preserving the original files and reviewed in-bundle framework links. Check its static signature without re-signing it. These checks do not launch the browser or prove it can run.
