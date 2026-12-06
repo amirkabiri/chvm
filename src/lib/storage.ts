@@ -6,7 +6,6 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'os';
 import { join, basename } from 'path';
 import fs from 'fs/promises';
-import { existsSync } from 'fs';
 import { catalogPath, getManifestTarget, includesScopedCatalog } from './chromium-catalog-target.js';
 
 // The ordinary on-disk cache may predate the current upstream manifest.
@@ -68,7 +67,7 @@ function isCachedChromiumVersion(value: unknown): value is CachedChromiumVersion
     (position === undefined && typeof row.revision === 'string' && /^[1-9]\d*$/.test(row.revision)));
 }
 
-function isMissingCatalog(error: unknown): boolean {
+function isMissingFile(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
 }
 
@@ -76,7 +75,7 @@ async function readCatalogFile(path: string): Promise<string | undefined> {
   try {
     return await fs.readFile(path, 'utf8');
   } catch (error) {
-    if (isMissingCatalog(error)) return undefined;
+    if (isMissingFile(error)) return undefined;
     throw new Error(`Cannot read the cached Chromium catalog (${basename(path)}). Check permissions and run "chvm update --force".`, { cause: error });
   }
 }
@@ -92,7 +91,7 @@ export async function readAvailableVersions(
     // with no scoped catalogs, but never substitute them for a missing
     // current target once this home has started using scoped storage.
     const names = await fs.readdir(chvmHome).catch((error: unknown) => {
-      if (isMissingCatalog(error)) return [];
+      if (isMissingFile(error)) return [];
       throw new Error('Cannot inspect the cached Chromium catalogs. Check the chvm home permissions.', { cause: error });
     });
     if (includesScopedCatalog(names)) return [];
@@ -121,11 +120,13 @@ export async function readInstalledRegistry(
 ): Promise<unknown> {
   const installedPath = join(chvmHome, 'installed.json');
 
-  if (!existsSync(installedPath)) {
-    return {};
+  let content: string;
+  try {
+    content = await fs.readFile(installedPath, 'utf8');
+  } catch (error) {
+    if (isMissingFile(error)) return {};
+    throw error;
   }
-
-  const content = await fs.readFile(installedPath, 'utf8');
   return decode(content);
 }
 
