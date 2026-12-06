@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runBuiltCli } from '../helpers/run-built-cli.js';
@@ -45,10 +45,22 @@ describe('chvm open (bundled CLI, offline)', () => {
     rmSync(join(home, 'available.json'));
     const result = runBuiltCli(['open', String(oldRevision)], home);
     expect(result.status).toBe(1);
-    expect(result.stdout).toContain('Opening Chromium ' + version);
+    expect(result.stdout).not.toContain('Opening Chromium');
     expect(result.stdout).not.toContain('Installing');
-    // A deliberately absent binary prevents GUI launch on supported hosts.
-    expect(result.stderr).toMatch(/executable not found|chrome\.exe not found|Unsupported platform/);
+    expect(existsSync(join(home, 'profiles', version))).toBe(false);
+    expect(result.stderr).toMatch(/installs directory is missing|directory is missing|support only macOS/);
+  });
+
+  it('does not choose a launch or profile from an ambiguous registry', () => {
+    // This inert fixture contains no executable or install files.
+    const raw = '{"' + version + '":{"revision":"885287","path":"local","Revision":"885288"}}';
+    writeFileSync(join(home, 'installed.json'), raw);
+    const result = runBuiltCli(['open', version], home);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Ambiguous installed Chromium registry identity');
+    expect(result.stdout).not.toContain('Opening Chromium');
+    expect(existsSync(join(home, 'profiles', version))).toBe(false);
+    expect(readFileSync(join(home, 'installed.json'), 'utf8')).toBe(raw);
   });
 
   it('refuses to open the stale installation when the catalog remaps its label', () => {
@@ -102,19 +114,27 @@ describe('chvm open (bundled CLI, offline)', () => {
     const app = join(spacedHome, 'installs', macArm ? 'Chromium Test.app' : 'Chrome Test');
     const executable = macArm ? join(app, 'Contents', 'MacOS', 'Chromium') : join(app, 'chrome.exe');
     mkdirSync(dirname(executable), { recursive: true });
-    writeFileSync(executable, 'not a browser'); // The subprocess boundary is a controlled fixture.
+    // The executable is a fixture; the GUI subprocess is never run.
+    writeFileSync(executable, 'not a browser', { mode: 0o755 });
+    const info = join(app, 'Contents', 'Info.plist');
+    const writeBundleEntry = (entry: string) => writeFileSync(info,
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>' +
+      entry + '</string></dict></plist>');
     writeFileSync(join(spacedHome, 'installed.json'), JSON.stringify({ [version]: { path: app, revision: String(oldRevision) } }));
 
     const preload = join(home, 'capture-launch.cjs');
     const capturedPath = join(home, 'launch.json');
     writeFileSync(preload, [
       "const child = require('node:child_process');",
+      "const execFile = child.execFile;",
       "const fs = require('node:fs');",
       "const { EventEmitter } = require('node:events');",
       "const record = (kind, file, args, options) => fs.writeFileSync(process.env.CHVM_TEST_LAUNCH_JSON,",
       "  JSON.stringify({ kind, file, args, options }));",
       "const failure = process.env.CHVM_TEST_LAUNCH_FAIL === '1' ? new Error('controlled launch failure') : null;",
       "child.execFile = (file, args, options, callback) => {",
+      "  if (file === '/usr/libexec/PlistBuddy') return execFile(file, args, options, callback);",
       "  record('execFile', file, args, options); queueMicrotask(() => callback(failure));",
       "};",
       "child.spawn = (file, args, options) => {",
@@ -132,6 +152,17 @@ describe('chvm open (bundled CLI, offline)', () => {
       },
       timeout: 10_000,
     });
+    if (macArm) {
+      writeBundleEntry('Fixture');
+      const rejected = runLaunch();
+      if (rejected.error) throw rejected.error;
+      expect(rejected.status).toBe(1);
+      expect(rejected.stderr).toContain('does not name its managed Chromium executable');
+      expect(existsSync(capturedPath)).toBe(false);
+      expect(existsSync(join(spacedHome, 'profiles', version))).toBe(false);
+      writeBundleEntry('Chromium');
+    }
+
     const result = runLaunch();
     if (result.error) throw result.error;
     const profile = '--user-data-dir=' + join(spacedHome, 'profiles', version);
@@ -141,11 +172,11 @@ describe('chvm open (bundled CLI, offline)', () => {
     expect(launch).toEqual(macArm ? {
       kind: 'execFile',
       file: '/usr/bin/open',
-      args: ['-n', '-a', app, '--args', profile],
+      args: ['-n', '-a', realpathSync(app), '--args', profile],
       options: { shell: false },
     } : {
       kind: 'spawn',
-      file: executable,
+      file: realpathSync(executable),
       args: [profile],
       options: { detached: true, shell: false, stdio: 'ignore' },
     });

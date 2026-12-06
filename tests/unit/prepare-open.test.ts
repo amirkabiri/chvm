@@ -11,7 +11,7 @@ const stable = {
 } satisfies Version;
 const available = [stable, { ...stable, version: '91.0.4472.77', chromium_main_branch_position: null }];
 const path = join('isolated home', 'installs', 'Chromium.app');
-const target = { version: stable.version, path };
+const target = { version: stable.version, revision: '885287' };
 const entry = { path, revision: '885287', installedAt: '', size: 1 };
 
 describe('snapshot selection and preparation', () => {
@@ -73,7 +73,7 @@ describe('snapshot selection and preparation', () => {
     const install = jest.fn<(selector: string) => Promise<typeof target>>();
     await expect(prepareVersionToOpen(entry.revision, {
       [entry.revision]: entry,
-    }, read, install)).resolves.toEqual({ version: entry.revision, path });
+    }, read, install)).resolves.toEqual({ version: entry.revision, revision: entry.revision });
     expect(read).not.toHaveBeenCalled();
     expect(install).not.toHaveBeenCalled();
   });

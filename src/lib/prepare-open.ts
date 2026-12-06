@@ -1,34 +1,42 @@
 import { resolveVersion } from './mapping.js';
-import type { InstalledVersions } from './storage.js';
+import { parseLocatorReceipt } from './installed-executable.js';
 import type { Version } from '../manifest/shared/types.js';
 
-interface LaunchTarget {
+interface LaunchSelection {
   version: string;
-  path: string;
+  revision: string;
 }
 
 const revisionPattern = /^[1-9]\d*$/;
 const fullVersionPattern = /^\d+\.\d+\.\d+\.\d+$/;
 
+function isRegistry(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export async function prepareVersionToOpen(
   query: string,
-  installed: InstalledVersions,
+  installed: unknown,
   readAvailable: () => Promise<Version[]>,
-  install: (selector: string, options?: { exactRevision: true }) => Promise<LaunchTarget>
-): Promise<LaunchTarget> {
-  function existing(version: string): LaunchTarget | undefined {
-    if (!Object.hasOwn(installed, version)) return;
-    const path = installed[version]?.path;
-    if (typeof path !== 'string' || !path) {
-      throw new Error('The installed Chromium record has no browser path.');
-    }
-    return { version, path };
+  install: (selector: string, options?: { exactRevision: true }) => Promise<{ version: string }>
+): Promise<LaunchSelection> {
+  if (!isRegistry(installed)) throw new Error('Invalid installed Chromium registry.');
+  const records = installed;
+
+  function hasRevision(value: unknown, revision: string): boolean {
+    return isRegistry(value) && Object.hasOwn(value, 'revision') && value.revision === revision;
+  }
+
+  function existing(version: string): LaunchSelection | undefined {
+    if (!Object.hasOwn(records, version)) return;
+    const { revision } = parseLocatorReceipt(version, records[version]);
+    return { version, revision };
   }
 
   if (revisionPattern.test(query)) {
-    const matches = Object.keys(installed).filter(
-      label => installed[label]?.revision === query
-    );
+    const matches = Object.entries(records)
+      .filter(([, value]) => hasRevision(value, query))
+      .map(([label]) => label);
     if (matches.length > 1) {
       throw new Error('Multiple installations record this revision. Select an exact catalog version instead.');
     }
@@ -57,12 +65,13 @@ export async function prepareVersionToOpen(
   }
 
   const revision = String(position);
-  if (installed[selected.version]?.revision === revision) {
+  if (Object.hasOwn(records, selected.version) && hasRevision(records[selected.version], revision)) {
     const match = existing(selected.version);
     if (match) return match;
   }
 
   // The catalog can change when the installer acquires its lock. Never
   // reinterpret this revision as a partial selector or pass a mutable label.
-  return install(revision, { exactRevision: true });
+  const target = await install(revision, { exactRevision: true });
+  return { version: target.version, revision };
 }

@@ -39,7 +39,7 @@ function parseExactSelector(query: string): ExactSelector {
   throw new Error('Provide an exact installed Chromium revision or full four-part catalog version.');
 }
 
-function parseLocatorReceipt(label: string, record: unknown): LocatorReceipt {
+export function parseLocatorReceipt(label: string, record: unknown): LocatorReceipt {
   if (!isRecord(record) || typeof record.revision !== 'string' ||
     !isSnapshotRevision(record.revision) || typeof record.path !== 'string' ||
     !record.path || (!isCatalogVersion(label) && label !== record.revision)) {
@@ -89,6 +89,40 @@ export async function findInstalledExecutable(
   }
   const [[versionLabel, rawReceipt]] = matches;
   const receipt = parseLocatorReceipt(versionLabel, rawReceipt);
+  const { executablePath } = await locateSnapshotDirectory(receipt, home);
+  return {
+    schemaVersion: 1,
+    provider: snapshotProvider,
+    versionLabel,
+    revision: receipt.revision,
+    executablePath,
+  };
+}
+
+/** Resolve a previously selected label without reinterpreting it as an alias. */
+export async function findSelectedSnapshotLaunch(
+  selected: { version: string; revision: string },
+  installed: unknown,
+  home: string
+): Promise<{ directory: string; executablePath: string }> {
+  if (!isRecord(installed) || !Object.hasOwn(installed, selected.version)) {
+    throw new Error('The selected Chromium installation is no longer recorded.');
+  }
+  const receipt = parseLocatorReceipt(selected.version, installed[selected.version]);
+  if (receipt.revision !== selected.revision) {
+    throw new Error('The selected Chromium installation changed before launch.');
+  }
+  return locateSnapshotDirectory(receipt, home);
+}
+
+async function locateSnapshotDirectory(
+  receipt: LocatorReceipt,
+  home: string
+): Promise<{ directory: string; executablePath: string }> {
+  const mac = isMacOSArm();
+  if (!mac && !isWindows()) {
+    throw new Error('Managed Chromium snapshots support only macOS Apple Silicon and Windows x64.');
+  }
 
   const installsPath = resolve(home, 'installs');
   const installs = await realpath(installsPath).catch(() => {
@@ -118,13 +152,7 @@ export async function findInstalledExecutable(
         throw new Error('The installed Chromium executable path is not a file.');
       }
       await access(executablePath, constants.X_OK);
-      return {
-        schemaVersion: 1,
-        provider: snapshotProvider,
-        versionLabel,
-        revision: receipt.revision,
-        executablePath,
-      };
+      return { directory, executablePath };
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === 'ENOENT') continue;
