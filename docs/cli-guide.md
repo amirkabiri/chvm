@@ -69,7 +69,9 @@ npm ci --ignore-scripts
 npm run e2e:playwright
 ```
 
-In the example, Chrome `156.0.8078.80` uses a fallback and `158.0.8127.107` draws natively. Both produce the same pixel. When a real test passes on one build and fails on another, share a small public synthetic fixture and put both rows in **Minimal reproduction** in the [browser compatibility form](https://github.com/amirkabiri/chvm/issues/new?template=browser-compatibility.yml). Use the failing pin for the main version field.
+In the example, Chrome `156.0.8078.80` uses a fallback and `158.0.8127.107` draws natively. Both produce the same pixel.
+
+[Share your result or a blocker](https://github.com/amirkabiri/chvm/issues/new?template=browser-compatibility.yml). For the stock example, name it, include the two pins, and give one sentence with the expected and actual result. Choose **Successful repeat** for a later run, not the example's built-in replay. If your own synthetic test behaves differently across builds, put both rows in **Example or minimal reproduction** and use the blocked or different pin in the main version field.
 
 ```text
 chvm version / provider:
