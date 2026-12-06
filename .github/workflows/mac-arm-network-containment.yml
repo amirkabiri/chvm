@@ -1,0 +1,36 @@
+name: Apple Silicon inert network-denial probe
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/mac-arm-network-containment.yml'
+      - 'scripts/check-mac-no-network-inert.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  inert-probe:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - name: Test the stock no-network profile using only local inert processes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(id -u)" -ne 0
+          sw_vers
+          printf 'Runner image %s, Node %s\n' "${ImageVersion:-unreported}" "$(node -v)"
+          node scripts/check-mac-no-network-inert.mjs
