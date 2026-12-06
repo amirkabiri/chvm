@@ -87,17 +87,56 @@ case "$mode" in
     download "$registry/-/package/chvm/dist-tags" "$stage/dist-tags.json"
     jq -e --arg v "$version" '.latest == $v' "$stage/dist-tags.json" >/dev/null \
       || die 'Only reconcile when the fixed version is still the latest on npm.'
-    # Authenticated scan also catches an existing draft, which public REST does not expose.
-    gh api --paginate "repos/$repo/releases?per_page=100" | jq -es --arg tag "$tag" \
-      'length > 0 and all(.[]; type == "array") and all(.[][]; .tag_name != $tag)' >/dev/null || die 'A release or draft for this tag already exists.'
-    gh release create "$tag" --repo "$repo" --verify-tag --draft --title "$tag" --notes-file "$stage/notes.md"
-    gh release upload "$tag" --repo "$repo" "$stage/assets/cli.cjs" "$stage/assets/CHANGELOG.md" \
-      "$stage/assets/package.json" "$stage/assets/README.md"
-    url=$(gh release view "$tag" --repo "$repo" --json apiUrl --jq .apiUrl)
-    [[ "$url" =~ ^https://api\.github\.com/repos/amirkabiri/chvm/releases/[0-9]+$ ]] || die 'Unexpected draft API URL.'
-    gh api "${url#"$github/"}" >"$stage/draft.json"
-    jq -e --arg tag "$tag" '.draft == true and .tag_name == $tag and (.assets | length == 4)' \
-      "$stage/draft.json" >/dev/null || die 'Unexpected draft metadata.'
+    # Only resume a unique draft whose identity, notes, and existing assets match.
+    get_matches() {
+      gh api --paginate "repos/$repo/releases?per_page=100" | jq -esc --arg tag "$tag" '
+        if length > 0 and all(.[]; type == "array")
+        then [.[][] | select(.tag_name == $tag)]
+        else error("Unexpected GitHub release list")
+        end'
+    }
+    matches=$(get_matches)
+    if [[ $(jq -r length <<<"$matches") = 0 ]]; then
+      gh release create "$tag" --repo "$repo" --verify-tag --target "$tag_commit" --draft --title "$tag" --notes-file "$stage/notes.md"
+      matches=$(get_matches)
+    fi
+    id=$(jq -er 'if length == 1 and (.[0].id | type == "number") then .[0].id else empty end' <<<"$matches") \
+      || die 'Expected exactly one GitHub release draft for this tag.'
+    [[ "$id" =~ ^[1-9][0-9]*$ ]] || die 'Unexpected draft ID.'
+    draft_url="repos/$repo/releases/$id"
+
+    check_draft() {
+      gh api "$draft_url" >"$stage/draft.json"
+      jq -e --arg tag "$tag" --rawfile notes "$stage/notes.md" '
+        .draft == true and .prerelease == false and .tag_name == $tag and .name == $tag and
+        ((.body // "" | sub("\\n+$"; "")) == ($notes | sub("\\n+$"; ""))) and
+        (.assets | type == "array" and length <= 4)
+      ' "$stage/draft.json" >/dev/null || die 'Unexpected GitHub draft identity or notes.'
+    }
+
+    check_draft
+    verified_count=0
+    missing=()
+    for path in "${asset_paths[@]}"; do
+      name=${path##*/}
+      expected="sha256:$(sha256sum "$stage/assets/$name" | cut -d' ' -f1)"
+      count=$(jq --arg name "$name" '[.assets[] | select(.name == $name)] | length' "$stage/draft.json")
+      if [[ "$count" = 0 ]]; then
+        missing+=("$stage/assets/$name")
+      else
+        jq -e --arg name "$name" --arg digest "$expected" \
+          '[.assets[] | select(.name == $name and .digest == $digest and .state == "uploaded")] | length == 1' \
+          "$stage/draft.json" >/dev/null && [[ "$count" = 1 ]] || die "Refusing unexpected existing asset: $name."
+        verified_count=$((verified_count + 1))
+      fi
+    done
+    [[ "$(jq '.assets | length' "$stage/draft.json")" = "$verified_count" ]] || die 'Draft contains an unknown asset.'
+    if (( ${#missing[@]} > 0 )); then
+      gh release upload "$tag" --repo "$repo" "${missing[@]}"
+    fi
+
+    check_draft
+    [[ "$(jq '.assets | length' "$stage/draft.json")" = 4 ]] || die 'Expected all four verified assets.'
     for path in "${asset_paths[@]}"; do
       name=${path##*/}
       expected="sha256:$(sha256sum "$stage/assets/$name" | cut -d' ' -f1)"
@@ -105,7 +144,10 @@ case "$mode" in
         '[.assets[] | select(.name == $name and .digest == $digest and .state == "uploaded")] | length == 1' \
         "$stage/draft.json" >/dev/null || die "GitHub did not confirm expected uploaded bytes for $name."
     done
-    gh release edit "$tag" --repo "$repo" --draft=false --latest
+    check_remote_tag
+    gh api --method PATCH "$draft_url" -f tag_name="$tag" -F draft=false -f make_latest=true | \
+      jq -e --arg tag "$tag" --argjson id "$id" \
+        '.draft == false and .tag_name == $tag and .name == $tag and .id == $id' >/dev/null
     printf 'Published verified GitHub page for existing %s; npm was not written.\n' "$tag"
     ;;
   *) die 'Unknown recovery mode.' ;;
