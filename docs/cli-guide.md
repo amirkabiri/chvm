@@ -14,6 +14,8 @@ Revision `1465706` is labeled `138.0.7204.185` in the catalog. The binary report
 
 For a bare `chvm` command, run `npm install --global chvm`. Use `chvm ls --json` for your platform's catalog. The selector `latest` means the newest entry in that catalog, not the latest public Google Chrome release. A catalog entry alone does not prove the browser will run. Use old snapshots only with isolated profiles and local fixtures.
 
+On Apple Silicon, looking for builds older than the normal ARM64 catalog? See [what has been tested and what remains research](verified-browser-coverage.md#older-chromium-on-apple-silicon). The Intel Chromium 50 candidate is not an install option in chvm today.
+
 ### Try a fresh Chromium install
 
 With chvm 1.10.2 or newer, `install --no-cache` requires a fresh Chromium snapshot install. It refuses to replace an existing install. The Chrome for Testing and Firefox previews do not support this flag.
