@@ -52,3 +52,16 @@ jobs:
           tr -d '\r' < "$work/headers" | grep -iq '^x-goog-generation: 1620872122031953$'
           node --import tsx scripts/check-mac-arm-historical-archive.mts "$work/snapshot.zip"
           python3 scripts/stage-mac-arm-historical-archive.py "$work/snapshot.zip"
+
+      - name: Inspect pinned Intel Chromium 50 without running or translating it
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/chvm-intel-archive.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          curl --fail --silent --show-error --max-time 120 --max-filesize 87036631 \
+            --proto '=https' --header 'Accept-Encoding: identity' \
+            --dump-header "$work/headers" --output "$work/snapshot.zip" \
+            'https://storage.googleapis.com/download/storage/v1/b/chromium-browser-snapshots/o/Mac%2F378085%2Fchrome-mac.zip?alt=media&generation=1456541813557000'
+          tr -d '\r' < "$work/headers" | grep -iq '^x-goog-generation: 1456541813557000$'
+          node --import tsx scripts/check-mac-arm-historical-archive.mts "$work/snapshot.zip" intel50
