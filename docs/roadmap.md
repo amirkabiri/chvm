@@ -1,5 +1,13 @@
 # chvm engineering roadmap
 
+## Product direction evidence
+
+- [Who needs chvm and the adoption test](user-needs-and-growth.md)
+- [Practices from successful GitHub projects](github-project-benchmark.md)
+- [Browser tooling and competitor benchmark](competitor-benchmark.md)
+
+Prioritize reproducing one exact old/new browser difference locally and in CI before expanding providers or building another general browser installer.
+
 chvm helps frontend developers reproduce compatibility and performance issues in old browsers. Show clearly what can be downloaded, what has actually launched, and how to reproduce a result.
 
 ## Reliability first
@@ -24,7 +32,7 @@ Gate releases on deterministic checks and an installed tarball smoke test. Keep 
 
 ## Adoption
 
-Publish an old-browser performance debugging example, a support matrix backed by real tests, a contribution guide, and useful release notes. Measure legitimate npm downloads and GitHub interest; prioritize onboarding and install success over raw stars.
+Follow the [adoption roadmap](adoption-roadmap.md) for work order, activation and repeat-use targets, and stop rules. Prioritize reproducible install and test success over raw stars. Keep product experiments grounded in public or opt-in, sanitized evidence.
 
 ## Prioritized execution
 

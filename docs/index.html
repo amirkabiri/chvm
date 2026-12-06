@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Install exact browser builds side by side and reproduce frontend bugs locally or in CI.">
+  <meta name="color-scheme" content="dark light">
+  <title>chvm · Exact browser builds</title>
+  <link rel="stylesheet" href="./assets/site.css">
+  <script src="./assets/site-copy.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="shell site-header">
+    <a class="brand" href="./" aria-label="chvm home"><span aria-hidden="true">[&gt;]</span> chvm</a>
+    <nav aria-label="Main navigation">
+      <a href="#getting-started">Getting started</a>
+      <a href="#reference">Reference</a>
+      <a href="https://github.com/amirkabiri/chvm">GitHub</a>
+    </nav>
+  </header>
+  <main id="main" class="shell">
+    <section class="intro" aria-labelledby="intro-title">
+      <p class="eyebrow">BROWSER VERSION MANAGER</p>
+      <h1 id="intro-title">Same page.<br>Exact browser.</h1>
+      <p class="lead">Install exact browser builds side by side. Reproduce frontend bugs locally or in CI without replacing your everyday browser.</p>
+      <a class="cta" href="#getting-started">Get started</a>
+    </section>
+
+    <figure class="comparison">
+      <img src="./assets/color-mix-comparison.svg" width="820" height="260" alt="Chromium 108 ignores color-mix without a fallback; Chromium 138 renders the mixed color with or without a fallback.">
+      <figcaption>One CSS fixture, two measured results. <a href="https://github.com/amirkabiri/chvm/blob/main/docs/compatibility-color-mix.md">Reproduce this comparison</a>.</figcaption>
+    </figure>
+
+    <section id="getting-started" class="section" aria-labelledby="start-title">
+      <p class="eyebrow">QUICK START</p>
+      <h2 id="start-title">Getting started</h2>
+      <div class="cards">
+        <article class="card">
+          <p class="platform">Apple Silicon macOS · Windows x64</p>
+          <h3>Try a Chromium snapshot</h3>
+          <p>With Node.js 20 or later, download and locate revision <code>1465706</code>.</p>
+          <div class="snippet">
+            <button class="copy" type="button" data-copy="desktop-code" aria-label="Copy desktop commands" hidden>Copy</button>
+            <pre tabindex="0"><code id="desktop-code">npx --yes chvm@1.5.0 update
+npx --yes chvm@1.5.0 install 1465706
+npx --yes chvm@1.5.0 which 1465706</code></pre>
+            <span class="copy-result" role="status"></span>
+          </div>
+        </article>
+        <article class="card" id="ci-quick-start">
+          <p class="platform">Ubuntu 22.04 x64</p>
+          <h3>Compare Chrome in CI</h3>
+          <p>On a non-root host with Node.js 22.22.0, <a href="./assets/chvm-example-1.8.0.zip" download>download the tested example (ZIP)</a>. Extract it, then run these commands in the <code>chvm-example</code> folder.</p>
+          <div class="snippet">
+            <button class="copy" type="button" data-copy="ci-code" aria-label="Copy CI commands" hidden>Copy</button>
+            <pre tabindex="0"><code id="ci-code">npm ci --ignore-scripts
+npm run e2e:playwright</code></pre>
+            <span class="copy-result" role="status"></span>
+          </div>
+          <p class="note">chvm 1.8.0 compares Chrome 156 and 158. The first run downloads about 409 MB of Chrome archives, plus dependencies. This was verified on the GitHub Actions Ubuntu 22.04 x64 runner. A minimal Ubuntu installation may need <a href="https://playwright.dev/docs/browsers#install-system-dependencies">Chromium system libraries</a>.</p>
+          <p class="note">Prefer Cypress? Run <code>npm run e2e:cypress</code> instead. It downloads the Cypress runner and may need <a href="https://docs.cypress.io/app/get-started/install-cypress#Linux-Prerequisites">additional system libraries</a>.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="reference" class="section" aria-labelledby="reference-title">
+      <p class="eyebrow">DOCS</p>
+      <h2 id="reference-title">Reference</h2>
+      <dl class="docs">
+        <div><dt><code>chvm install &lt;version&gt;</code></dt><dd>Install a browser build supported by its provider.</dd></div>
+        <div><dt><code>chvm which &lt;version&gt;</code></dt><dd>Print the exact installed executable path for your test runner.</dd></div>
+        <div><dt><code>chvm --help</code></dt><dd>See all commands for the chvm version you installed.</dd></div>
+      </dl>
+      <p class="reference-links"><a href="https://github.com/amirkabiri/chvm/blob/main/docs/verified-browser-coverage.md">Verified browsers and platforms</a><a href="https://github.com/amirkabiri/chvm/blob/main/docs/cli-guide.md">CLI and proxy guide</a><a href="https://github.com/amirkabiri/chvm/releases">Release notes</a></p>
+      <p class="note">Use historical browsers for controlled tests, not everyday browsing.</p>
+    </section>
+  </main>
+  <footer class="shell site-footer">
+    <span>chvm · MIT</span><a href="https://github.com/amirkabiri/chvm/issues/new?template=browser-compatibility.yml">Report a compatibility issue</a>
+  </footer>
+</body>
+</html>

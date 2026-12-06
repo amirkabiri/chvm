@@ -1,12 +1,12 @@
 # Type safety design for chvm
 
-**Decision:** keep TypeScript, Node and npm for the next delivery milestones. The first source change is in review; no language migration is planned. **Audit base:** `0b3fcc9ab2222d43ce6426cf507fd2d708fdb1e4`.
+**Decision:** keep TypeScript, Node and npm for the next delivery milestones. The first source change has merged; no language migration is planned. **Audit base:** `0b3fcc9ab2222d43ce6426cf507fd2d708fdb1e4`.
 
 ## Decision and rationale
 
 Which language and architecture best prevent chvm from confusing a version with a revision, a listed artifact with a verified install, or an artifact target with a host that can run it? The [project roadmap](roadmap.md) treats TypeScript as the delivery baseline. This document tests that choice against the safety properties chvm actually needs; it does not assume the language is settled.
 
-**Why stay:** the checked TypeScript and Rust domain probes caught the closed-dispatch omissions; Go required additional guards. Go matched the tested native file-resolution contract, while the Rust prototype differed in two cases. Both standalone prototypes started faster in a scoped Linux experiment, but that is not an equivalent release comparison or a demonstrated user-facing bottleneck. Keep the current npm delivery and ship narrow boundary improvements first. [The first `which` refactor](https://github.com/amirkabiri/chvm/pull/91) validates raw selected receipts and preserves selectors, file format, writers and CLI output. It does not change duplicate-member decoding. Reopen the language choice only for an identified safety invariant the current stack cannot enforce reasonably, or a measured startup/distribution budget it cannot meet.
+**Why stay:** the checked TypeScript and Rust domain probes caught the closed-dispatch omissions; Go required additional guards. Go matched the tested native file-resolution contract, while the Rust prototype differed in two cases. Both standalone prototypes started faster in a scoped Linux experiment, but that is not an equivalent release comparison or a demonstrated user-facing bottleneck. Keep the current npm delivery and ship narrow boundary improvements first. [The merged `which` refactor](https://github.com/amirkabiri/chvm/pull/91) validates raw selected receipts and preserves selectors, file format, writers and CLI output. It does not change duplicate-member decoding. Reopen the language choice only for an identified safety invariant the current stack cannot enforce reasonably, or a measured startup/distribution budget it cannot meet.
 
 ## What happens today
 

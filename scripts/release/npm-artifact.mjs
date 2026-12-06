@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { verifyConditions as verifyNpm } from '@semantic-release/npm';
+import { prepareStagedRelease } from './staged-release.mjs';
 
 const exec = promisify(execFile);
 const registry = 'https://registry.npmjs.org/';
@@ -83,10 +84,14 @@ export async function verifyConditions(_, context) {
   await verifyNpm({ npmPublish: true }, context);
 }
 
-export async function prepare(_, { cwd, env, nextRelease, logger }) {
-  const artifact = await prepareArtifact(cwd, nextRelease.version, env);
-  artifacts.set(nextRelease.version, artifact);
-  logger.log('Verified candidate %s (%s)', nextRelease.version, artifact.integrity);
+export async function prepare(_, { cwd, env, lastRelease, nextRelease, logger }) {
+  const { path, version, integrity, assets } = prepareStagedRelease({ cwd, env, lastRelease, nextRelease });
+  await mkdir(join(cwd, 'dist'), { recursive: true });
+  // The other GitHub assets were verified against their prepared checkout bytes.
+  // The executable is restored from the already-tested tarball, never rebuilt.
+  await writeFile(join(cwd, 'dist', 'cli.cjs'), assets.get('dist/cli.cjs'), { flag: 'wx' });
+  artifacts.set(nextRelease.version, { path, version, integrity });
+  logger.log('Accepted same-run release candidate %s (%s)', version, integrity);
 }
 
 export async function publish(_, { cwd, env, nextRelease, logger }) {
@@ -146,6 +151,5 @@ export async function publish(_, { cwd, env, nextRelease, logger }) {
     return { name: 'npm package', url: `https://www.npmjs.com/package/chvm/v/${nextRelease.version}` };
   } finally {
     artifacts.delete(nextRelease.version);
-    await rm(artifact.directory, { recursive: true, force: true });
   }
 }

@@ -62,6 +62,7 @@ async function withLocalBrowser(debugFlag, exercise) {
 
 module.exports = defineConfig({
   chromeWebSecurity: true,
+  expose: { expectedVersion: process.env.LAB_CHROME_VERSION, expectedCanvasMode: process.env.LAB_CANVAS_MODE },
   video: false,
   screenshotOnRunFailure: false,
   e2e: {

@@ -8,6 +8,7 @@ on:
     paths:
       - '.github/workflows/cli-checks.yml'
       - '.github/workflows/release.yml'
+      - '.github/workflows/release-shadow.yml'
       - '.releaserc.json'
       - 'scripts/release/**'
 
@@ -18,6 +19,85 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/cli-checks.yml
+
+  stage:
+    name: Read-only exact release staging
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-shadow.yml
+
+  handoff-rehearsal:
+    name: Verify the same-run publisher handoff without writes
+    needs: stage
+    if: always() && needs.stage.result != 'skipped'
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      STAGE_RESULT: ${{ needs.stage.result }}
+      OUTCOME: ${{ needs.stage.outputs.outcome }}
+      VERSION: ${{ needs.stage.outputs.version }}
+      INTEGRITY: ${{ needs.stage.outputs.integrity }}
+      ARTIFACT_ID: ${{ needs.stage.outputs.artifact_id }}
+      SOURCE_SHA: ${{ github.sha }}
+      EVENT_NAME: ${{ github.event_name }}
+    steps:
+      - name: Reject incomplete staging metadata before download
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$STAGE_RESULT" = success
+          case "$OUTCOME" in
+            none)
+              test "$EVENT_NAME" = push
+              test -z "$VERSION$INTEGRITY$ARTIFACT_ID"
+              echo 'No release candidate; verified an empty handoff.'
+              ;;
+            candidate)
+              [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+              [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+              [[ "$INTEGRITY" =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]]
+              ;;
+            *) echo 'Missing or unexpected staging outcome' >&2; exit 1 ;;
+          esac
+      - uses: actions/setup-node@v4
+        if: env.OUTCOME == 'candidate'
+        with:
+          node-version: '22'
+      - run: npm install --global npm@11.6.2
+        if: env.OUTCOME == 'candidate'
+      - uses: actions/download-artifact@v4
+        if: env.OUTCOME == 'candidate'
+        with:
+          artifact-ids: ${{ needs.stage.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/publication-handoff
+      - name: Rehearse npm on the exact tarball and check the transfer metadata
+        if: env.OUTCOME == 'candidate'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/publication-handoff"
+          test "$(jq -er .version descriptor.json)" = "$VERSION"
+          test "$(jq -er .integrity descriptor.json)" = "$INTEGRITY"
+          test "$(jq -er .kind plan-outcome.json)" = candidate
+          candidate_source="$(jq -er .sourceSha descriptor.json)"
+          if [[ "$EVENT_NAME" == 'push' ]]; then test "$candidate_source" = "$SOURCE_SHA"; fi
+          test "$(jq -er .sourceSha plan-outcome.json)" = "$candidate_source"
+          jq -e --slurpfile descriptor descriptor.json '
+            .schemaVersion == 1 and
+            (.stableTagsHash | test("^[0-9a-f]{64}$")) and
+            .sourceSha == $descriptor[0].sourceSha and
+            .lastTag == $descriptor[0].lastTag and
+            .lastTagSha == $descriptor[0].lastTagSha and
+            .tag == $descriptor[0].tag
+          ' release-freshness.json >/dev/null
+          test "sha512-$(openssl dgst -sha512 -binary release-candidate.tgz | openssl base64 -A)" = "$INTEGRITY"
+          npm publish "$PWD/release-candidate.tgz" --dry-run --offline --ignore-scripts --json --tag rehearsal > npm-result.json
+          jq -e --arg version "$VERSION" --arg integrity "$INTEGRITY" \
+            '.name == "chvm" and .version == $version and .integrity == $integrity' npm-result.json >/dev/null
+          echo "Read-only publisher rehearsal accepted staged artifact $ARTIFACT_ID."
 
   rehearsal:
     name: Rehearse versioned npm artifact
@@ -46,8 +126,14 @@ jobs:
 
   release:
     name: Release
-    needs: cli-checks
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [cli-checks, stage, handoff-rehearsal]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.stage.outputs.outcome == 'candidate'
+    concurrency:
+      group: chvm-main-privileged-publisher
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: write
       issues: write
@@ -81,7 +167,18 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Release
+      - name: Download the archive accepted in this run
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.stage.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/staged-release-to-publish
+
+      - name: Release only the tested archive
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: pnpm exec semantic-release
+          CHVM_STAGED_DIRECTORY: ${{ runner.temp }}/staged-release-to-publish
+          CHVM_STAGED_VERSION: ${{ needs.stage.outputs.version }}
+          CHVM_STAGED_INTEGRITY: ${{ needs.stage.outputs.integrity }}
+          CHVM_STAGED_SOURCE: ${{ github.sha }}
+        run: node scripts/release/run-staged-release.mjs

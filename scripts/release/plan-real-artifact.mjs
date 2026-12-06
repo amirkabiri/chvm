@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import {
-  chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+  appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,7 +10,12 @@ import { pathToFileURL } from 'node:url';
 import semanticRelease from 'semantic-release';
 import { prepare as prepareChangelog } from '@semantic-release/changelog';
 import { prepare as prepareNpm } from '@semantic-release/npm';
-import { prepareArtifact } from './npm-artifact.mjs';
+import { prepareArtifact, integrityFor } from './npm-artifact.mjs';
+import { captureReleaseFreshness, readReleaseRefs } from './release-freshness.mjs';
+import { pinNotesDate, prepareStagedRelease } from './staged-release.mjs';
+import {
+  acceptPreparedCandidate, describePreparedContext, materializeCandidateAssets,
+} from './accept-prepared-candidate.mjs';
 
 const canonical = 'https://github.com/amirkabiri/chvm.git';
 const expected = [
@@ -47,8 +51,6 @@ const git = (args, cwd, options = env) => {
   if (result.status !== 0) throw new Error('Local Git mirror command failed: ' + result.stderr);
   return result.stdout.trim();
 };
-const hash = input => createHash('sha256').update(input).digest('hex');
-const hashFile = path => hash(readFileSync(path));
 function seal(path, restore = false) {
   if (restore) chmodSync(path, 0o755);
   for (const entry of readdirSync(path, { withFileTypes: true })) {
@@ -98,19 +100,19 @@ try {
     GIT_CONFIG_KEY_0: 'url.' + pathToFileURL(mirror).href + '.insteadOf',
     GIT_CONFIG_VALUE_0: canonical,
   };
-  const date = new Date(git(['show', '-s', '--format=%cI', 'HEAD'], work)).toISOString().slice(0, 10);
-  notes[1].writerOpts = {
-    ...notes[1].writerOpts,
-    finalizeContext: context => ({ ...context, date }),
-  };
+  const datedNotes = pinNotesDate(notes, work, localOnly);
   // semantic-release does Git push checks even in dry-run. Its only allowed
   // transport resolves the real URL to the sealed local mirror, not GitHub.
   const result = await semanticRelease({
-    ci: false, dryRun: true, repositoryUrl: canonical, plugins: [analyzer, notes],
+    ci: false, dryRun: true, repositoryUrl: canonical, plugins: [analyzer, datedNotes],
   }, { cwd: work, env: localOnly });
   assert.equal(git(['--git-dir=' + mirror, 'show-ref'], scratch), before);
   assert.equal(git(['rev-parse', 'HEAD'], source), sourceSha);
+  let outcome;
+  let prepareRehearsal;
   if (!result) {
+    mkdirSync(output);
+    outcome = { schemaVersion: 1, kind: 'none', sourceSha };
     console.log('Shadow plan has no release candidate.');
   } else {
     const { lastRelease, nextRelease } = result;
@@ -126,18 +128,69 @@ try {
     mkdirSync(output);
     copyFileSync(artifact.path, join(output, 'release-candidate.tgz'));
     const descriptor = {
-      sourceSha, notesDate: date, lastTag: lastRelease.gitTag, lastTagSha: lastRelease.gitHead,
-      version: nextRelease.version, tag: nextRelease.gitTag, notesHash: hash(nextRelease.notes),
-      packageHash: hashFile(join(work, 'package.json')),
-      changelogHash: hashFile(join(work, 'CHANGELOG.md')),
-      policyHash: hashFile(policyPath),
+      ...describePreparedContext(work, lastRelease, nextRelease),
       integrity: artifact.integrity,
     };
+    const candidate = {
+      cwd: work, lastRelease, nextRelease, descriptor,
+      expectedIntegrity: artifact.integrity,
+      tarball: join(output, 'release-candidate.tgz'),
+    };
+    const assets = acceptPreparedCandidate(candidate);
+    const stagedAssets = join(scratch, 'staged-assets', 'package');
+    mkdirSync(join(scratch, 'staged-assets'));
+    materializeCandidateAssets(stagedAssets, assets);
+    assert.deepEqual(readFileSync(join(stagedAssets, 'dist', 'cli.cjs')),
+      readFileSync(join(work, 'dist', 'cli.cjs')));
+    for (const key of ['sourceSha', 'lastTagSha', 'notesHash', 'readmeHash', 'policyHash']) {
+      assert.throws(() => acceptPreparedCandidate({
+        ...candidate, descriptor: { ...descriptor, [key]: '0'.repeat(40) },
+      }), /descriptor does not match/);
+    }
+    assert.throws(() => acceptPreparedCandidate({
+      ...candidate, nextRelease: { ...nextRelease, notes: nextRelease.notes + '\\nchanged' },
+    }), /descriptor does not match/);
+    const changedBytes = join(scratch, 'changed-bytes.tgz');
+    copyFileSync(candidate.tarball, changedBytes);
+    appendFileSync(changedBytes, 'changed');
+    assert.throws(() => acceptPreparedCandidate({
+      ...candidate, tarball: changedBytes,
+    }), /archive integrity mismatch/);
+    appendFileSync(join(stagedAssets, 'README.md'), '\\nchanged');
+    const changedReadme = join(scratch, 'changed-readme.tgz');
+    const repack = spawnSync('tar', ['-czf', changedReadme, '-C', join(scratch, 'staged-assets'),
+      'package/README.md', 'package/CHANGELOG.md', 'package/package.json', 'package/dist/cli.cjs'],
+    { env, timeout: 15_000, encoding: 'utf8' });
+    assert.equal(repack.status, 0, repack.stderr);
+    const changedReadmeIntegrity = await integrityFor(changedReadme);
+    assert.throws(() => acceptPreparedCandidate({
+      ...candidate, tarball: changedReadme, expectedIntegrity: changedReadmeIntegrity,
+      descriptor: { ...descriptor, integrity: changedReadmeIntegrity },
+    }), /README.md in archive does not match/);
+    console.log('Pre-tag rehearsal accepted the prepared archive and rejected stale descriptors, changed notes, changed bytes and a different packaged README.');
+    const refs = captureReleaseFreshness(readReleaseRefs(work, mirror, localOnly), descriptor);
+    writeFileSync(join(output, 'release-freshness.json'), JSON.stringify(refs, null, 2) + '\n');
     writeFileSync(join(output, 'descriptor.json'), JSON.stringify(descriptor, null, 2) + '\n');
+    outcome = { schemaVersion: 1, kind: 'candidate', sourceSha };
+    prepareRehearsal = { cwd: work, remote: mirror, lastRelease, nextRelease, env: {
+      ...localOnly, CHVM_STAGED_DIRECTORY: output, CHVM_STAGED_INTEGRITY: artifact.integrity,
+      CHVM_STAGED_VERSION: nextRelease.version, CHVM_STAGED_SOURCE: sourceSha,
+    } };
     console.log('Shadow plan produced ' + descriptor.version + ' and ' + descriptor.integrity);
   }
   assert.equal(git(['--git-dir=' + mirror, 'show-ref'], scratch), before);
   assert.equal(git(['status', '--porcelain'], source), '');
+  writeFileSync(join(output, 'plan-outcome.json'), JSON.stringify(outcome, null, 2) + '\n', { flag: 'wx' });
+  if (prepareRehearsal) {
+    const ready = prepareStagedRelease(prepareRehearsal);
+    assert.equal(ready.path, join(output, 'release-candidate.tgz'));
+    assert.deepEqual(ready.assets.get('dist/cli.cjs'), readFileSync(join(work, 'dist', 'cli.cjs')));
+    assert.throws(() => prepareStagedRelease({ ...prepareRehearsal, env: {
+      ...prepareRehearsal.env, CHVM_STAGED_SOURCE: '0'.repeat(40),
+    } }), /Writer checkout differs/);
+    assert.equal(git(['--git-dir=' + mirror, 'show-ref'], scratch), before);
+    console.log('The live prepare adapter accepted the staged file without any rebuild or ref writes.');
+  }
   console.log('Source checkout and local mirror refs unchanged; no tags or network writes.');
 } finally {
   if (artifact) rmSync(artifact.directory, { recursive: true, force: true });

@@ -2,7 +2,7 @@ import { Command } from 'commander';
 import { findInstalledExecutable, snapshotProvider } from '../lib/installed-executable.js';
 import { chromeForTestingProvider, findChromeForTesting } from '../lib/chrome-for-testing.js';
 import { firefoxMozillaProvider, findFirefoxMozilla } from '../lib/firefox-mozilla.js';
-import { getChvmHome, readInstalledVersions } from '../lib/storage.js';
+import { getChvmHome, readInstalledRegistry } from '../lib/storage.js';
 
 interface WhichOptions {
   json?: boolean;
@@ -31,7 +31,7 @@ export function registerWhichCommand(program: Command): void {
         if (options.provider !== snapshotProvider) {
           throw new Error('Unsupported provider. Use chromium-snapshot, chrome-for-testing, or firefox-mozilla.');
         }
-        const installed = await readInstalledVersions(home).catch(() => {
+        const installed = await readInstalledRegistry(home).catch(() => {
           throw new Error('Could not read the installed Chromium registry.');
         });
         const result = await findInstalledExecutable(version, installed, home);

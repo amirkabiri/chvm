@@ -19,6 +19,10 @@ test('pinned chvm Chrome renders and handles a loopback interaction', async ({ b
   await button.click();
   await expect(page.locator('#status')).toHaveText('Loopback interaction passed');
 
+  await expect.poll(() => page.evaluate(() => window.canvasObservation)).toEqual({
+    mode: process.env.LAB_CANVAS_MODE, pixel: [32, 160, 96, 255],
+  });
+
   const hints = await page.evaluate(() => navigator.userAgentData.getHighEntropyValues(
     ['architecture', 'bitness', 'fullVersionList']
   ));

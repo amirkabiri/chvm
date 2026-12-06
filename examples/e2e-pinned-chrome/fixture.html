@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Local runner pairing fixture</title>
+<style>button { box-sizing: border-box; width:137px; }</style>
+<button type="button">Run check</button><output id="status">Idle</output>
+<canvas id="canvas" content="drawable" width="64" height="64"><div id="tile" drawable style="width:24px;height:24px;background:rgb(32,160,96)"></div></canvas>
+<script>
+document.querySelector('button').addEventListener('click', async () => {
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+  const supported = canvas.content === 'drawable' && typeof ctx.drawElementImage === 'function';
+  for (let attempt = 0; attempt < 60; attempt++) {
+    await new Promise(requestAnimationFrame);
+    if (supported) {
+      try { ctx.drawElementImage(document.getElementById('tile'), 0, 0); }
+      catch (error) { if (attempt === 59) throw error; continue; }
+    } else {
+      ctx.fillStyle = 'rgb(32,160,96)';
+      ctx.fillRect(0, 0, 24, 24);
+    }
+    const pixel = [...ctx.getImageData(8,8,1,1).data];
+    if (pixel[3] === 0) continue;
+    window.canvasObservation = { mode: supported ? 'drawable' : 'fallback', pixel };
+    break;
+  }
+  if (!window.canvasObservation) throw new Error('Canvas pixel never rendered');
+  const response = await fetch('/result', { method: 'POST' });
+  document.querySelector('output').textContent = await response.text();
+});
+</script>

@@ -20,7 +20,7 @@ jobs:
     if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-22.04
     name: Playwright Test and Cypress from npm on Ubuntu x64
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,7 +43,7 @@ jobs:
         working-directory: ${{ env.CONSUMER_DIR }}
         shell: bash
         run: npm ci --ignore-scripts --no-audit --no-fund --cache "$CONSUMER_DIR/npm-cache" --registry=https://registry.npmjs.org/
-      - name: Run both real CLIs with Chrome located by published chvm
+      - name: Compare and replay both Chrome builds through the published npm release
         working-directory: ${{ env.CONSUMER_DIR }}
         shell: bash
         run: npm run e2e

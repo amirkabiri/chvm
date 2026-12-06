@@ -1,0 +1,63 @@
+name: Browser compatibility report
+description: Share a reproducible issue with one exact browser build.
+title: "[Compatibility]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Enter only the fields requested below. Do not paste raw chvm output or logs, absolute paths, usernames, proxy settings, tokens, private URLs, or browser profiles. Use a small synthetic fixture with no private content.
+  - type: input
+    id: chvm-version
+    attributes:
+      label: chvm version
+      placeholder: "1.7.2"
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Browser provider
+      options:
+        - Chromium snapshot
+        - Chrome for Testing
+        - Firefox Mozilla
+        - System Edge or Safari (detection only)
+        - Not sure or another provider
+    validations:
+      required: true
+  - type: input
+    id: requested-pin
+    attributes:
+      label: Requested version or Chromium revision
+      description: Enter only the exact value you requested, or N/A for system-browser detection.
+      placeholder: "1048383"
+    validations:
+      required: true
+  - type: input
+    id: running-version
+    attributes:
+      label: Version reported by the running browser
+      description: If it launched, enter the version it reported. A catalog label is not a running version.
+      placeholder: "108.0.5306.0"
+  - type: input
+    id: host
+    attributes:
+      label: Host OS version and architecture
+      description: Indicate native or emulated if known. No machine name or local path.
+      placeholder: "Windows 11 x64, native"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Minimal reproduction
+      description: Give the steps and, if useful, a link to a public synthetic fixture. Use placeholders for local paths.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and observed behavior
+      description: Include the stage that failed (install, locate, launch, or render) and a short sanitized error if relevant.
+    validations:
+      required: true

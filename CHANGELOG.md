@@ -1,3 +1,23 @@
+## [1.8.0](https://github.com/amirkabiri/chvm/compare/v1.7.3...v1.8.0) (2026-12-05)
+
+### ✨ Features
+
+* manage two exact Chrome for Testing builds side by side ([#82](https://github.com/amirkabiri/chvm/issues/82)) ([7e0ea40](https://github.com/amirkabiri/chvm/commit/7e0ea4047892981ee7ef9f8a02271a8e18121ebe))
+
+## [1.7.3](https://github.com/amirkabiri/chvm/compare/v1.7.2...v1.7.3) (2026-12-05)
+
+### 📚 Documentation
+
+* guide users to a verified first browser reproduction ([#78](https://github.com/amirkabiri/chvm/issues/78)) ([5ce37d7](https://github.com/amirkabiri/chvm/commit/5ce37d78b39d8ace2697c244798b2d15ee833548))
+
+### 👷 CI/CD
+
+* publish only the verified same-run npm archive ([#76](https://github.com/amirkabiri/chvm/issues/76)) ([f8618bb](https://github.com/amirkabiri/chvm/commit/f8618bb75d0f86698c043dae0a2a3d08694bc6d9))
+* rehearse pre-tag acceptance of the exact release archive ([#72](https://github.com/amirkabiri/chvm/issues/72)) ([fe108c7](https://github.com/amirkabiri/chvm/commit/fe108c7adaba0494a01b4f2ccc2075039561b515))
+* rehearse rejecting candidates that become stale before publication ([#74](https://github.com/amirkabiri/chvm/issues/74)) ([c34f4cd](https://github.com/amirkabiri/chvm/commit/c34f4cd981b23f64e4cc6bc48471b35ea4a0cfa2))
+* rehearse the exact same-run release handoff ([#75](https://github.com/amirkabiri/chvm/issues/75)) ([d4bb22c](https://github.com/amirkabiri/chvm/commit/d4bb22c8fa167bff68b5ab2d4ee7a65f7aa2f807))
+* stage an exact release candidate from main without publishing ([#73](https://github.com/amirkabiri/chvm/issues/73)) ([6521e59](https://github.com/amirkabiri/chvm/commit/6521e59e29dec522f56ff307a2470fda96f87aff))
+
 ## [1.7.2](https://github.com/amirkabiri/chvm/compare/v1.7.1...v1.7.2) (2026-12-05)
 
 ### 📚 Documentation

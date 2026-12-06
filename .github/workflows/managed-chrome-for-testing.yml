@@ -23,7 +23,7 @@ jobs:
     if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
     name: Packed CLI and two runners on Linux x64
     runs-on: ubuntu-22.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,15 +56,19 @@ jobs:
             --no-package-lock --prefix "$lab/consumer" "${packages[0]}"
           export CHVM_HOME="$lab/home with spaces"
           chvm="$lab/consumer/node_modules/.bin/chvm"
-          version=158.0.8127.107
-          "$chvm" install "$version" --provider chrome-for-testing
-          browser="$("$chvm" which "$version" --provider chrome-for-testing)"
-          test "$browser" = "$CHVM_HOME/providers/chrome-for-testing/linux64/$version/chrome-linux64/chrome"
+          for version in 156.0.8078.80 158.0.8127.107; do
+            started="$(date +%s%3N)"
+            "$chvm" install "$version" --provider chrome-for-testing
+            browser="$("$chvm" which "$version" --provider chrome-for-testing)"
+            test "$browser" = "$CHVM_HOME/providers/chrome-for-testing/linux64/$version/chrome-linux64/chrome"
+            printf '%s\n' "$browser" > "$lab/browser-$version"
+            "$chvm" which "$version" --provider chrome-for-testing --json
+            echo "Cold chvm install and locator: $version $(( $(date +%s%3N) - started ))ms"
+          done
           test ! -e "$CHVM_HOME/installed.json"
           test ! -e "$CHVM_HOME/available.json"
           test ! -e "$CHVM_HOME/installs"
-          "$chvm" which "$version" --provider chrome-for-testing --json
-          echo "LAB_CHROME=$browser" >> "$GITHUB_ENV"
+          echo "CHVM_HOME=$CHVM_HOME" >> "$GITHUB_ENV"
       - name: Install isolated pinned runner dependencies
         id: runner
         shell: bash
@@ -72,22 +76,57 @@ jobs:
           set -euo pipefail
           cd "$LAB_DIR/runner"
           npm ci --ignore-scripts --no-audit --no-fund
-      - name: Playwright renders and interacts with the managed Chrome
+      - name: Repeat install and which without network requests
+        if: steps.managed.outcome == 'success' && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          preload="$(mktemp "${RUNNER_TEMP}/chvm-deny-fetch.XXXXXXXX.cjs")"
+          cat > "$preload" <<'JS'
+          globalThis.fetch = () => { throw Error('Unexpected external fetch during installed Chrome replay'); };
+          JS
+          # With proxy env cleared, current chvm transport uses the guarded global fetch.
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
+          node_replay=(node --require "$preload" "$LAB_DIR/consumer/node_modules/chvm/dist/cli.cjs")
+          for version in 156.0.8078.80 158.0.8127.107; do
+            started="$(date +%s%3N)"
+            "${node_replay[@]}" install "$version" --provider chrome-for-testing
+            browser="$("${node_replay[@]}" which "$version" --provider chrome-for-testing)"
+            test "$browser" = "$CHVM_HOME/providers/chrome-for-testing/linux64/$version/chrome-linux64/chrome"
+            echo "Warm chvm install and locator: $version $(( $(date +%s%3N) - started ))ms (external fetch denied)"
+          done
+      - name: Playwright renders and replays both managed Chrome builds
         if: steps.runner.outcome == 'success' && !cancelled()
         shell: bash
         run: |
+          set -euo pipefail
           cd "$LAB_DIR/runner"
-          node run.mjs playwright
-      - name: Cypress renders and interacts with the managed Chrome
+          result=0
+          for phase in first replay; do
+            for version in 156.0.8078.80 158.0.8127.107; do
+              echo "Playwright $phase: $version"
+              LAB_CHROME="$(cat "$LAB_DIR/browser-$version")" \
+                LAB_CHROME_VERSION="$version" node run.mjs playwright || result=1
+            done
+          done
+          exit "$result"
+      - name: Cypress renders and replays both managed Chrome builds
         if: steps.runner.outcome == 'success' && !cancelled()
         shell: bash
         run: |
+          set -euo pipefail
           cd "$LAB_DIR/runner"
-          export XDG_CONFIG_HOME="$LAB_DIR/xdg-config" XDG_CACHE_HOME="$LAB_DIR/xdg-cache"
           export CYPRESS_CACHE_FOLDER="$LAB_DIR/cypress-cache"
-          mkdir "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
           node node_modules/cypress/bin/cypress install
-          node run.mjs cypress
+          result=0
+          for phase in first replay; do
+            for version in 156.0.8078.80 158.0.8127.107; do
+              echo "Cypress $phase: $version"
+              LAB_CHROME="$(cat "$LAB_DIR/browser-$version")" \
+                LAB_CHROME_VERSION="$version" node run.mjs cypress || result=1
+            done
+          done
+          exit "$result"
       - name: Remove the disposable browser and test profiles
         if: always() && env.LAB_DIR != ''
         shell: bash
