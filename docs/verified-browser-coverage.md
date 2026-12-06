@@ -14,6 +14,8 @@ This table records observed results, not every browser or catalog entry. An offi
 
 The Firefox WebDriver canary used fresh profiles in a loopback-only network namespace on hosted Ubuntu 22.04 image `20261129.378.1` and Ubuntu 24.04 image `20261129.29.1`. On each, one observed managed Firefox web-content process ran in seccomp mode 2 with one extra filter versus the harness and `NoNewPrivs=1`. Ubuntu 24.04 also logged an internal namespace denial (`EPERM`). This is evidence for the exact fixture and versions above, not equivalent isolation, general Firefox support, or a Firefox test with Cypress or Playwright.
 
+On [GitHub-hosted Apple Silicon macOS 27.0.1](https://github.com/amirkabiri/chvm/actions/runs/47664223437/job/146128439594) (build `26A434`, image `20261123.0387.2`), the verified npm package `chvm@1.10.10` installed and located revision `1465706`. The native ARM64 browser reported `138.0.7204.0` and rendered the headless loopback fixture. This does not verify `chvm open` or any other revision on macOS 27.
+
 ## Older Chromium on Apple Silicon
 
 The ordinary macOS ARM64 catalog starts at Chromium 93, but the measured native render results above cover only the named 108 and 138 revisions. Chromium 92 ARM64 and Chromium 50 Intel have been inspected as archives only; neither is available through chvm's ordinary Mac catalog or verified to launch on Apple Silicon. Follow the [historical compatibility tests](apple-silicon-historical-coverage.md) for evidence on both tracks.
