@@ -31,8 +31,12 @@ const mediaEndpoint = 'https://www.googleapis.com/download/storage/v1/b/chromium
 const fixtureGeneration = '1735689600000000';
 const marker = 'archive fixture only; never executed';
 type FixtureLayout = 'valid' | 'incomplete' | 'headless' | 'corrupt';
-type Invocation = { cwd?: string; chvmHome?: string; noCache?: boolean };
+type Invocation = { cwd?: string; chvmHome?: string; noCache?: boolean; quiet?: boolean };
 const executableParts = mac ? ['Contents', 'MacOS', 'Chromium'] : ['chrome.exe'];
+
+function installArgs(selector: string, { noCache, quiet }: Invocation) {
+  return ['install', selector, ...(noCache ? ['--no-cache'] : []), ...(quiet ? ['--quiet'] : [])];
+}
 
 // Independent bitwise CRC32C for the tiny ZIP fixture. GCS uses four
 // big-endian bytes encoded as base64, not the ZIP entry's CRC32.
@@ -103,6 +107,7 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
       downloadSink?: boolean;
       missingExactArchive?: boolean;
       checksumMismatch?: boolean;
+      checksumUnavailable?: boolean;
     } = {},
     invocation: Invocation = {}
   ) {
@@ -128,7 +133,7 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
           mediaLink,
           generation: fixtureGeneration,
           size: String(statSync(archive).size),
-          crc32c: checksum.toString('base64'),
+          ...(!failures.checksumUnavailable ? { crc32c: checksum.toString('base64') } : {}),
           updated: '2025-01-01T00:00:00.000Z',
         }],
       })};
@@ -242,8 +247,7 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
       };
     `);
 
-    const args = ['install', version, ...(invocation.noCache ? ['--no-cache'] : [])];
-    return runWithPreload(preload, args, invocation);
+    return runWithPreload(preload, installArgs(version, invocation), invocation);
   }
 
   function runWithPreload(preload: string, args: string[], invocation: Invocation = {}) {
@@ -277,7 +281,7 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
   }
 
   function runOfflineReuse(selector: string, invocation: Invocation = {}) {
-    return runOfflineCli(['install', selector], invocation);
+    return runOfflineCli(installArgs(selector, invocation), invocation);
   }
 
   it('runs on the expected CI host when configured', () => {
@@ -419,6 +423,61 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     expect(readdirSync(join(home, 'installs'))).toEqual([mac ? `${version}.app` : version]);
     expect(readdirSync(join(home, 'tmp'))).toEqual([`chrome-${revision}.zip`]);
     expect(readFileSync(oldArchive, 'utf8')).toBe('unrelated local file');
+  });
+
+  (nativeInstall ? it : it.skip)('installs a CRC32C-verified snapshot silently with --quiet', () => {
+    const catalog = join(home, 'available.json');
+    const catalogBefore = readFileSync(catalog, 'utf8');
+    const result = runInstall('valid', {}, { quiet: true });
+    expect({ status: result.status, stdout: result.stdout, stderr: result.stderr })
+      .toEqual({ status: 0, stdout: '', stderr: '' });
+    expect(readFileSync(requests, 'utf8').trim().split('\n')).toEqual([
+      metadataEndpoint,
+      mediaEndpoint + encodeURIComponent(exactSnapshotObject),
+    ]);
+    expect(JSON.parse(readFileSync(registry, 'utf8'))[version]).toMatchObject({ revision, path: finalPath });
+    expect(readFileSync(join(finalPath, ...executableParts), 'utf8')).toBe(marker);
+    expect(readFileSync(catalog, 'utf8')).toBe(catalogBefore);
+    expect(readdirSync(join(home, 'tmp'))).toEqual([]);
+  });
+
+  (nativeInstall ? it : it.skip)('reuses a verified installed snapshot silently with --quiet', () => {
+    const installed = runInstall('valid');
+    expect(installed.status).toBe(0);
+    expect(installed.stderr).toContain(`Installed ${version}`);
+    const catalog = join(home, 'available.json');
+    const catalogBefore = readFileSync(catalog, 'utf8');
+    const receiptBefore = readFileSync(registry, 'utf8');
+    const requestsBefore = readFileSync(requests, 'utf8');
+
+    const result = runOfflineReuse(version, { quiet: true });
+    expect({ status: result.status, stdout: result.stdout, stderr: result.stderr })
+      .toEqual({ status: 0, stdout: '', stderr: '' });
+    expect(readFileSync(registry, 'utf8')).toBe(receiptBefore);
+    expect(readFileSync(catalog, 'utf8')).toBe(catalogBefore);
+    expect(readFileSync(requests, 'utf8')).toBe(requestsBefore);
+    expect(readFileSync(join(finalPath, ...executableParts), 'utf8')).toBe(marker);
+  });
+
+  (nativeInstall ? it : it.skip)('keeps CRC32C errors and unavailable warnings visible with --quiet', () => {
+    const failed = runInstall('valid', { checksumMismatch: true }, { quiet: true });
+    expect({ status: failed.status, stdout: failed.stdout, stderr: failed.stderr.trim() }).toEqual({
+      status: 1,
+      stdout: '',
+      stderr: 'Error: Chromium snapshot archive CRC32C did not match metadata.',
+    });
+    expect(existsSync(registry)).toBe(false);
+    expect(existsSync(finalPath)).toBe(false);
+    expect(readdirSync(join(home, 'tmp'))).toEqual([]);
+
+    const fallback = runInstall('valid', { checksumUnavailable: true }, { quiet: true });
+    expect({ status: fallback.status, stdout: fallback.stdout, stderr: fallback.stderr.trim() }).toEqual({
+      status: 0,
+      stdout: '',
+      stderr: 'Chromium snapshot archive length verified; CRC32C was unavailable.',
+    });
+    expect(JSON.parse(readFileSync(registry, 'utf8'))[version]).toMatchObject({ revision, path: finalPath });
+    expect(readFileSync(join(finalPath, ...executableParts), 'utf8')).toBe(marker);
   });
 
   (nativeInstall ? it : it.skip)('downloads a fresh snapshot with --no-cache when none is installed', () => {

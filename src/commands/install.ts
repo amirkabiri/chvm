@@ -153,11 +153,9 @@ export async function installChromium(
         throw new Error('The Chromium catalog does not name a valid snapshot installation.');
       }
       const displayVersion = resolved.version || `Revision ${revision}`;
-      console.log(
-        chalk.blue(
-          `Resolving '${version}' -> ${displayVersion} (revision: ${revision})`
-        )
-      );
+      if (!options.quiet) {
+        console.log(chalk.blue(`Resolving '${version}' -> ${displayVersion} (revision: ${revision})`));
+      }
 
       // A matching registry label alone does not prove a usable cache entry.
       const { decodeChromiumLocatorRegistry } = await import('../lib/chromium-locator-registry.js');
@@ -176,9 +174,9 @@ export async function installChromium(
         if (options.cache === false) {
           throw new Error('--no-cache will not replace an existing Chromium snapshot. Use a fresh CHVM_HOME and run "chvm update" there.');
         }
-        console.log(
-          chalk.yellow(`Version ${displayVersion} is already installed.`)
-        );
+        if (!options.quiet) {
+          console.log(chalk.yellow(`Version ${displayVersion} is already installed.`));
+        }
         return { version: installKey, path: directory };
       }
 
@@ -201,15 +199,15 @@ export async function installChromium(
         chvmHome,
         level: options.quiet ? 'error' : 'info',
       });
-      const spinner = ora('Fetching revision metadata...').start();
+      const spinner = options.quiet ? undefined : ora('Fetching revision metadata...').start();
       try {
         const archiveObject = await fetchRevisionArchive(revision);
 
-        spinner.text = `Downloading Chromium ${displayVersion}...`;
+        if (spinner) spinner.text = `Downloading Chromium ${displayVersion}...`;
         const size = await withSnapshotWorkspace(tmp, async downloadDir => {
           const archive = join(downloadDir, 'browser.zip');
           await downloadSnapshotArchive(archiveObject, archive, progress => {
-            spinner.text = `Downloading: ${progress.percentage}% (${Math.round(progress.downloaded / 1024 / 1024)}MB / ${Math.round(progress.total / 1024 / 1024)}MB)`;
+            if (spinner) spinner.text = `Downloading: ${progress.percentage}% (${Math.round(progress.downloaded / 1024 / 1024)}MB / ${Math.round(progress.total / 1024 / 1024)}MB)`;
           });
           if (archiveObject.crc32c === undefined) {
             console.warn(chalk.yellow('Chromium snapshot archive length verified; CRC32C was unavailable.'));
@@ -220,13 +218,13 @@ export async function installChromium(
           // into the final name as a fallback for a failed promotion.
           return withSnapshotWorkspace(installs, async stagingDir => {
             const extractPath = join(stagingDir, 'extracted');
-            spinner.text = 'Extracting zip...';
+            if (spinner) spinner.text = 'Extracting zip...';
             await extractZip(archive, extractPath, progress => {
-              spinner.text = `Extracting: ${progress.extractedFiles} files...`;
+              if (spinner) spinner.text = `Extracting: ${progress.extractedFiles} files...`;
             });
 
             const stagedPath = await findStagedApp(extractPath);
-            spinner.text = 'Verifying installation...';
+            if (spinner) spinner.text = 'Verifying installation...';
             const valid = await verifyAppBundle(stagedPath, {
               requireFullBrowser: true,
               repairMacExecutableMode: true,
@@ -255,10 +253,10 @@ export async function installChromium(
             { cause }
           );
         }
-        spinner.succeed(chalk.green(`Installed ${displayVersion} to ${finalPath}`));
+        spinner?.succeed(chalk.green(`Installed ${displayVersion} to ${finalPath}`));
         logger.info(`Installed version ${displayVersion}`);
       } finally {
-        spinner.stop();
+        spinner?.stop();
       }
       return { version: installKey, path: finalPath };
     },
