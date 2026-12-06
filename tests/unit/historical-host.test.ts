@@ -92,7 +92,7 @@ describe('historical pilot native Windows host check', () => {
     }
   );
 
-  it('uses the fixed stock local processor query and accepts a consistent native x64 result', async () => {
+  it('uses the fixed stock local WMI processor query and accepts a consistent native x64 result', async () => {
     const probe = probeResult(
       'chvm-processor-architecture=9\r\nchvm-processor-architecture=9\r\n'
     );
@@ -106,7 +106,7 @@ describe('historical pilot native Windows host check', () => {
         '-NonInteractive',
         '-Command',
         expect.stringContaining(
-          "CimCmdlets\\Get-CimInstance -Namespace 'root/cimv2' -ClassName 'Win32_Processor'"
+          "SELECT Architecture FROM Win32_Processor"
         ),
       ],
       {

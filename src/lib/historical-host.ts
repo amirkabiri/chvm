@@ -18,14 +18,26 @@ const powershell = win32.join(powerShellDirectory, 'powershell.exe');
 // https://learn.microsoft.com/windows/arm/apps-on-arm-x86-emulation#detecting-emulation
 // https://learn.microsoft.com/windows/win32/cimwin32prov/win32-processor#properties
 // Architecture 9 is x64, 12 is ARM64. Report every processor, not just one.
+// Use the stock .NET Framework WMI client directly. The CIM PowerShell
+// module import stalled on a stock runner before it could query anything.
+// https://learn.microsoft.com/dotnet/api/system.management.managementobjectsearcher.-ctor
 const processorProbe = [
   "$ErrorActionPreference = 'Stop'",
-  String.raw`Import-Module -Name (Join-Path $PSHOME 'Modules\CimCmdlets\CimCmdlets.psd1')`,
-  String.raw`$processors = @(CimCmdlets\Get-CimInstance -Namespace 'root/cimv2' -ClassName 'Win32_Processor' -Property 'Architecture' -OperationTimeoutSec 5)`,
-  'foreach ($processor in $processors) {',
-  "  if ($null -eq $processor.Architecture) { throw 'Missing processor architecture' }",
-  "  [Console]::WriteLine('chvm-processor-architecture=' + [int] $processor.Architecture)",
-  '}',
+  "[void][Reflection.Assembly]::Load('System.Management, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a')",
+  String.raw`$scope = [System.Management.ManagementScope]::new('root\CIMV2')`,
+  "$query = [System.Management.ObjectQuery]::new('SELECT Architecture FROM Win32_Processor')",
+  '$options = [System.Management.EnumerationOptions]::new()',
+  '$options.Timeout = [TimeSpan]::FromSeconds(5)',
+  '$searcher = [System.Management.ManagementObjectSearcher]::new($scope, $query, $options)',
+  'try {',
+  '  $processors = $searcher.Get()',
+  '  try {',
+  '    foreach ($processor in $processors) {',
+  "      if ($null -eq $processor['Architecture']) { throw 'Missing processor architecture' }",
+  "      [Console]::WriteLine('chvm-processor-architecture=' + [int] $processor['Architecture'])",
+  '    }',
+  '  } finally { $processors.Dispose() }',
+  '} finally { $searcher.Dispose() }',
 ].join('\n');
 
 export async function assertHistoricalNativeHost(): Promise<void> {
@@ -49,7 +61,7 @@ export async function assertHistoricalNativeHost(): Promise<void> {
   let stdout: string;
   try {
     stdout = await new Promise<string>((resolve, reject) => {
-      childProcess.execFile(
+      const child = childProcess.execFile(
         powershell,
         [
           '-NoLogo',
@@ -77,6 +89,7 @@ export async function assertHistoricalNativeHost(): Promise<void> {
           else resolve(output);
         }
       );
+      child.stdin?.end();
     });
   } catch {
     throw new Error(hostError);
