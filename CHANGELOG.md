@@ -1,3 +1,9 @@
+## [1.10.13](https://github.com/amirkabiri/chvm/compare/v1.10.12...v1.10.13) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* distinguish unreadable Chromium registry from missing state ([4a97f61](https://github.com/amirkabiri/chvm/commit/4a97f61f32355371afbd803acc6ab1d66c2a0911))
+
 ## [1.10.12](https://github.com/amirkabiri/chvm/compare/v1.10.11...v1.10.12) (2026-12-06)
 
 ### 🐛 Bug Fixes
