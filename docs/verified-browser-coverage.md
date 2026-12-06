@@ -23,7 +23,7 @@ On [GitHub-hosted Windows x64](https://github.com/amirkabiri/chvm/actions/runs/4
 | `664998` | `76.0.3809.0` | Unsupported | 100px fallback |
 | `1048383` | `108.0.5306.0` | Supported | 140px |
 
-The harness confirmed both AMD64 binaries and observed one same-image renderer per browser with lower integrity and a restricting SID relative to its broker. The successful run sampled during the local response because the earlier attempt did not observe the older broker after navigation. This is desktop research only. Revision `664998` is not in the shipped catalog; the result does not establish Smart TV support, host-wide network isolation, or complete sandbox coverage.
+The harness confirmed both AMD64 binaries and observed one same-image renderer per browser with lower integrity and a restricting SID relative to its broker. The successful run sampled during the local response because the earlier attempt did not observe the older broker after navigation. This is desktop research only. Revision `664998` is not in the ordinary catalog; the [isolated research pilot](historical-snapshot-access.md) only installs and locates it. The result does not establish Smart TV support, host-wide network isolation, or complete sandbox coverage.
 
 ## Not supported by the current preview
 
@@ -32,5 +32,9 @@ Chrome for Testing is limited to those two Linux x64 pins. The 158 build was inv
 On [stock GitHub-hosted Ubuntu 24.04 x64](https://github.com/amirkabiri/chvm/actions/runs/47532447151/job/145712425682), the managed preview installed and located Chrome for Testing `158.0.8127.107`. Playwright reported `No usable sandbox!`, and Cypress lost the browser before connecting. Neither rendered. The [Ubuntu 22.04 control](https://github.com/amirkabiri/chvm/actions/runs/47532447151/job/145712426006) passed both runners with the same build. Chrome 156 was not tested on 24.04 in that run.
 
 On stock GitHub-hosted Ubuntu 26.04 x64, [the Playwright quickstart canary](https://github.com/amirkabiri/chvm/actions/runs/47586926907/job/145884020172) verified the public example ZIP and installed and located both exact builds with chvm 1.8.0. Both builds failed to launch on the runner's default security settings (`No usable sandbox!`), before the page could render. Cypress was not tested on 26.04. The verified runner remains Ubuntu 22.04 x64. GitHub [plans to start brownouts on March 23, 2027, and retire the hosted Ubuntu 22.04 image on April 17, 2027](https://github.com/actions/runner-images/issues/14254); a hosted successor for this recipe has not been verified.
+
+**Linux ARM64 (direct diagnostic only).** On [GitHub-hosted Ubuntu 22.04 ARM64](https://github.com/amirkabiri/chvm/actions/runs/47607537891/job/145949479786), Chrome for Testing `158.0.8127.107` rendered the local fixture at 137px on unchanged image `20261129.207.1` as a non-root user. The job verified the official archive’s pinned size and SHA-256 and the native AArch64 ELF. Chrome reported adequate sandboxing, and one observed renderer had seccomp filtering and `NoNewPrivs` enabled. The same build [failed before rendering on stock Ubuntu 24.04 ARM64](https://github.com/amirkabiri/chvm/actions/runs/47532632551/job/145712998526) with `No usable sandbox!`.
+
+[Managed ARM64 remains disabled](https://github.com/amirkabiri/chvm/issues/63); neither Playwright nor Cypress ran on ARM64 in these checks. The April 17, 2027 retirement also applies to the hosted Ubuntu 22.04 ARM64 runner, and [Cypress requires Ubuntu 24.04 or newer on ARM64](https://docs.cypress.io/app/get-started/install-cypress#system-requirements).
 
 Desktop tests do not establish Smart TV device support. See the [CSS fallback example](compatibility-color-mix.md) for what the two Chromium snapshots actually demonstrate.
