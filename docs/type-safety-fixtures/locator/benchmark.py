@@ -2,6 +2,7 @@
 
 Use the independently verified npm CLI bundle and built Go/Rust candidates:
   python3 benchmark.py path/to/cli.cjs path/to/go-locator path/to/chvm_locator_probe
+Pass --ts path/to/ts-locator.cjs to include the narrow TypeScript control.
 The toy fixture contains no runnable browser and never touches the caller's home.
 """
 import argparse
@@ -20,8 +21,7 @@ import time
 
 REVISION = "1465706"
 LABEL = "138.0.7204.185"
-BLOCKS = 20
-RUN_KEYS = ("npm-cli", "go", "rust")
+SAMPLES_PER_COMMAND = 120
 
 
 def snapshot(home):
@@ -31,7 +31,7 @@ def snapshot(home):
     }
 
 
-def experiment(root, node, cli, go, rust):
+def experiment(root, node, cli, go, rust, ts=None):
     home, cwd = root / "home with spaces", root / "different cwd"
     cwd.mkdir()
     install = home / "installs" / "current"
@@ -51,6 +51,8 @@ def experiment(root, node, cli, go, rust):
     )
     commands = {"npm-cli": [node, "--require", str(preload), str(cli)],
                 "go": [str(go)], "rust": [str(rust)]}
+    if ts is not None:
+        commands["ts-control"] = [node, "--require", str(preload), str(ts)]
     unset = {"CHVM_HOME", "CHVM_LOCATOR_SIMULATE_MAC", "NODE_OPTIONS",
              "NODE_PATH", "GODEBUG", "GOMAXPROCS", "RUST_LOG", "RUST_BACKTRACE"}
     base = {k: v for k, v in os.environ.items() if k not in unset}
@@ -60,7 +62,7 @@ def experiment(root, node, cli, go, rust):
                 "executablePath": str(executable.resolve())}
 
     def run(key):
-        env = base if key == "npm-cli" else base | {"CHVM_LOCATOR_SIMULATE_MAC": "1"}
+        env = base | {"CHVM_LOCATOR_SIMULATE_MAC": "1"} if key in {"go", "rust"} else base
         start = time.perf_counter_ns()
         proc = subprocess.run(commands[key] + ["which", REVISION, "--json"],
                               cwd=cwd, env=env, stdin=subprocess.DEVNULL,
@@ -71,13 +73,13 @@ def experiment(root, node, cli, go, rust):
         return elapsed_ms
 
     initial = snapshot(home)
-    order = list(itertools.permutations(RUN_KEYS))
+    order = list(itertools.permutations(commands))
     for turn in order:
         for key in turn:
             run(key)
     rng = random.Random(20261206)
     observed = {key: [] for key in commands}
-    for _ in range(BLOCKS):
+    for _ in range(SAMPLES_PER_COMMAND // len(order)):
         rng.shuffle(order)
         for turn in order:
             for key in turn:
@@ -93,13 +95,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("cli", "go", "rust"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--ts", type=Path, help="include the narrow TypeScript control bundle")
     args = parser.parse_args()
     node = shutil.which("node")
     if not node or platform.system() != "Linux" or platform.machine() != "x86_64":
         parser.error("requires Node on Linux x64; this is not a native macOS test")
     paths = [getattr(args, k).resolve(strict=True) for k in ("cli", "go", "rust")]
     with tempfile.TemporaryDirectory(prefix="chvm locator benchmark ") as work:
-        data = experiment(Path(work).resolve(), node, *paths)
+        data = experiment(Path(work).resolve(), node, *paths,
+                          ts=args.ts.resolve(strict=True) if args.ts is not None else None)
     print(json.dumps({"mode": "Linux x64, simulated macOS dispatch",
                       "node": subprocess.check_output([node, "--version"], text=True).strip(),
                       "results": data}, indent=2))

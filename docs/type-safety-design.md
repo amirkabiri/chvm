@@ -122,20 +122,18 @@ All three matched this tested v1 output and error surface. The harness checked f
 
 ### Warm process-start probe
 
-The [benchmark harness](type-safety-fixtures/locator/benchmark.py) ran new processes against one successful numeric-revision fixture, using simulated macOS dispatch on Linux x64. It validates the same complete v1 JSON after each timed sample. It uses six warmups per implementation, then 120 sequential samples per implementation with a fixed-seed, balanced order. Time begins at process creation and ends with capture and exit. It includes resolution and output; it is **not** cold startup, a native macOS or Windows benchmark, or a measure of just parsing.
+The [benchmark harness](type-safety-fixtures/locator/benchmark.py) runs new processes against one successful numeric-revision fixture, using simulated macOS dispatch on Linux x64. Each timed sample returns the same complete v1 JSON result. A four-arm run used 24 warmups and 120 timed samples per implementation in a fixed-seed, balanced order. Time starts before subprocess launch and ends after captured output and process exit. This includes lookup and output, **not** cold startup, a native performance benchmark, or a measure of just parsing.
 
 | Input and build mode | Median (ms) | p95 (ms) | Size of timed input |
 | --- | ---: | ---: | ---: |
-| npm chvm 1.8.0 JS bundle on Node 24.22.3, plus simulation preload | 135.794 | 168.900 | 667,474 bytes of JS, excluding Node |
-| Go 1.27.4 locator-only build, default optimization, unstripped | 2.550 | 4.587 | 4,370,631-byte ELF |
-| Rust 1.100.1 locator-only dev build, unstripped | 1.595 | 2.309 | 6,919,832-byte ELF |
+| npm chvm 1.8.0 JS bundle on Node 24.22.3, plus simulation preload | 140.128 | 196.680 | 667,474 bytes of JS, excluding Node |
+| Narrow TypeScript control on the same Node and preload, pinned esbuild 0.27.1 | 75.930 | 103.567 | 3,847 bytes of JS, excluding Node |
+| Go 1.27.4 locator-only build, default optimization, unstripped | 2.544 | 3.832 | 4,370,631-byte ELF |
+| Rust 1.100.1 locator-only dev build, unstripped | 1.738 | 3.248 | 6,919,832-byte ELF |
 
-The verified npm archive was 215,152 bytes; the standalone Node executable on that machine was 126,951,512 bytes. These file sizes are not release-distribution sizes: the full npm CLI and two research slices expose different commands, Node might already be installed, and the ELF packaging and dependencies differ. This probe establishes local timing for the measured invocation only. Compare a narrow TypeScript control with the same scope, native hosts, equivalent builds, and a real user-facing startup budget before making a distribution decision.
+The verified npm archive was 215,152 bytes; the standalone Node executable on that machine was 126,951,512 bytes. These are raw input sizes, not equivalent distribution sizes. The narrow TypeScript control reuses only the unchanged locator, platform, and storage source from the 1.8.0 tag; it matched all 14 fixture outcomes with macOS dispatch on Linux. The JavaScript entries differ in command scope, and the two native binaries have different build modes. Those factors are not isolated. A rewrite still needs a user-facing startup target, comparable release builds, cold and warm measurements on native hosts, and a distribution control such as Node SEA.
 
-```sh
-python3 docs/type-safety-fixtures/locator/benchmark.py \
-  /path/to/verified/npm/dist/cli.cjs /path/to/go-locator /path/to/chvm_locator_probe
-```
+See the [TypeScript control instructions](type-safety-fixtures/locator/ts/README.md) for the build and four-arm reproduction.
 
 ## Decision experiment and roadmap
 
@@ -144,4 +142,4 @@ python3 docs/type-safety-fixtures/locator/benchmark.py \
 3. **Review before deciding.** Record pinned toolchains, commands, corpus pass counts, safety escape hatches, dependencies, review effort and package/distribution implications. Benchmark process-spawn-to-output for `--version` and offline `which` on warm and fresh runs on Linux, macOS and Windows, with the same fixture/data and executable installation path. Report median/p95 and installed package size; keep distribution and compile-time guarantees separate. No empty benchmark cells may be interpreted as wins. A candidate failing a correctness fixture or compatibility gate is ineligible; choose a rewrite only if it removes a demonstrated maintenance/safety gap that cannot be reasonably prevented in the existing stack, or meets a measured distribution requirement the current stack cannot meet. If distribution is the main reason, include Node SEA as a no-rewrite control. Review the harness and design independently before a final ADR.
 4. **Ship the smallest reversible improvement.** Land legacy registry decoding plus selector preservation independently of any rewrite. Add tests for existing compatibility and intended stricter failures. Enable extra flags in scoped code first; expand only after diagnostics are fixed without broad casts or blanket suppressions. Expand to receipt/capability modeling after the first slice; add no new storage writer until rollback and mixed-version rules are verified. A migration, if selected, starts with read-only shadow comparison, then uses independent state and reversible opt-in before changing the npm default.
 
-**Success:** every shared corpus case passes; invalid domain transitions fail at their documented enforcement layer; old clients and the packed npm CLI preserve accepted behavior; neither the type checker nor a published catalog row is used to claim native runtime support. The parser and domain compiler probes, bounded native locator comparison and Linux warm-start probe have run. Two native Rust differences are documented. Broader filesystem parity, a narrow TypeScript timing control, and comparable distribution measurements are still open.
+**Success:** every shared corpus case passes; invalid domain transitions fail at their documented enforcement layer; old clients and the packed npm CLI preserve accepted behavior; neither the type checker nor a published catalog row is used to claim native runtime support. The parser and domain compiler probes, bounded native locator comparison and Linux warm-start probe have run. Two native Rust differences are documented. Broader filesystem parity, native startup, and comparable distribution measurements remain open.

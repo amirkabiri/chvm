@@ -47,6 +47,13 @@ jobs:
           node -e 'const {readFileSync}=require("node:fs");const {createHash}=require("node:crypto");const sri="sha512-"+createHash("sha512").update(readFileSync("artifact/chvm-1.8.0.tgz")).digest("base64");if(sri!==process.argv[1])process.exit(1)' 'sha512-UcJ5TO0DI/CpDeqb2Ung2r+P/ckbX6Syj/R3GLDsS82oSZnvF4onttZTFZD2gHt8ezbdl/3d4xxeadly0LkjVA=='
           tar -xzf artifact/chvm-1.8.0.tgz -C artifact package/dist/cli.cjs
           python docs/type-safety-fixtures/locator/baseline.py artifact/package/dist/cli.cjs
+      - name: Verify the narrow TypeScript control against the native corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=docs/type-safety-fixtures/locator
+          npm exec --yes --package=esbuild@0.27.1 -- esbuild "$root/ts/main.ts" --bundle --platform=node --format=cjs --target=node20 --minify --outfile=artifact/ts-locator.cjs
+          python "$root/baseline.py" artifact/ts-locator.cjs
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.4'
