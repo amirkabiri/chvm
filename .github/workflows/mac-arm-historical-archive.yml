@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/mac-arm-historical-archive.yml'
       - 'scripts/check-mac-arm-historical-archive.mts'
+      - 'scripts/stage-mac-arm-historical-archive.py'
 
 permissions:
   contents: read
@@ -46,3 +47,4 @@ jobs:
             'https://storage.googleapis.com/download/storage/v1/b/chromium-browser-snapshots/o/Mac_Arm%2F882387%2Fchrome-mac.zip?alt=media&generation=1620872122031953'
           tr -d '\r' < "$work/headers" | grep -iq '^x-goog-generation: 1620872122031953$'
           node --import tsx scripts/check-mac-arm-historical-archive.mts "$work/snapshot.zip"
+          python3 scripts/stage-mac-arm-historical-archive.py "$work/snapshot.zip"
