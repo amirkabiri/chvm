@@ -16,7 +16,7 @@ npx --yes chvm@1.5.0 install 1465706
 npx --yes chvm@1.5.0 which 1465706
 ```
 
-**Ubuntu 22.04 x64?** [Compare Chrome 156 and 158 in Playwright or Cypress](https://github.com/amirkabiri/chvm/tree/main/examples/e2e-pinned-chrome).
+**Ubuntu 22.04 x64?** [Compare Chrome 156 and 158 in Playwright or Cypress](https://amirkabiri.github.io/chvm/#ci-quick-start).
 
 [Supported builds](https://github.com/amirkabiri/chvm/blob/main/docs/verified-browser-coverage.md) · [Commands, browsers, and proxies](https://github.com/amirkabiri/chvm/blob/main/docs/cli-guide.md) · [Report a compatibility issue](https://github.com/amirkabiri/chvm/issues/new?template=browser-compatibility.yml)
 

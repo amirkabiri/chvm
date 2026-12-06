@@ -48,17 +48,18 @@ npx --yes chvm@1.5.0 which 1465706</code></pre>
             <span class="copy-result" role="status"></span>
           </div>
         </article>
-        <article class="card">
+        <article class="card" id="ci-quick-start">
           <p class="platform">Ubuntu 22.04 x64</p>
           <h3>Compare Chrome in CI</h3>
           <p>On a non-root host with Node.js 22.22.0, <a href="./assets/chvm-example-1.8.0.zip" download>download the tested example (ZIP)</a>. Extract it, then run these commands in the <code>chvm-example</code> folder.</p>
           <div class="snippet">
             <button class="copy" type="button" data-copy="ci-code" aria-label="Copy CI commands" hidden>Copy</button>
             <pre tabindex="0"><code id="ci-code">npm ci --ignore-scripts
-npm run e2e</code></pre>
+npm run e2e:playwright</code></pre>
             <span class="copy-result" role="status"></span>
           </div>
-          <p class="note">chvm 1.8.0 compares Chrome 156 and 158 with Playwright Test and Cypress. The first run downloads about 409 MB of Chrome archives, plus dependencies.</p>
+          <p class="note">chvm 1.8.0 compares Chrome 156 and 158. The first run downloads about 409 MB of Chrome archives, plus dependencies. This was verified on the GitHub Actions Ubuntu 22.04 x64 runner. A minimal Ubuntu installation may need <a href="https://playwright.dev/docs/browsers#install-system-dependencies">Chromium system libraries</a>.</p>
+          <p class="note">Prefer Cypress? Run <code>npm run e2e:cypress</code> instead. It downloads the Cypress runner and may need <a href="https://docs.cypress.io/app/get-started/install-cypress#Linux-Prerequisites">additional system libraries</a>.</p>
         </article>
       </div>
     </section>
