@@ -1,16 +1,26 @@
 name: Browser compatibility report
-description: Share a reproducible issue with one exact browser build.
+description: Share a first result, a repeat run, or a blocker with an exact browser build.
 title: "[Compatibility]: "
 body:
   - type: markdown
     attributes:
       value: |
         This issue is public. Enter only the fields requested below. Do not paste raw chvm output or logs, absolute paths, usernames, proxy settings, tokens, private URLs, or browser profiles. Use a small synthetic fixture with no private content.
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: What happened?
+      options:
+        - First successful result
+        - Successful repeat on a later occasion
+        - Blocked or different result
+    validations:
+      required: true
   - type: input
     id: chvm-version
     attributes:
       label: chvm version
-      placeholder: "1.7.2"
+      placeholder: "1.10.9"
     validations:
       required: true
   - type: dropdown
@@ -50,14 +60,14 @@ body:
   - type: textarea
     id: steps
     attributes:
-      label: Minimal reproduction
-      description: Give the steps and, if useful, a link to a public synthetic fixture. Use placeholders for local paths.
+      label: Example or minimal reproduction
+      description: Name the chvm example, or give short steps using a public synthetic fixture. Include both requested pins for a two-build comparison. Use placeholders for local paths.
     validations:
       required: true
   - type: textarea
     id: behavior
     attributes:
       label: Expected and observed behavior
-      description: Include the stage that failed (install, locate, launch, or render) and a short sanitized error if relevant.
+      description: For a chvm example, one sentence comparing the expected and actual result is enough. If blocked, include the failed stage (install, locate, launch, or render) and a short sanitized error if relevant.
     validations:
       required: true
