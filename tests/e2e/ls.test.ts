@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createTestDir, cleanupTestDir } from '../helpers/test-utils.js';
 import { runBuiltCli } from '../helpers/run-built-cli.js';
@@ -55,6 +55,92 @@ describe('chvm ls (bundled CLI)', () => {
     expect(result.status).toBe(0);
     expect(result.stderr).toBe('');
     expect(JSON.parse(result.stdout)).toEqual({ available, installed });
+  });
+
+  it.each([
+    ['null', 'null'],
+    ['an array', '[{"revision":"882387"}]'],
+    ['a boolean', 'true'],
+    ['a number', '42'],
+    ['a string', '"not a registry"'],
+    ['invalid JSON', '{ fixture-detail-not-for-display'],
+  ])('rejects %s in installed.json without changing its bytes', (_label, bytes) => {
+    const cache = join(home, 'installed.json');
+    writeFileSync(join(home, 'available.json'), JSON.stringify([version]));
+    writeFileSync(cache, bytes);
+
+    const result = runBuiltCli(['ls', '--json'], home);
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('Invalid installed Chromium registry (installed.json)');
+    expect(result.stderr).toContain('known-good backup');
+    expect(result.stderr).not.toContain('chvm update');
+    expect(result.stderr).not.toContain('fixture-detail-not-for-display');
+    expect(readFileSync(cache, 'utf8')).toBe(bytes);
+  });
+
+  it('reports a damaged installed registry before printing the human-readable table', () => {
+    const cache = join(home, 'installed.json');
+    const bytes = '[]\n';
+    writeFileSync(join(home, 'available.json'), JSON.stringify([version]));
+    writeFileSync(cache, bytes);
+
+    const result = runBuiltCli(['ls'], home);
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('Invalid installed Chromium registry (installed.json)');
+    expect(result.stderr).toContain('known-good backup');
+    expect(result.stderr).not.toContain('chvm update');
+    expect(readFileSync(cache, 'utf8')).toBe(bytes);
+  });
+
+  it('reports a receipt read failure without echoing its path or mistaking it for damage', () => {
+    const registry = join(home, 'installed.json');
+    mkdirSync(registry);
+    const sentinel = join(registry, 'keep.txt');
+    writeFileSync(sentinel, 'keep me');
+
+    const result = runBuiltCli(['ls', '--json'], home);
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('Cannot read the installed Chromium registry (installed.json)');
+    expect(result.stderr).toContain('permissions');
+    expect(result.stderr).not.toContain(home);
+    expect(result.stderr).not.toContain('known-good backup');
+    expect(readFileSync(sentinel, 'utf8')).toBe('keep me');
+  });
+
+  it('keeps empty registry objects and legacy receipt data intact', () => {
+    const cache = join(home, 'installed.json');
+    const other = { ...version, version: '92.0.4515.107' };
+    const available = [version, other];
+    writeFileSync(join(home, 'available.json'), JSON.stringify(available));
+    const legacy = {
+      [version.version]: { revision: '882387', legacyMetadata: { sizes: [12, null] } },
+      [other.version]: null,
+      archived: 'older record',
+    };
+
+    for (const installed of [{}, legacy]) {
+      const bytes = JSON.stringify(installed, null, 2) + '\n';
+      writeFileSync(cache, bytes);
+
+      const result = runBuiltCli(['ls', '--json'], home);
+
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe('');
+      expect(JSON.parse(result.stdout)).toEqual({ available, installed });
+      expect(readFileSync(cache, 'utf8')).toBe(bytes);
+    }
+
+    const table = runBuiltCli(['ls'], home);
+    expect(table.status).toBe(0);
+    expect(table.stderr).toBe('');
+    expect(table.stdout).toMatch(/^92\.0\.4515\.159[ \t]+882387[ \t]+Stable[ \t]+\* installed/m);
+    expect(table.stdout.match(/\* installed/g)).toHaveLength(1);
   });
 
   it('shows copyable full labels and distinguishes selected and recorded revisions', () => {
