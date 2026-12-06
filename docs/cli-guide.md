@@ -140,6 +140,10 @@ If Chromium snapshot `which` reports an ambiguous installed registry, it did not
 
 `chvm uninstall <version>` removes the selected managed browser, its chvm profile, and its temporary files. Back up profile data you want to keep. If a revision matches more than one installation, select its exact four-part catalog version. `--force` is accepted for compatibility and does not bypass managed-path validation.
 
+### Chromium snapshot install or uninstall is busy
+
+If chvm reports `Lock file is already being held`, let the other chvm operation using the same `CHVM_HOME` finish, then retry. `uninstall --force` does not bypass the lock. The `chvm.lock` file can remain after a command exits; that alone does not mean anything is locked. Do not delete lock files to unblock a live operation. Independent CI jobs can use separate `CHVM_HOME` directories instead of sharing installation state.
+
 ## Proxies in CI
 
 chvm reads `HTTPS_PROXY` for HTTPS requests and `HTTP_PROXY` for HTTP requests, then falls back to `ALL_PROXY`. Set an explicit `http://` or `https://` proxy URL. SOCKS is not supported. Lowercase settings take precedence when both spellings are set and the environment distinguishes them.
