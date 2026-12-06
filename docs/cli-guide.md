@@ -51,6 +51,10 @@ Passing pin   |                          |       |          |
 
 If you did not independently observe the running version, write `not observed`. Report only the relevant stage (install, locate, launch, or render) and a short result. Leave out raw logs, executable paths, proxy settings, and private URLs.
 
+## Historical Windows research pilot
+
+The [isolated research guide](historical-snapshot-access.md) covers exact revision `664998` on stock native Windows x64. This one-revision pilot is separate from the normal catalog and does not launch the browser. Use it only for trusted local fixtures.
+
 ## Firefox ESR preview on Linux x64
 
 Use a non-root account with GNU tar and xz. This preview manages only Mozilla Firefox ESR `140.0esr` (en-US):
