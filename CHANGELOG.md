@@ -1,3 +1,9 @@
+## [1.9.1](https://github.com/amirkabiri/chvm/compare/v1.9.0...v1.9.1) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* **catalog:** reject damaged local Chromium catalogs ([#112](https://github.com/amirkabiri/chvm/issues/112)) ([458c05f](https://github.com/amirkabiri/chvm/commit/458c05f1ee8c7c7ee0067374a74db431fdde2ced))
+
 ## [1.9.0](https://github.com/amirkabiri/chvm/compare/v1.8.7...v1.9.0) (2026-12-06)
 
 ### ✨ Features
