@@ -31,9 +31,51 @@ BACKGROUND_COLOR = (17, 51, 85)
 PNG_END = b"\x00\x00\x00\x00IEND\xaeB\x60\x82"
 
 
+# Literal arguments keep the old browser's parse-time fallback observable.
+# A custom property here could defer validation until computed-value time.
+CONTRAST_SWATCHES = """
+<style>
+.swatch { position:absolute; top:104px; width:42px; height:32px; color:inherit }
+.swatches { color:magenta }
+.swatch b { position:absolute; top:8px; left:8px; width:25px; height:8px; background:currentColor }
+.dark { background:black }
+.light { background:white }
+.dark.fallback { color:white }
+.light.fallback { color:black }
+.dark { color:contrast-color(black) }
+.light { color:contrast-color(white) }
+.dark.fallback { color:contrast-color(black) }
+.light.fallback { color:contrast-color(white) }
+</style>
+<div class="swatches" aria-hidden="true">
+  <div class="swatch dark" style="left:0"><b></b></div>
+  <div class="swatch light" style="left:50px"><b></b></div>
+  <div class="swatch dark fallback" style="left:100px"><b></b></div>
+  <div class="swatch light fallback" style="left:150px"><b></b></div>
+</div>
+"""
+
+
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+
+def contrast_evidence(pixels, version):
+    black, white, inherited = (0, 0, 0), (255, 255, 255), (255, 0, 255)
+    modern = (inherited, inherited) if version == "140.0esr" else (white, black)
+    observed = {}
+    for name, x, background, foreground in (
+        ("dark_modern", 10, black, modern[0]),
+        ("light_modern", 60, white, modern[1]),
+        ("dark_fallback", 110, black, white),
+        ("light_fallback", 160, white, black),
+    ):
+        bg, fg = pixels.getpixel((x, 130)), pixels.getpixel((x, 114))
+        require((bg, fg) == (background, foreground),
+                f"Unexpected contrast swatch {name}: background {bg}, foreground {fg}")
+        observed[name] = {"background": bg, "foreground": fg}
+    return observed
 
 
 def process_status(pid):
@@ -106,7 +148,7 @@ def run_capture(args, env):
         raise
 
 
-def render(binary, work, version):
+def render(binary, work, version, check_contrast):
     profile = work / "profile"
     home = work / "home"
     runtime = work / "runtime"
@@ -125,6 +167,7 @@ def render(binary, work, version):
 <meta charset="utf-8"><title>chvm local Firefox smoke</title>
 <style>html,body{{margin:0;background:#113355}}#target{{width:192px;height:96px;background:#2aca79}}</style>
 <div id="target"></div>
+{CONTRAST_SWATCHES if check_contrast else ""}
 <script>
 const box = document.querySelector('#target').getBoundingClientRect();
 if (box.width === 192 && box.height === 96) {{
@@ -231,6 +274,8 @@ if (box.width === 192 && box.height === 96) {{
         pixels = image.convert("RGB")
         require(pixels.getpixel((8, 8)) == TARGET_COLOR, "Wrong target fill color")
         require(pixels.getpixel((220, 120)) == BACKGROUND_COLOR, "Wrong page background")
+        if check_contrast:
+            evidence["contrast_color_pixels"] = contrast_evidence(pixels, version)
     return {"reported_version": reported_version, "screenshot_pixels": list(PAGE_SIZE),
             "screenshot_sha256": hashlib.sha256(png).hexdigest(),
             "browser_shutdown": shutdown, **evidence}
@@ -242,6 +287,8 @@ def main():
     parser.add_argument("archive", type=Path)
     parser.add_argument("--managed-by-chvm", action="store_true", help="Label a validated chvm install")
     parser.add_argument("--version", choices=ARCHIVE_CHECKSUMS, default="140.0esr")
+    parser.add_argument("--check-contrast-color", action="store_true",
+                        help="Check four contrast-color CSS swatches in the same screenshot")
     args = parser.parse_args()
     archive_sha256 = ARCHIVE_CHECKSUMS[args.version]
     require(platform.system() == "Linux" and platform.machine() == "x86_64",
@@ -257,7 +304,7 @@ def main():
     binary = args.firefox.resolve(strict=True)
     identity(binary)
     with tempfile.TemporaryDirectory(prefix="chvm-firefox-loopback-") as directory:
-        report = render(binary, Path(directory), args.version)
+        report = render(binary, Path(directory), args.version, args.check_contrast_color)
     print(json.dumps({
         "browser": "Firefox ESR", "artifact": f"firefox-{args.version}.tar.xz", "sha256": archive_sha256,
         "host": platform.platform(), "host_arch": platform.machine(), "native": True,

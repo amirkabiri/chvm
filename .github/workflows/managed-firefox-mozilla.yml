@@ -107,7 +107,7 @@ jobs:
             runuser -u "$1" -- env -i HOME="$2" PATH="$3:/usr/bin:/bin" LANG=C.UTF-8 CHVM_HOME="$4" \
               "$5" install "$9" --provider firefox-mozilla --quiet
             exec runuser -u "$1" -- env -i HOME="$2" PATH=/usr/bin:/bin LANG=C.UTF-8 \
-              /usr/bin/python3 "$6" "$7" "$8" --version "$9" --managed-by-chvm
+              /usr/bin/python3 "$6" "$7" "$8" --version "$9" --managed-by-chvm --check-contrast-color
           ' sh "$(id -un)" "$HOME" "$(dirname "$(command -v node)")" "$FX_CHVM_HOME" \
             "$FX_LAB/consumer/node_modules/.bin/chvm" "$GITHUB_WORKSPACE/tests/smoke/firefox_linux_loopback.py" \
             "$FX_BROWSER" "$FX_LAB/firefox-$FX_VERSION.tar.xz" "$FX_VERSION"
