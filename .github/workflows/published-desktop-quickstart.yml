@@ -56,9 +56,8 @@ jobs:
               tar -xzf $tarball -C $verified package/dist/cli.cjs package/package.json
               if ($LASTEXITCODE -ne 0) { throw 'Could not extract the verified package entries' }
 
-              # Stage the same release into npx's fresh isolated cache without running chvm yet.
-              # Offline mode prevents replacing the verified cached npm bytes.
-              $env:npm_config_offline = 'true'
+              # Populate npm exec's packument and install with lifecycle scripts disabled.
+              # Run only Node here, not the staged executable, until its bytes are verified.
               npm exec --yes --package=chvm@1.8.0 -- node --version
               if ($LASTEXITCODE -ne 0) { throw 'Could not stage the verified version in the npm exec cache' }
               $expected = Join-Path $verified 'package'
@@ -75,6 +74,8 @@ jobs:
                 if ($npxHash -ne $verifiedHash) { throw 'npx installed bytes unlike the verified npm tarball' }
               }
               if (Test-Path -LiteralPath $env:CHVM_HOME) { throw 'Quickstart must use a fresh browser home' }
+              # Public commands consume the byte-verified package without another npm fetch.
+              $env:npm_config_offline = 'true'
               npx --yes chvm@1.8.0 update
               if ($LASTEXITCODE -ne 0) { throw 'Published quickstart update failed' }
               npx --yes chvm@1.8.0 install 1465706
