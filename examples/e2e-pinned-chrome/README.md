@@ -11,6 +11,18 @@ npm run e2e
 
 For one runner, use `npm run e2e:playwright` or `npm run e2e:cypress`. Both need network access to fetch the locked npm packages and Chrome on the first run; Cypress also fetches its own pinned Electron runner binary. The first pass downloads about 409 MB of Chrome archives, plus npm and runner dependencies. [Managed CI](https://github.com/amirkabiri/chvm/actions/runs/47573367436) separately measured a warm install and locator under 0.2 seconds per build, versus 4–5 seconds cold on that runner. Those timings exclude npm and the test runner. The example compares the same local page in both browsers: Chrome 156 draws a canvas fallback, while Chrome 158 uses native HTML-in-Canvas. Both must produce the same pixel. A second pass reuses the installs with fresh profiles; the example removes its disposable browser home and cache after both passes.
 
+## Require native HTML-in-Canvas
+
+From this repository example directory (not the quickstart ZIP), after `npm ci --ignore-scripts`, run:
+
+```sh
+node strict-canvas-repro.mjs
+```
+
+The same requirement, **native HTML-in-Canvas drawing**, fails on Chrome 156 (fallback) and passes on Chrome 158 (native). This is a synthetic frontend test, not a claim that the fallback is a browser bug. The script prints the result of that requirement for each build and replay. A zero exit means the known fail/pass matrix was reproduced. Missing browser evidence, launch failure, or a different result exits nonzero instead of being counted as the expected fail. The unchanged Playwright checks verify the exact managed binary, live version, sandbox, loopback click, layout, and pixel first.
+
+## Use the managed browser in your own project
+
 To use the locator in your own shell setup after installing the same artifact:
 
 ```sh
