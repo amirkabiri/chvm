@@ -6,13 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  decodeSnapshotArchive,
   downloadWithProgress,
-  fetchRevisionMetadata,
+  fetchRevisionArchive,
   retryFetch,
   streamDownload,
   validateDownload,
   type DownloadProgress,
-  type RevisionMetadata,
 } from '../../src/lib/downloader.js';
 
 const host = `${process.platform}/${process.arch}`;
@@ -23,6 +23,18 @@ const target = host === 'darwin/arm64'
     : undefined;
 const assetUrl = 'https://archive.example.test/fixture.zip';
 const marker = Buffer.from([0, 255, 42, 1, 128]);
+const revision = '1465706';
+const macObject = `Mac_Arm/${revision}/chrome-mac.zip`;
+const winObject = `Win_x64/${revision}/chrome-win.zip`;
+const macMediaLink = mediaLinkFor(macObject, 'https://www.googleapis.com/download', 'generation=1748311592304084&alt=media');
+
+function mediaLinkFor(
+  name: string,
+  origin: string,
+  query: string
+): string {
+  return `${origin}/storage/v1/b/chromium-browser-snapshots/o/${encodeURIComponent(name)}?${query}`;
+}
 
 function fixtureStream(): ReadableStream<Uint8Array> {
   return new ReadableStream({
@@ -33,6 +45,71 @@ function fixtureStream(): ReadableStream<Uint8Array> {
     },
   });
 }
+
+describe('selected Chromium archive metadata', () => {
+  it.each<['Mac_Arm' | 'Win_x64', string, string]>([
+    ['Mac_Arm', macObject, macMediaLink],
+    ['Mac_Arm', macObject, macMediaLink.replace('.com/', '.com:443/')],
+    ['Win_x64', winObject, mediaLinkFor(winObject, 'https://storage.googleapis.com', 'alt=media')],
+    ['Win_x64', winObject, mediaLinkFor(winObject, 'https://content-storage.googleapis.com/download', 'alt=media')],
+  ])('selects the exact %s archive and preserves the official media URL', (platform, name, mediaLink) => {
+    expect(decodeSnapshotArchive({
+      items: [{ name: `${name}.backup` }, { name: 'unrelated.zip' }, { name, mediaLink }],
+    }, platform, revision)).toEqual({ name, mediaLink });
+  });
+
+  it.each<[string, unknown]>([
+    ['null envelope', null],
+    ['array envelope', []],
+    ['non-array items', { items: { name: macObject } }],
+    ['null items', { items: null }],
+    ['null item', { items: [null] }],
+    ['non-string item name', { items: [{ name: 1234 }] }],
+  ])('rejects %s without exposing the payload', (_label, payload) => {
+    expect(() => decodeSnapshotArchive(payload, 'Mac_Arm', revision))
+      .toThrow(/^Invalid Chromium snapshot metadata listing\.$/);
+  });
+
+  it.each([{ kind: 'storage#objects' }, { kind: 'storage#objects', items: [] }])(
+    'reports no files for a valid listing with omitted or empty items',
+    payload => expect(() => decodeSnapshotArchive(payload, 'Mac_Arm', revision))
+      .toThrow('No files found for revision 1465706')
+  );
+
+  it('does not treat near matches, other revisions or other platforms as the requested object', () => {
+    expect(() => decodeSnapshotArchive({
+      items: [
+        { name: `${macObject}.backup` },
+        { name: 'Mac_Arm/1048383/chrome-mac.zip' },
+        { name: 'Win_x64/1465706/chrome-mac.zip' },
+        { name: 'chrome-mac.zip' },
+      ],
+    }, 'Mac_Arm', revision)).toThrow('No exact Chromium snapshot archive');
+  });
+
+  it('does not choose between duplicate exact rows', () => {
+    const item = { name: macObject, mediaLink: macMediaLink };
+    expect(() => decodeSnapshotArchive({ items: [item, item] }, 'Mac_Arm', revision))
+      .toThrow('Multiple exact Chromium snapshot archives');
+  });
+
+  it.each<[string, unknown]>([
+    ['missing URL', undefined],
+    ['non-HTTPS URL', macMediaLink.replace('https:', 'http:')],
+    ['unknown origin', macMediaLink.replace('www.googleapis.com', 'archive.example.test')],
+    ['wrong object', mediaLinkFor(winObject, 'https://www.googleapis.com/download', 'alt=media')],
+    ['wrong bucket', macMediaLink.replace('chromium-browser-snapshots', 'archive-fixture')],
+    ['non-default port', macMediaLink.replace('.com/', '.com:8443/')],
+    ['credentials', macMediaLink.replace('https://', 'https://fixture@')],
+    ['fragment', `${macMediaLink}#fixture`],
+    ['missing media mode', macMediaLink.replace('&alt=media', '')],
+    ['multiple media modes', `${macMediaLink}&alt=json`],
+    ['non-decimal generation', macMediaLink.replace('1748311592304084', 'fixture')],
+  ])('rejects %s on an exact row without exposing the URL', (_label, mediaLink) => {
+    expect(() => decodeSnapshotArchive({ items: [{ name: macObject, mediaLink }] }, 'Mac_Arm', revision))
+      .toThrow(/^Invalid Chromium snapshot archive download URL\.$/);
+  });
+});
 
 describe(`downloader with guarded fetch and local fixtures (${host})`, () => {
   let home: string;
@@ -81,20 +158,14 @@ describe(`downloader with guarded fetch and local fixtures (${host})`, () => {
   }
 
   (target ? it : it.skip)('requests metadata for exactly the native snapshot prefix and revision', async () => {
-    const revision = '1465706';
-    const fixture: RevisionMetadata = {
+    const name = `${target!.prefix}/${revision}/${target!.archive}`;
+    const mediaLink = mediaLinkFor(name, 'https://www.googleapis.com/download', 'generation=1748311592304084&alt=media');
+    fetchMock.mockResolvedValueOnce(Response.json({
       kind: 'storage#objects',
-      items: [{
-        kind: 'storage#object',
-        name: `${target!.prefix}/${revision}/${target!.archive}`,
-        mediaLink: assetUrl,
-        size: String(marker.length),
-        updated: '2026-01-01T00:00:00Z',
-      }],
-    };
-    fetchMock.mockResolvedValueOnce(Response.json(fixture));
+      items: [{ kind: 'storage#object', name, mediaLink }],
+    }));
 
-    await expect(fetchRevisionMetadata(revision)).resolves.toEqual(fixture);
+    await expect(fetchRevisionArchive(revision)).resolves.toEqual({ name, mediaLink });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const url = new URL(String(fetchMock.mock.calls[0][0]));
@@ -104,19 +175,21 @@ describe(`downloader with guarded fetch and local fixtures (${host})`, () => {
     expect(url.searchParams.get('prefix')).toBe(`${target!.prefix}/${revision}/`);
   });
 
-  (target ? it : it.skip)('distinguishes metadata HTTP errors from a successful empty listing', async () => {
+  (target ? it : it.skip)('distinguishes HTTP errors, empty listings, and malformed JSON', async () => {
     const revision = '1465706';
     fetchMock
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
-      .mockResolvedValueOnce(Response.json({ items: [] }));
+      .mockResolvedValueOnce(Response.json({ items: [] }))
+      .mockResolvedValueOnce(new Response('fixture, not JSON'));
 
-    await expect(fetchRevisionMetadata(revision)).rejects.toThrow('HTTP 404');
-    await expect(fetchRevisionMetadata(revision)).rejects.toThrow(`No files found for revision ${revision}`);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await expect(fetchRevisionArchive(revision)).rejects.toThrow('HTTP 404');
+    await expect(fetchRevisionArchive(revision)).rejects.toThrow(`No files found for revision ${revision}`);
+    await expect(fetchRevisionArchive(revision)).rejects.toThrow(/^Invalid Chromium snapshot metadata JSON\.$/);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   (target ? it.skip : it)('rejects unsupported snapshot targets before any metadata request', async () => {
-    await expect(fetchRevisionMetadata('1465706')).rejects.toThrow(
+    await expect(fetchRevisionArchive('1465706')).rejects.toThrow(
       `Unsupported platform: ${process.platform} ${process.arch}`
     );
     expect(fetchMock).not.toHaveBeenCalled();

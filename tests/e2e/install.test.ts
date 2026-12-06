@@ -23,6 +23,12 @@ const windows = host === 'win32/x64';
 const nativeInstall = mac || windows;
 const version = '138.0.7204.185';
 const revision = '1465706';
+const snapshotPrefix = mac ? 'Mac_Arm' : 'Win_x64';
+const snapshotZipName = mac ? 'chrome-mac.zip' : 'chrome-win.zip';
+const exactSnapshotObject = `${snapshotPrefix}/${revision}/${snapshotZipName}`;
+const metadataEndpoint = 'https://www.googleapis.com/storage/v1/b/chromium-browser-snapshots/o';
+const mediaEndpoint = 'https://www.googleapis.com/download/storage/v1/b/chromium-browser-snapshots/o/';
+const fixtureGeneration = '1735689600000000';
 const marker = 'archive fixture only; never executed';
 type FixtureLayout = 'valid' | 'incomplete' | 'headless' | 'corrupt';
 type Invocation = { cwd?: string; chvmHome?: string; noCache?: boolean };
@@ -75,21 +81,38 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
 
   function runInstall(
     layout: FixtureLayout,
-    failures: { promotion?: boolean; cleanup?: boolean; receipt?: 'partial-write' | 'rename'; downloadSink?: boolean } = {},
+    failures: {
+      promotion?: boolean;
+      cleanup?: boolean;
+      receipt?: 'partial-write' | 'rename';
+      downloadSink?: boolean;
+      missingExactArchive?: boolean;
+    } = {},
     invocation: Invocation = {}
   ) {
     const archive = fixtureArchive(layout);
     const preload = join(temp, 'fetch-fixture.cjs');
-    const prefix = mac ? 'Mac_Arm' : 'Win_x64';
-    const zipName = mac ? 'chrome-mac.zip' : 'chrome-win.zip';
+    const objectName = failures.missingExactArchive ? exactSnapshotObject + '.backup' : exactSnapshotObject;
+    const mediaLink = mediaEndpoint + encodeURIComponent(objectName) + '?generation=' + fixtureGeneration + '&alt=media';
 
     // This replaces fetch in the CLI child. Unexpected URLs are rejected,
     // not forwarded to a network client.
     writeFileSync(preload, `
       const fileSystem = require('node:fs');
       const { appendFileSync, readFileSync } = fileSystem;
-      const metadata = 'https://www.googleapis.com/storage/v1/b/chromium-browser-snapshots/o';
-      const download = 'https://archive.example.test/' + ${JSON.stringify(zipName)};
+      const metadata = ${JSON.stringify(metadataEndpoint)};
+      const download = ${JSON.stringify(mediaLink)};
+      const listing = ${JSON.stringify({
+        kind: 'storage#objects',
+        items: [{
+          kind: 'storage#object',
+          name: objectName,
+          mediaLink,
+          generation: fixtureGeneration,
+          size: String(statSync(archive).size),
+          updated: '2025-01-01T00:00:00.000Z',
+        }],
+      })};
       const fs = require('node:fs/promises');
       const { basename, dirname, join } = require('node:path');
       const failures = ${JSON.stringify(failures)};
@@ -151,8 +174,8 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
         const url = new URL(input);
         appendFileSync(${JSON.stringify(requests)}, url.origin + url.pathname + '\\n');
         if (url.origin + url.pathname === metadata &&
-            url.searchParams.get('prefix') === ${JSON.stringify(prefix + '/' + revision + '/')}) {
-          return Response.json({ items: [{ name: ${JSON.stringify(zipName)}, mediaLink: download }] });
+            url.searchParams.get('prefix') === ${JSON.stringify(snapshotPrefix + '/' + revision + '/')}) {
+          return Response.json(listing);
         }
         if (url.href === download) {
           const bytes = readFileSync(${JSON.stringify(archive)});
@@ -347,8 +370,8 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     expect(result.status).toBe(0);
     expect(result.stderr).toContain(`Installed ${version}`);
     expect(readFileSync(requests, 'utf8').trim().split('\n')).toEqual([
-      'https://www.googleapis.com/storage/v1/b/chromium-browser-snapshots/o',
-      `https://archive.example.test/${mac ? 'chrome-mac.zip' : 'chrome-win.zip'}`,
+      metadataEndpoint,
+      mediaEndpoint + encodeURIComponent(exactSnapshotObject),
     ]);
     const executable = join(finalPath, ...executableParts);
     expect(readFileSync(executable, 'utf8')).toBe(marker);
@@ -376,8 +399,8 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     expect(result.status).toBe(0);
     expect(result.stderr).toContain(`Installed ${version}`);
     expect(readFileSync(requests, 'utf8').trim().split('\n')).toEqual([
-      'https://www.googleapis.com/storage/v1/b/chromium-browser-snapshots/o',
-      `https://archive.example.test/${mac ? 'chrome-mac.zip' : 'chrome-win.zip'}`,
+      metadataEndpoint,
+      mediaEndpoint + encodeURIComponent(exactSnapshotObject),
     ]);
     expect(JSON.parse(readFileSync(registry, 'utf8'))[version]).toMatchObject({ revision, path: finalPath });
     expect(readFileSync(join(finalPath, ...executableParts), 'utf8')).toBe(marker);
@@ -443,6 +466,17 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
       expect(readFileSync(join(detached, 'note.txt'), 'utf8')).toBe(marker);
     }
   );
+
+  (nativeInstall ? it : it.skip)('does not download a sibling when the exact snapshot archive is absent', () => {
+    const result = runInstall('valid', { missingExactArchive: true });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('No exact Chromium snapshot archive');
+    expect(readFileSync(requests, 'utf8').trim().split('\n')).toEqual([metadataEndpoint]);
+    expect(existsSync(finalPath)).toBe(false);
+    expect(existsSync(registry)).toBe(false);
+    expect(readdirSync(join(home, 'tmp'))).toEqual([]);
+    expect(readdirSync(join(home, 'installs'))).toEqual([]);
+  });
 
   (nativeInstall ? it : it.skip)('rejects an incomplete archive without promoting it or recording it', () => {
     const result = runInstall('incomplete');
