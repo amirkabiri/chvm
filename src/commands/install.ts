@@ -144,7 +144,7 @@ export async function installChromium(
       }
 
       const branchPosition = resolved.chromium_main_branch_position;
-      if (!Number.isSafeInteger(branchPosition) || branchPosition === null || branchPosition <= 0) {
+      if (typeof branchPosition !== 'number' || !Number.isSafeInteger(branchPosition) || branchPosition <= 0) {
         throw new Error(`No Chromium snapshot revision is available for ${resolved.version}.`);
       }
       const revision = String(branchPosition);

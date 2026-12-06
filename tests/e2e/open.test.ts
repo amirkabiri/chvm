@@ -40,9 +40,11 @@ describe('chvm open (bundled CLI, offline)', () => {
     return file;
   }
 
-  it('selects an installed exact revision without a catalog, stopping at the missing executable', () => {
+  it.each(['missing', 'malformed'])('checks an installed exact revision with a %s catalog without launching', (state) => {
     writeRegistry();
-    rmSync(join(home, 'available.json'));
+    const cache = join(home, 'available.json');
+    if (state === 'missing') rmSync(cache);
+    else writeFileSync(cache, 'null');
     const result = runBuiltCli(['open', String(oldRevision)], home);
     expect(result.status).toBe(1);
     expect(result.stdout).not.toContain('Opening Chromium');

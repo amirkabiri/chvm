@@ -93,6 +93,20 @@ describe('chvm uninstall (bundled CLI)', () => {
     }
   });
 
+  it('does not need a valid catalog to remove an exact installed revision', () => {
+    const cache = join(home, 'available.json');
+    writeFileSync(cache, '[null]');
+    const selected = fixture(target);
+    writeFileSync(registry, JSON.stringify({ [target]: selected.entry }));
+
+    const result = runBuiltCli(['uninstall', '882387'], home);
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain(`Uninstalled ${target}`);
+    expect(readFileSync(cache, 'utf8')).toBe('[null]');
+    expect(JSON.parse(readFileSync(registry, 'utf8'))).toEqual({});
+  });
+
   it('refuses ambiguous numeric revisions but still accepts an exact dotted label', () => {
     const revision = '882387';
     const legacy = fixture(revision);

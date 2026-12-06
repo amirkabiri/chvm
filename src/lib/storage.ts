@@ -7,7 +7,14 @@ import { homedir } from 'os';
 import { join } from 'path';
 import fs from 'fs/promises';
 import { existsSync } from 'fs';
-import { Version } from '../manifest/shared/types';
+
+// The ordinary on-disk cache may predate the current upstream manifest.
+// Only the fields the snapshot CLI consumes are part of this boundary.
+export interface CachedChromiumVersion {
+  version: string;
+  channel?: string | null;
+  chromium_main_branch_position?: number | null;
+}
 
 export interface AvailableVersion {
   version: string | null;
@@ -53,17 +60,47 @@ export async function ensureChvmDir(chvmHome: string): Promise<void> {
   }
 }
 
+function isCachedChromiumVersion(value: unknown): value is CachedChromiumVersion {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  const { version, channel, chromium_main_branch_position: position } = row;
+  if (typeof version !== 'string' || (version !== '' && !version.trim()) ||
+      (channel !== undefined && channel !== null && typeof channel !== 'string')) {
+    return false;
+  }
+  if (typeof position === 'number' && Number.isSafeInteger(position) && position > 0) {
+    return true;
+  }
+  // Keep named releases with no mapped snapshot, including the old named
+  // cache format. Do not reinterpret its string revision as a branch position.
+  return version !== '' && (position === null ||
+    (position === undefined && typeof row.revision === 'string' && /^[1-9]\d*$/.test(row.revision)));
+}
+
 export async function readAvailableVersions(
   chvmHome: string
-): Promise<Version[]> {
-  const availablePath = join(chvmHome, 'available.json');
-
-  if (!existsSync(availablePath)) {
-    return [];
+): Promise<CachedChromiumVersion[]> {
+  let content: string;
+  try {
+    content = await fs.readFile(join(chvmHome, 'available.json'), 'utf8');
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
+      return [];
+    }
+    throw new Error('Cannot read the cached Chromium catalog (available.json). Check permissions and run "chvm update --force".', { cause: error });
   }
 
-  const content = await fs.readFile(availablePath, 'utf8');
-  return JSON.parse(content);
+  const message = 'Invalid cached Chromium catalog (available.json). Run "chvm update --force" to refresh it.';
+  let catalog: unknown;
+  try {
+    catalog = JSON.parse(content);
+  } catch (error) {
+    throw new Error(message, { cause: error });
+  }
+  if (!Array.isArray(catalog) || !catalog.every(isCachedChromiumVersion)) {
+    throw new Error(message);
+  }
+  return catalog;
 }
 
 export async function writeAvailableVersions(

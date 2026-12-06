@@ -1,6 +1,6 @@
 import { resolveVersion } from './mapping.js';
 import { parseLocatorReceipt } from './installed-executable.js';
-import type { Version } from '../manifest/shared/types.js';
+import type { CachedChromiumVersion } from './storage.js';
 
 interface LaunchSelection {
   version: string;
@@ -17,7 +17,7 @@ function isRegistry(value: unknown): value is Record<string, unknown> {
 export async function prepareVersionToOpen(
   query: string,
   installed: unknown,
-  readAvailable: () => Promise<Version[]>,
+  readAvailable: () => Promise<CachedChromiumVersion[]>,
   install: (selector: string, options?: { exactRevision: true }) => Promise<{ version: string }>
 ): Promise<LaunchSelection> {
   if (!isRegistry(installed)) throw new Error('Invalid installed Chromium registry.');
@@ -60,7 +60,7 @@ export async function prepareVersionToOpen(
     throw new Error('Version "' + query + '" not found. Run "chvm ls" to see available versions.');
   }
   const position = selected.chromium_main_branch_position;
-  if (position === null || !Number.isSafeInteger(position) || position <= 0) {
+  if (typeof position !== 'number' || !Number.isSafeInteger(position) || position <= 0) {
     throw new Error('No Chromium snapshot revision is available for ' + selected.version + '.');
   }
 

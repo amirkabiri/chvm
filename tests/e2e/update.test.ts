@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runBuiltCli } from '../helpers/run-built-cli.js';
 
 const cli = fileURLToPath(new URL('../../dist/cli.cjs', import.meta.url));
 const updatedVersion = {
@@ -106,6 +107,19 @@ describe('chvm update (bundled CLI, offline)', () => {
       expect(JSON.parse(readFileSync(cache, 'utf8'))).toEqual([updatedVersion]);
     }
   );
+
+  it('restores usable list output after a forced refresh of a damaged catalog', () => {
+    writeFileSync(cache, JSON.stringify([version, null]));
+    const before = runBuiltCli(['ls', '--json'], home);
+    expect(before.status).toBe(1);
+    expect(before.stderr).toContain('chvm update --force');
+
+    const update = runUpdate(refresh, '--force');
+    expect(update.status).toBe(0);
+    const after = runBuiltCli(['ls', '--json'], home);
+    expect(after.status).toBe(0);
+    expect(JSON.parse(after.stdout)).toEqual({ available: [updatedVersion], installed: {} });
+  });
 
   const expectedNonEmpty =
     (process.platform === 'darwin' && process.arch === 'arm64') ||
