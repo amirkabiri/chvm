@@ -65,11 +65,13 @@ try {
   const command = await cdp.send('Browser.getBrowserCommandLine');
   assert.equal(await realpath(command.arguments[0]), executable);
   for (const arg of args) assert.ok(command.arguments.includes(arg), 'Missing launch argument');
-  // Chromium can add its empty built-in flag boundary markers.
-  for (const arg of command.arguments.slice(1)) {
-    assert.ok(args.includes(arg) || ['--flag-switches-begin', '--flag-switches-end'].includes(arg),
-      'Unexpected browser argument name: ' + arg.split('=')[0]);
-  }
+  // Chromium's unattended headless initialization appends noerrdialogs.
+  // Its empty built-in flag boundary markers also appear in the live argv.
+  const ownFlags = ['--noerrdialogs', '--flag-switches-begin', '--flag-switches-end'];
+  const unexpected = command.arguments.slice(1).filter(arg =>
+    !args.includes(arg) && !ownFlags.includes(arg));
+  assert.equal(unexpected.length, 0, 'Unexpected browser arguments: ' +
+    unexpected.map(arg => arg.split('=')[0]).join(', '));
   const page = await browser.newPage({ serviceWorkers: 'block' });
   const url = 'http://127.0.0.1:' + pagePort + '/fixture';
   await page.route('**/*', route => route.request().url() === url ? route.continue() : route.abort());
