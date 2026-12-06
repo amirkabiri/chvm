@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/interactive-open-smoke.yml'
       - 'scripts/check-interactive-open.mjs'
+      - 'scripts/fixtures/native-color-mix.mjs'
       - 'src/commands/open.ts'
       - 'src/lib/prepare-open.ts'
 
@@ -67,3 +68,72 @@ jobs:
         run: |
           $package = Join-Path $env:RUNNER_TEMP 'chvm-interactive-pack/consumer/node_modules/chvm'
           node ./scripts/check-interactive-open.mjs $package
+
+
+  published-css-pair:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      (github.event_name == 'workflow_dispatch' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    name: Published two-build GUI comparison on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.20.2'
+      - name: Verify the public npm package and compare both visible browser windows on loopback
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('chvm published css ' + [Guid]::NewGuid().ToString('N'))
+          $consumer = Join-Path $root 'consumer'
+          $env:CHVM_HOME = Join-Path $root 'browser home'
+          $env:npm_config_registry = 'https://registry.npmjs.org/'
+          $env:npm_config_cache = Join-Path $root 'npm-cache'
+          $env:npm_config_ignore_scripts = 'true'
+          $env:NO_COLOR = '1'
+          New-Item -ItemType Directory -Path $root, $consumer | Out-Null
+          Set-Content -LiteralPath (Join-Path $consumer 'package.json') -Value '{"private":true}'
+          try {
+            Push-Location $consumer
+            try {
+              npm pack chvm@1.10.9 --ignore-scripts --json --pack-destination $root
+              if ($LASTEXITCODE -ne 0) { throw 'Could not download the pinned npm package' }
+              $tarball = Join-Path $root 'chvm-1.10.9.tgz'
+              $digest = (Get-FileHash -LiteralPath $tarball -Algorithm SHA512).Hash
+              $integrity = 'sha512-' + [Convert]::ToBase64String([Convert]::FromHexString($digest))
+              if ($integrity -cne 'sha512-WalszX2qaqPcRwVy1yFYscLfpw7jnPsIyygwLH0GGsG2o2UTjq2qTXtHDAsyfmgWJaQnShDRFglTMt4qdvZRWw==') {
+                throw 'Published package did not match the sealed release'
+              }
+              npm install --offline --ignore-scripts --no-audit --no-fund --no-save --no-package-lock $tarball
+              if ($LASTEXITCODE -ne 0) { throw 'Could not install the sealed release locally' }
+              $env:npm_config_offline = 'true'
+              npx --yes chvm@1.10.9 update
+              if ($LASTEXITCODE -ne 0) { throw 'update failed' }
+              foreach ($revision in @('1048383','1465706')) {
+                npx --yes chvm@1.10.9 install $revision
+                if ($LASTEXITCODE -ne 0) { throw "install failed for $revision" }
+                $which = @(npx --yes chvm@1.10.9 which $revision)
+                if ($LASTEXITCODE -ne 0 -or $which.Count -ne 1 -or -not (Test-Path -LiteralPath $which[0] -PathType Leaf)) {
+                  throw "which failed for $revision"
+                }
+              }
+            } finally {
+              Pop-Location
+            }
+            $package = Join-Path $consumer 'node_modules/chvm'
+            foreach ($revision in @('1048383','1465706')) {
+              node ./scripts/check-interactive-open.mjs $package $revision $env:CHVM_HOME
+              if ($LASTEXITCODE -ne 0) { throw "Published GUI smoke failed for $revision" }
+            }
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }
