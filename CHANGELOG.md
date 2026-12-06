@@ -1,3 +1,9 @@
+## [1.10.8](https://github.com/amirkabiri/chvm/compare/v1.10.7...v1.10.8) (2026-12-06)
+
+### 📚 Documentation
+
+* surface the Apple Silicon historical coverage boundary ([dba3e9a](https://github.com/amirkabiri/chvm/commit/dba3e9ac3ea5f8fe61f16e4ff58a5cd03a4e7eb4))
+
 ## [1.10.7](https://github.com/amirkabiri/chvm/compare/v1.10.6...v1.10.7) (2026-12-06)
 
 ### 🐛 Bug Fixes
