@@ -18,7 +18,7 @@ import { createLogger } from '../lib/logger.js';
 import { resolveVersion } from '../lib/mapping.js';
 import {
   fetchRevisionArchive,
-  downloadWithProgress,
+  downloadSnapshotArchive,
 } from '../lib/downloader.js';
 import {
   extractZip,
@@ -208,9 +208,12 @@ export async function installChromium(
         spinner.text = `Downloading Chromium ${displayVersion}...`;
         const size = await withSnapshotWorkspace(tmp, async downloadDir => {
           const archive = join(downloadDir, 'browser.zip');
-          await downloadWithProgress(archiveObject.mediaLink, archive, progress => {
+          await downloadSnapshotArchive(archiveObject, archive, progress => {
             spinner.text = `Downloading: ${progress.percentage}% (${Math.round(progress.downloaded / 1024 / 1024)}MB / ${Math.round(progress.total / 1024 / 1024)}MB)`;
           });
+          if (archiveObject.crc32c === undefined) {
+            console.warn(chalk.yellow('Chromium snapshot archive length verified; CRC32C was unavailable.'));
+          }
 
           // Stage beside the final path so promotion uses a rename even when
           // downloads and installs live on different filesystems. Do not copy

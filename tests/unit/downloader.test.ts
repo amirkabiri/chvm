@@ -7,12 +7,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   decodeSnapshotArchive,
+  downloadSnapshotArchive,
   downloadWithProgress,
   fetchRevisionArchive,
   retryFetch,
   streamDownload,
   validateDownload,
   type DownloadProgress,
+  type SnapshotArchive,
 } from '../../src/lib/downloader.js';
 
 const host = `${process.platform}/${process.arch}`;
@@ -27,6 +29,11 @@ const revision = '1465706';
 const macObject = `Mac_Arm/${revision}/chrome-mac.zip`;
 const winObject = `Win_x64/${revision}/chrome-win.zip`;
 const macMediaLink = mediaLinkFor(macObject, 'https://www.googleapis.com/download', 'generation=1748311592304084&alt=media');
+
+const checkText = '123456789';
+// Standard CRC32C check vector: 0xe3069283, encoded as four big-endian bytes.
+const checkCrc32c = '4waSgw==';
+const snapshot = { name: macObject, mediaLink: macMediaLink, size: checkText.length, crc32c: checkCrc32c };
 
 function mediaLinkFor(
   name: string,
@@ -54,8 +61,12 @@ describe('selected Chromium archive metadata', () => {
     ['Win_x64', winObject, mediaLinkFor(winObject, 'https://content-storage.googleapis.com/download', 'alt=media')],
   ])('selects the exact %s archive and preserves the official media URL', (platform, name, mediaLink) => {
     expect(decodeSnapshotArchive({
-      items: [{ name: `${name}.backup` }, { name: 'unrelated.zip' }, { name, mediaLink }],
-    }, platform, revision)).toEqual({ name, mediaLink });
+      items: [
+        { name: `${name}.backup` },
+        { name: 'unrelated.zip' },
+        { name, mediaLink, size: '9', crc32c: checkCrc32c, contentEncoding: 'identity' },
+      ],
+    }, platform, revision)).toEqual({ name, mediaLink, size: 9, crc32c: checkCrc32c });
   });
 
   it.each<[string, unknown]>([
@@ -92,6 +103,50 @@ describe('selected Chromium archive metadata', () => {
     expect(() => decodeSnapshotArchive({ items: [item, item] }, 'Mac_Arm', revision))
       .toThrow('Multiple exact Chromium snapshot archives');
   });
+
+  it('allows only a truly absent CRC32C to fall back to verified length', () => {
+    expect(decodeSnapshotArchive({
+      items: [{ name: macObject, mediaLink: macMediaLink, size: '9' }],
+    }, 'Mac_Arm', revision)).toStrictEqual({ name: macObject, mediaLink: macMediaLink, size: 9 });
+  });
+
+  it.each<[string, unknown]>([
+    ['missing', undefined],
+    ['non-string', 9],
+    ['zero', '0'],
+    ['negative', '-9'],
+    ['leading zero', '09'],
+    ['trailing newline', '9\n'],
+    ['fractional', '9.0'],
+    ['unsafe integer', '9007199254740992'],
+  ])('rejects a %s stored size', (_label, size) => {
+    expect(() => decodeSnapshotArchive({
+      items: [{ name: macObject, mediaLink: macMediaLink, size }],
+    }, 'Mac_Arm', revision)).toThrow(/^Invalid Chromium snapshot archive metadata size\.$/);
+  });
+
+  it.each<[string, unknown]>([
+    ['undefined', undefined],
+    ['null', null],
+    ['empty', ''],
+    ['wrong length', 'MTIzNA='],
+    ['non-canonical pad bits', '4waSgx=='],
+    ['URL-safe alphabet', '-waSgw=='],
+    ['missing padding', '4waSgw'],
+  ])('refuses present %s CRC32C rather than falling back to length', (_label, crc32c) => {
+    expect(() => decodeSnapshotArchive({
+      items: [{ name: macObject, mediaLink: macMediaLink, size: '9', crc32c }],
+    }, 'Mac_Arm', revision)).toThrow(/^Invalid Chromium snapshot archive metadata CRC32C\.$/);
+  });
+
+  it.each<[string, unknown]>([['gzip', 'gzip'], ['null', null], ['empty', '']])(
+    'refuses %s stored content encoding',
+    (_label, contentEncoding) => {
+      expect(() => decodeSnapshotArchive({
+        items: [{ name: macObject, mediaLink: macMediaLink, size: '9', contentEncoding }],
+      }, 'Mac_Arm', revision)).toThrow(/^Invalid Chromium snapshot archive metadata content encoding\.$/);
+    }
+  );
 
   it.each<[string, unknown]>([
     ['missing URL', undefined],
@@ -162,10 +217,10 @@ describe(`downloader with guarded fetch and local fixtures (${host})`, () => {
     const mediaLink = mediaLinkFor(name, 'https://www.googleapis.com/download', 'generation=1748311592304084&alt=media');
     fetchMock.mockResolvedValueOnce(Response.json({
       kind: 'storage#objects',
-      items: [{ kind: 'storage#object', name, mediaLink }],
+      items: [{ kind: 'storage#object', name, mediaLink, size: '9', crc32c: checkCrc32c }],
     }));
 
-    await expect(fetchRevisionArchive(revision)).resolves.toEqual({ name, mediaLink });
+    await expect(fetchRevisionArchive(revision)).resolves.toEqual({ name, mediaLink, size: 9, crc32c: checkCrc32c });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const url = new URL(String(fetchMock.mock.calls[0][0]));
@@ -173,16 +228,20 @@ describe(`downloader with guarded fetch and local fixtures (${host})`, () => {
     expect(url.pathname).toBe('/storage/v1/b/chromium-browser-snapshots/o');
     expect(url.searchParams.get('delimiter')).toBe('/');
     expect(url.searchParams.get('prefix')).toBe(`${target!.prefix}/${revision}/`);
+    expect(url.searchParams.get('fields')).toContain('size,crc32c,contentEncoding');
   });
 
   (target ? it : it.skip)('distinguishes HTTP errors, empty listings, and malformed JSON', async () => {
     const revision = '1465706';
+    const cancel = jest.fn<() => void>();
+    const unusedBody = new ReadableStream<Uint8Array>({ cancel });
     fetchMock
-      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(unusedBody, { status: 404 }))
       .mockResolvedValueOnce(Response.json({ items: [] }))
       .mockResolvedValueOnce(new Response('fixture, not JSON'));
 
     await expect(fetchRevisionArchive(revision)).rejects.toThrow('HTTP 404');
+    expect(cancel).toHaveBeenCalledTimes(1);
     await expect(fetchRevisionArchive(revision)).rejects.toThrow(`No files found for revision ${revision}`);
     await expect(fetchRevisionArchive(revision)).rejects.toThrow(/^Invalid Chromium snapshot metadata JSON\.$/);
     expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -193,6 +252,84 @@ describe(`downloader with guarded fetch and local fixtures (${host})`, () => {
       `Unsupported platform: ${process.platform} ${process.arch}`
     );
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([{ 'content-encoding': 'identity', 'content-length': '9' }, undefined])(
+    'verifies exact bytes and CRC32C in one stream with or without optional headers',
+    async headers => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(Buffer.from(checkText.slice(0, 3)));
+          controller.enqueue(Buffer.from(checkText.slice(3)));
+          controller.close();
+        },
+      });
+      fetchMock.mockResolvedValueOnce(new Response(body, { headers }));
+      const progress: DownloadProgress[] = [];
+
+      await downloadSnapshotArchive(snapshot, outputPath, sample => progress.push(sample));
+
+      expect(await readFile(outputPath, 'utf8')).toBe(checkText);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toBe(macMediaLink);
+      expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('accept-encoding')).toBe('identity');
+      expect(progress).toEqual([
+        { downloaded: 3, total: 9, percentage: 33 },
+        { downloaded: 9, total: 9, percentage: 100 },
+      ]);
+    }
+  );
+
+  it('checks actual length when the metadata omits CRC32C', async () => {
+    const lengthOnly: SnapshotArchive = { name: macObject, mediaLink: macMediaLink, size: 9 };
+    fetchMock.mockResolvedValueOnce(new Response(checkText));
+    await expect(downloadSnapshotArchive(lengthOnly, outputPath)).resolves.toBeUndefined();
+    expect(await readFile(outputPath, 'utf8')).toBe(checkText);
+
+    fetchMock.mockResolvedValueOnce(new Response(checkText.slice(0, -1)));
+    await expect(downloadSnapshotArchive(lengthOnly, outputPath))
+      .rejects.toThrow('Chromium snapshot archive length did not match metadata.');
+  });
+
+  it('rejects changed bytes of the exact expected length without a retry or fallback', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('12345678X', { headers: { 'content-length': '9' } }));
+    await expect(downloadSnapshotArchive(snapshot, outputPath))
+      .rejects.toThrow('Chromium snapshot archive CRC32C did not match metadata.');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, string]>([
+    ['short', '12345678'],
+    ['overlong', '123456789X'],
+  ])('rejects a %s stream regardless of its declared Content-Length', async (label, text) => {
+    fetchMock.mockResolvedValueOnce(new Response(text, { headers: { 'content-length': '9' } }));
+    const progress = jest.fn();
+    await expect(downloadSnapshotArchive(snapshot, outputPath, progress))
+      .rejects.toThrow('Chromium snapshot archive length did not match metadata.');
+    if (label === 'overlong') {
+      // The single overflowing chunk is rejected before reaching the writer.
+      expect(progress).not.toHaveBeenCalled();
+      if (existsSync(outputPath)) expect(await readFile(outputPath)).toHaveLength(0);
+    }
+  });
+
+  it.each<[string, ResponseInit, string]>([
+    ['206 response', { status: 206 }, 'HTTP 200 without Content-Range'],
+    ['200 with Content-Range', { headers: { 'content-range': 'bytes 0-8/9' } }, 'HTTP 200 without Content-Range'],
+    ['transformed body', { headers: { 'content-encoding': 'gzip' } }, 'identity content encoding'],
+    ['wrong header length', { headers: { 'content-length': '8' } }, 'Content-Length did not match metadata'],
+    ['malformed header length', { headers: { 'content-length': '9, 9' } }, 'Content-Length did not match metadata'],
+  ])('cancels %s without opening a destination', async (_label, init, error) => {
+    await writeFile(outputPath, marker);
+    const cancel = jest.fn<() => void>();
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    fetchMock.mockResolvedValueOnce(new Response(body, init));
+
+    await expect(downloadSnapshotArchive(snapshot, outputPath)).rejects.toThrow(error);
+
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await readFile(outputPath)).toEqual(marker);
   });
 
   it('writes every byte and reports increasing progress up to 100%', async () => {
