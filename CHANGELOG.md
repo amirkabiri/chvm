@@ -1,3 +1,9 @@
+## [1.10.1](https://github.com/amirkabiri/chvm/compare/v1.10.0...v1.10.1) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* **ls:** reject an invalid installed registry without changing receipts ([#118](https://github.com/amirkabiri/chvm/issues/118)) ([c06c33b](https://github.com/amirkabiri/chvm/commit/c06c33b4082d4144361bff84370bcaaf21b89d1e))
+
 ## [1.10.0](https://github.com/amirkabiri/chvm/compare/v1.9.1...v1.10.0) (2026-12-06)
 
 ### ✨ Features
