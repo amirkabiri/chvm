@@ -56,6 +56,6 @@ export function registerUninstallCommand(program: Command): void {
   program
     .command('uninstall <version>')
     .description('Uninstall a specific Chromium version')
-    .option('--force', 'Force uninstall even if running')
+    .option('--force', 'Compatibility flag; does not bypass uninstall validation')
     .action(uninstallCommand);
 }
