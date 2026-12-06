@@ -94,12 +94,12 @@ def stage(archive, output):
                      "Link resolves outside staged bundle")
             files = sum(v[1] == stat.S_IFREG for v in index.values())
             need(files == 157, "Unexpected regular file count")
-            return app, files, len(links)
+            return app, files, len(links), sum(name.endswith("/_CodeSignature/CodeResources") for name in index)
 
 if __name__ == "__main__":
     need(len(sys.argv) == 2, "Pass only the local exact ZIP")
     with tempfile.TemporaryDirectory(prefix="chvm-arm-882387-owned-") as work:
-        app, files, links = stage(Path(sys.argv[1]), Path(work))
+        app, files, links, resource_seals = stage(Path(sys.argv[1]), Path(work))
         signature = None
         architectures = None
         if sys.platform == "darwin":
@@ -120,17 +120,38 @@ if __name__ == "__main__":
                 architectures.append(archs)
             # Static macOS signature verification only; never re-sign, change
             # quarantine, or execute a binary from the staged application.
-            check = subprocess.run(
-                ["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45,
-                env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
-            )
-            signature = {"verified": check.returncode == 0, "returnCode": check.returncode}
+            def inspect_signature(path, deep=False):
+                options = ["--deep"] if deep else []
+                check = subprocess.run(
+                    ["/usr/bin/codesign", "--verify", "--strict", *options, str(path)],
+                    capture_output=True, text=True, timeout=45,
+                    env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+                )
+                output = check.stderr.lower()
+                patterns = {
+                    "unsigned": ("not signed at all",),
+                    "resource-seal": ("sealed resource", "resource envelope", "unsealed contents"),
+                    "bundle-layout": ("bundle format", "bundle format unrecognized"),
+                    "signature-invalid": ("invalid signature", "signature is invalid"),
+                }
+                reason = None
+                if check.returncode:
+                    # Report categories only, never paths or raw verifier logs.
+                    reason = next((kind for kind, phrases in patterns.items()
+                                   if any(message in output for message in phrases)), "other")
+                return {"verified": check.returncode == 0, "returnCode": check.returncode, "reason": reason}
+
+            signature = {
+                "bundle": inspect_signature(app, deep=True),
+                "main": inspect_signature(paths[0]),
+                "framework": inspect_signature(paths[1]),
+            }
         print(json.dumps({
             "archive": "Mac_Arm/882387",
             "files": files,
             "links": links,
             "bundleStaged": True,
+            "archiveCodeResourceRecords": resource_seals,
             "mainAndFrameworkArchitectures": architectures,
             "staticSignature": signature,
             "browserExecuted": False,
