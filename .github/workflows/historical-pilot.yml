@@ -1,0 +1,53 @@
+name: Isolated historical snapshot install
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/historical-pilot.yml'
+      - 'src/commands/research.ts'
+      - 'src/lib/historical-*.ts'
+      - 'tests/e2e/research.test.ts'
+      - 'scripts/release/check-historical-pilot.ps1'
+
+permissions:
+  contents: read
+
+jobs:
+  install-only:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Verify the isolated install and lookup from the packed CLI without launching Chromium
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $packDir = Join-Path $env:RUNNER_TEMP ('chvm packed pilot ' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $packDir | Out-Null
+          try {
+            $cache = Join-Path $packDir 'npm cache'
+            $version = (Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version
+            $packedOutput = npm pack --offline --ignore-scripts --json --cache $cache --pack-destination $packDir
+            if ($LASTEXITCODE -ne 0) { throw 'npm pack failed' }
+            $packed = @(($packedOutput -join [Environment]::NewLine) | ConvertFrom-Json)
+            if ($packed.Count -ne 1 -or $packed[0].name -cne 'chvm' -or
+                $packed[0].version -cne $version -or $packed[0].filename -cne "chvm-$version.tgz") {
+              throw 'Unexpected package'
+            }
+            $tarball = Join-Path $packDir $packed[0].filename
+            & ./scripts/release/check-historical-pilot.ps1 -Tarball $tarball -Version $version -Integrity $packed[0].integrity
+          } finally {
+            Remove-Item -LiteralPath $packDir -Recurse -Force
+          }
