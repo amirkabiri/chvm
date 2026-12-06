@@ -7,18 +7,39 @@ import { join } from 'path';
 import { existsSync } from 'fs';
 import fs from 'fs/promises';
 
+const retryMinDelayMs = 100;
+const retryMaxDelayMs = 1000;
+const retryFactor = 2;
+
 export interface LockOptions {
   timeout?: number;
+  maxScheduledWaitMs?: number;
   staleTimeout?: number;
 }
 
 export type ReleaseLock = () => Promise<void>;
 
+// Bound scheduled retry delays, not filesystem time or a wall-clock deadline.
+export function retriesWithinDelayBudget(budgetMs: number): number {
+  if (!Number.isFinite(budgetMs)) return 0;
+
+  let remaining = Math.floor(budgetMs);
+  let delay = retryMinDelayMs;
+  let retries = 0;
+  while (delay < retryMaxDelayMs && remaining >= delay) {
+    remaining -= delay;
+    delay = Math.min(delay * retryFactor, retryMaxDelayMs);
+    retries++;
+  }
+  // Once backoff reaches the cap, all later delays are identical.
+  return retries + (delay === retryMaxDelayMs ? Math.floor(remaining / retryMaxDelayMs) : 0);
+}
+
 export async function acquireLock(
   chvmHome: string,
   options: LockOptions = {}
 ): Promise<ReleaseLock> {
-  const { timeout = 5000, staleTimeout = 60000 } = options;
+  const { timeout = 5000, staleTimeout = 60000, maxScheduledWaitMs } = options;
   const lockFile = join(chvmHome, 'chvm.lock');
 
   // Ensure lock file exists
@@ -36,9 +57,12 @@ export async function acquireLock(
   try {
     const release = await lockfile.lock(lockFile, {
       retries: {
-        retries: Math.floor(timeout / 100),
-        minTimeout: 100,
-        maxTimeout: 1000,
+        retries: maxScheduledWaitMs === undefined
+          ? Math.floor(timeout / retryMinDelayMs)
+          : retriesWithinDelayBudget(maxScheduledWaitMs),
+        minTimeout: retryMinDelayMs,
+        maxTimeout: retryMaxDelayMs,
+        factor: retryFactor,
       },
       stale: staleTimeout,
       realpath: false,

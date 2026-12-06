@@ -1,9 +1,48 @@
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { acquireLock, isLocked, withLock } from '../../src/lib/lock.js';
+import lockfile from 'proper-lockfile';
+import { acquireLock, isLocked, retriesWithinDelayBudget, withLock } from '../../src/lib/lock.js';
+
+describe('install lock retry delay budget', () => {
+  it.each([
+    [0, 0],
+    [99, 0],
+    [100, 1],
+    [299, 1],
+    [300, 2],
+    [699, 2],
+    [700, 3],
+    [1499, 3],
+    [1500, 4],
+    [2499, 4],
+    [2500, 5],
+    [3499, 5],
+    [3500, 6],
+  ])('schedules only complete retry delays for a %i ms budget (%i delays)', (budget, expected) => {
+    expect(retriesWithinDelayBudget(budget)).toBe(expected);
+  });
+
+  it('uses the largest complete schedule within the ten-minute budget', () => {
+    const budget = 600_000;
+    const retries = retriesWithinDelayBudget(budget);
+    expect(retries).toBe(602);
+
+    // Model the retry package's delay recurrence independently of the budget helper.
+    let scheduledMs = 0;
+    let delayMs = 100;
+    for (let index = 0; index < retries; index++) {
+      scheduledMs += delayMs;
+      delayMs = Math.min(delayMs * 2, 1000);
+    }
+    expect(scheduledMs).toBe(599_500);
+    expect(scheduledMs).toBeLessThanOrEqual(budget);
+    expect(scheduledMs + delayMs).toBe(600_500);
+    expect(scheduledMs + delayMs).toBeGreaterThan(budget);
+  });
+});
 
 describe('installer filesystem lock in an isolated home', () => {
   let home: string;
@@ -25,6 +64,25 @@ describe('installer filesystem lock in an isolated home', () => {
     await expect(isLocked(home)).resolves.toBe(false);
     expect(existsSync(anchor)).toBe(false);
     expect(existsSync(lockDirectory)).toBe(false);
+  });
+
+  it('passes the larger retry count only for the opt-in scheduled delay budget', async () => {
+    const release = async () => {};
+    const acquire = jest.spyOn(lockfile, 'lock').mockResolvedValue(release);
+    const options = (retries: number) => expect.objectContaining({
+      realpath: false,
+      retries: expect.objectContaining({ retries, minTimeout: 100, maxTimeout: 1000, factor: 2 }),
+      stale: 60_000,
+    });
+    try {
+      await expect(acquireLock(home)).resolves.toBe(release);
+      await expect(acquireLock(home, { maxScheduledWaitMs: 600_000 })).resolves.toBe(release);
+      expect(acquire).toHaveBeenCalledTimes(2);
+      expect(acquire).toHaveBeenNthCalledWith(1, anchor, options(50));
+      expect(acquire).toHaveBeenNthCalledWith(2, anchor, options(602));
+    } finally {
+      acquire.mockRestore();
+    }
   });
 
   it('rejects immediate contention while held and allows reacquisition after release', async () => {

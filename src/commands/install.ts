@@ -260,8 +260,9 @@ export async function installChromium(
       }
       return { version: installKey, path: finalPath };
     },
-    { timeout: 600000 }
-  ); // 10 minute timeout
+    // Ten-minute budget for scheduled lock retries, not the install itself.
+    { maxScheduledWaitMs: 600_000 }
+  );
 }
 
 export async function installCommand(
