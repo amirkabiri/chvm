@@ -168,16 +168,15 @@ describe('Unit: storage module', () => {
     });
   });
 
-  describe('readInstalledVersions', () => {
+  describe('readInstalledRegistry', () => {
     it('should return empty object when file does not exist', async () => {
-      const { readInstalledVersions } = await import(
+      const { readInstalledRegistry } = await import(
         '../../src/lib/storage.js'
       );
 
-      const installed = await readInstalledVersions(testChvmDir);
+      const installed = await readInstalledRegistry(testChvmDir);
 
-      expect(typeof installed).toBe('object');
-      expect(Object.keys(installed).length).toBe(0);
+      expect(installed).toEqual({});
     });
 
     it('should parse and return installed.json', async () => {
@@ -193,10 +192,10 @@ describe('Unit: storage module', () => {
 
       fs.writeFileSync(installedPath, JSON.stringify(mockData, null, 2));
 
-      const { readInstalledVersions } = await import(
+      const { readInstalledRegistry } = await import(
         '../../src/lib/storage.js'
       );
-      const installed = await readInstalledVersions(testChvmDir);
+      const installed = await readInstalledRegistry(testChvmDir);
 
       expect(installed).toEqual(mockData);
     });
@@ -302,7 +301,7 @@ describe('Unit: storage module', () => {
 
   describe('addInstalledVersion', () => {
     it('should add a version to installed.json', async () => {
-      const { addInstalledVersion, readInstalledVersions } = await import(
+      const { addInstalledVersion, readInstalledRegistry } = await import(
         '../../src/lib/storage.js'
       );
 
@@ -313,11 +312,11 @@ describe('Unit: storage module', () => {
         size: 116242173,
       });
 
-      const installed = await readInstalledVersions(testChvmDir);
+      const installed = await readInstalledRegistry(testChvmDir);
 
-      expect(installed).toHaveProperty(['92.0.4515.159']);
-      expect(installed['92.0.4515.159'].revision).toBe('882387');
-      expect(installed['92.0.4515.159'].installedAt).toBeDefined();
+      expect(installed).toHaveProperty(['92.0.4515.159'], {
+        revision: '882387', path: '/path/to/app', size: 116242173, installedAt: expect.any(String),
+      });
     });
 
     it('should merge with existing installed versions', async () => {
@@ -338,7 +337,7 @@ describe('Unit: storage module', () => {
         )
       );
 
-      const { addInstalledVersion, readInstalledVersions } = await import(
+      const { addInstalledVersion, readInstalledRegistry } = await import(
         '../../src/lib/storage.js'
       );
 
@@ -349,11 +348,48 @@ describe('Unit: storage module', () => {
         size: 116242173,
       });
 
-      const installed = await readInstalledVersions(testChvmDir);
+      const installed = await readInstalledRegistry(testChvmDir);
 
-      expect(Object.keys(installed).length).toBe(2);
       expect(installed).toHaveProperty(['91.0.4472.124']);
       expect(installed).toHaveProperty(['92.0.4515.159']);
+    });
+  });
+
+  describe('installed registry mutation boundary', () => {
+    const version = '92.0.4515.159';
+    const newReceipt = { version, revision: '882387', path: '/fixture/app', size: 5 };
+
+    it.each([
+      ['array envelope', '[  null  ]'],
+      ['scalar envelope', ' 42 '],
+      ['duplicate receipt label', '{"92.0.4515.159":null,"92.0.4515.159":null}'],
+      ['duplicate receipt identity', '{"legacy":{"revision":"123","revision":"124"}}'],
+    ])('does not rewrite a registry with %s via either writer', async (_kind, bytes) => {
+      const { addInstalledVersion, removeInstalledVersion } = await import('../../src/lib/storage.js');
+      const path = join(testChvmDir, 'installed.json');
+      for (const mutate of [
+        () => addInstalledVersion(testChvmDir, newReceipt),
+        () => removeInstalledVersion(testChvmDir, version),
+      ]) {
+        fs.writeFileSync(path, bytes);
+        await expect(mutate()).rejects.toThrow(/invalid|ambiguous/i);
+        expect(fs.readFileSync(path, 'utf8')).toBe(bytes);
+        expect(fs.readdirSync(testChvmDir)).toEqual(['installed.json']);
+      }
+    });
+
+    it('preserves unrelated legacy entries without asserting current receipt fields', async () => {
+      const { addInstalledVersion, removeInstalledVersion } = await import('../../src/lib/storage.js');
+      const path = join(testChvmDir, 'installed.json');
+      const legacy = { miscellaneous: ['unrecognized', null], note: { old: true } };
+      fs.writeFileSync(path, JSON.stringify(legacy));
+      await addInstalledVersion(testChvmDir, newReceipt);
+      expect(JSON.parse(fs.readFileSync(path, 'utf8'))).toEqual({
+        ...legacy,
+        [version]: { revision: '882387', path: '/fixture/app', size: 5, installedAt: expect.any(String) },
+      });
+      await removeInstalledVersion(testChvmDir, version);
+      expect(JSON.parse(fs.readFileSync(path, 'utf8'))).toEqual(legacy);
     });
   });
 
@@ -376,13 +412,13 @@ describe('Unit: storage module', () => {
         )
       );
 
-      const { removeInstalledVersion, readInstalledVersions } = await import(
+      const { removeInstalledVersion, readInstalledRegistry } = await import(
         '../../src/lib/storage.js'
       );
 
       await removeInstalledVersion(testChvmDir, '92.0.4515.159');
 
-      const installed = await readInstalledVersions(testChvmDir);
+      const installed = await readInstalledRegistry(testChvmDir);
 
       expect(installed).not.toHaveProperty(['92.0.4515.159']);
     });

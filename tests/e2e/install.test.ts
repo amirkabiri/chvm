@@ -10,7 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
 import { runBuiltCli } from '../helpers/run-built-cli.js';
@@ -30,6 +30,7 @@ const metadataEndpoint = 'https://www.googleapis.com/storage/v1/b/chromium-brows
 const mediaEndpoint = 'https://www.googleapis.com/download/storage/v1/b/chromium-browser-snapshots/o/';
 const fixtureGeneration = '1735689600000000';
 const marker = 'archive fixture only; never executed';
+const ambiguousRegistry = '{  "legacy": {"revision":"882387","revision":"894099"} }';
 type FixtureLayout = 'valid' | 'incomplete' | 'headless' | 'corrupt';
 type Invocation = { cwd?: string; chvmHome?: string; noCache?: boolean; quiet?: boolean };
 const executableParts = mac ? ['Contents', 'MacOS', 'Chromium'] : ['chrome.exe'];
@@ -103,7 +104,7 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     failures: {
       promotion?: boolean;
       cleanup?: boolean;
-      receipt?: 'partial-write' | 'rename';
+      receipt?: 'partial-write' | 'rename' | 'ambiguous-input';
       downloadSink?: boolean;
       missingExactArchive?: boolean;
       checksumMismatch?: boolean;
@@ -170,7 +171,7 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
           return createWriteStream(path, ...args);
         };
       }
-      if (failures.promotion || failures.receipt === 'rename') {
+      if (failures.promotion || failures.receipt === 'rename' || failures.receipt === 'ambiguous-input') {
         const rename = fs.rename;
         fs.rename = async (from, to) => {
           if (failures.promotion && basename(dirname(to)) === 'installs') {
@@ -180,7 +181,11 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
             appendFileSync(receiptAttempts, 'rename');
             throw Object.assign(new Error('Injected receipt rename error'), { code: 'EACCES' });
           }
-          return rename(from, to);
+          await rename(from, to);
+          if (failures.receipt === 'ambiguous-input' && basename(dirname(to)) === 'installs') {
+            fileSystem.writeFileSync(${JSON.stringify(registry)}, ${JSON.stringify(ambiguousRegistry)});
+            appendFileSync(receiptAttempts, 'ambiguous-input');
+          }
         };
       }
       if (failures.cleanup) {
@@ -635,6 +640,17 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     expect(retried.status).toBe(0);
     expect(readFileSync(join(finalPath, ...executableParts), 'utf8')).toBe(marker);
     expect(JSON.parse(readFileSync(registry, 'utf8'))[version]).toMatchObject({ revision, path: finalPath });
+  });
+
+  (nativeInstall ? it : it.skip)('keeps ambiguous registry bytes observed after promotion', () => {
+    const result = runInstall('valid', { receipt: 'ambiguous-input' });
+    expect(readFileSync(join(temp, 'receipt-attempt.txt'), 'utf8')).toBe('ambiguous-input');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('its receipt could not be saved');
+    expect(readFileSync(registry, 'utf8')).toBe(ambiguousRegistry);
+    expect(readFileSync(join(finalPath, ...executableParts), 'utf8')).toBe(marker);
+    expect(readdirSync(join(home, 'installs'))).toEqual([basename(finalPath)]);
+    expect(readdirSync(join(home, 'tmp'))).toEqual([]);
   });
 
   (nativeInstall ? it : it.skip)('does not copy into the final name if promotion fails', () => {
