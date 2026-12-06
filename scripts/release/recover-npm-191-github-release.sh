@@ -7,6 +7,7 @@ repo=amirkabiri/chvm
 version=1.9.1
 tag=v1.9.1
 placeholder=untagged-93af93bfe3525863f97f
+draft_id=470871963
 tag_commit=cc9935a4182510d3dab399ef38048238bf94d37b
 sri='sha512-EQqZp732OpN/rHOlCsmM2GoQcOKemze90Rl+HD1GuBKgO+qgGPt0HxrJrzU9mtaRi+xQL/GOpmctbkF/98UA0Q=='
 registry=https://registry.npmjs.org
@@ -88,46 +89,19 @@ case "$mode" in
     download "$registry/-/package/chvm/dist-tags" "$stage/dist-tags.json"
     jq -e --arg v "$version" '.latest == $v' "$stage/dist-tags.json" >/dev/null \
       || die 'Only reconcile when the fixed version is still the latest on npm.'
-    # The first attempt already created this exact draft. GitHub also exposes
-    # an untagged placeholder for drafts. Never create another release here.
+    # This draft has been independently resolved by its observed GitHub URL.
+    # Never list candidates, choose a different draft, or create another release.
     draft_html="https://github.com/$repo/releases/tag/$placeholder"
-    matches=$(gh api --paginate "repos/$repo/releases?per_page=100" | jq -esc \
-      --arg pending "$placeholder" --arg url "$draft_html" --arg tag "$tag" '
-      if length > 0 and all(.[]; type == "array")
-      then [.[][] | select(.draft == true and
-        (.tag_name == $pending or .html_url == $url) and .name == $tag and
-        .author.login == "github-actions[bot]")]
-      else error("Unexpected GitHub release list")
-      end')
-    if [[ "$(jq length <<<"$matches")" = 0 ]]; then
-      # The REST list can omit drafts; resolve the same observed URL via GraphQL.
-      matches=$(gh api graphql -f query='
-        query($tag:String!, $pending:String!) {
-          repository(owner:"amirkabiri",name:"chvm") {
-            tagged: release(tagName:$tag) { databaseId isDraft isPrerelease name url }
-            untagged: release(tagName:$pending) { databaseId isDraft isPrerelease name url }
-            recent: releases(first:20,orderBy:{field:CREATED_AT,direction:DESC}) {
-              nodes { databaseId isDraft isPrerelease name url }
-            }
-          }
-        }' -f tag="$tag" -f pending="$placeholder" | jq -ec --arg url "$draft_html" --arg tag "$tag" '
-          .data.repository as $repo |
-          [$repo.tagged, $repo.untagged, $repo.recent.nodes[]?] |
-          map(select(.isDraft == true and .isPrerelease == false and .name == $tag and .url == $url) |
-            {id: .databaseId}) | unique_by(.id)')
-    fi
-    id=$(jq -er 'if length == 1 and (.[0].id | type == "number") then .[0].id else empty end' <<<"$matches") \
-      || die 'Expected the one previously created GitHub draft; will not create a duplicate.'
-    [[ "$id" =~ ^[1-9][0-9]*$ ]] || die 'Unexpected draft ID.'
-    draft_url="repos/$repo/releases/$id"
-    upload_url="https://uploads.github.com/repos/$repo/releases/$id/assets"
+    draft_url="repos/$repo/releases/$draft_id"
+    upload_url="https://uploads.github.com/repos/$repo/releases/$draft_id/assets"
 
     check_draft() {
       gh api "$draft_url" >"$stage/draft.json"
       jq -e --arg tag "$tag" --arg pending "$placeholder" --arg url "$draft_html" \
-        --arg upload "$upload_url{?name,label}" --argjson id "$id" --rawfile notes "$stage/notes.md" '
+        --arg upload "$upload_url{?name,label}" --argjson id "$draft_id" --arg commit "$tag_commit" --rawfile notes "$stage/notes.md" '
         .draft == true and .prerelease == false and .name == $tag and .id == $id and
-        (.tag_name == $pending or .html_url == $url or .tag_name == $tag) and .author.login == "github-actions[bot]" and
+        (.tag_name == $tag or .tag_name == $pending) and .html_url == $url and
+        .target_commitish == $commit and .author.login == "github-actions[bot]" and
         .upload_url == $upload and
         ((.body // "" | sub("\\n+$"; "")) == ($notes | sub("\\n+$"; ""))) and
         (.assets | type == "array" and length <= 4)
@@ -176,7 +150,7 @@ case "$mode" in
     done
     check_remote_tag
     gh api --method PATCH "$draft_url" -f tag_name="$tag" -F draft=false -f make_latest=true | \
-      jq -e --arg tag "$tag" --argjson id "$id" \
+      jq -e --arg tag "$tag" --argjson id "$draft_id" \
         '.draft == false and .tag_name == $tag and .name == $tag and .id == $id' >/dev/null
     printf 'Published verified GitHub page for existing %s; npm was not written.\n' "$tag"
     ;;
