@@ -1,0 +1,102 @@
+name: Published desktop Chromium quickstart
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/published-desktop-quickstart.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  published-quickstart:
+    if: github.repository == 'amirkabiri/chvm' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    name: Published desktop quickstart on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.20.2'
+      - name: Verify the release, run the documented command sequence, and render on loopback
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $commands = @('npx --yes chvm@1.8.0 update', 'npx --yes chvm@1.8.0 install 1465706', 'npx --yes chvm@1.8.0 which 1465706')
+          foreach ($path in @('README.md', 'docs/index.html', 'docs/cli-guide.md')) {
+            $document = Get-Content -LiteralPath $path -Raw
+            foreach ($command in $commands) {
+              if (-not $document.Contains($command)) { throw "$path does not show the tested desktop command: $command" }
+            }
+          }
+          $root = Join-Path $env:RUNNER_TEMP ('desktop quickstart ' + [Guid]::NewGuid().ToString('N'))
+          $consumer = Join-Path $root 'empty consumer'
+          $verified = Join-Path $root 'verified npm package'
+          New-Item -ItemType Directory -Path $root, $consumer, $verified | Out-Null
+          $env:npm_config_registry = 'https://registry.npmjs.org/'
+          $env:npm_config_cache = Join-Path $root 'isolated npm cache'
+          $env:npm_config_ignore_scripts = 'true'
+          $env:NO_COLOR = '1'
+          $env:CHVM_HOME = Join-Path $root 'browser home with spaces'
+          $expectedSRI = 'sha512-UcJ5TO0DI/CpDeqb2Ung2r+P/ckbX6Syj/R3GLDsS82oSZnvF4onttZTFZD2gHt8ezbdl/3d4xxeadly0LkjVA=='
+          Set-Content -LiteralPath (Join-Path $consumer 'package.json') -Value '{"private":true}'
+          try {
+            Push-Location $consumer
+            try {
+              $packJson = npm pack chvm@1.8.0 --ignore-scripts --json --pack-destination $root
+              if ($LASTEXITCODE -ne 0) { throw 'Published npm pack failed' }
+              $packs = @(($packJson -join [Environment]::NewLine) | ConvertFrom-Json)
+              if ($packs.Count -ne 1 -or $packs[0].name -ne 'chvm' -or $packs[0].version -ne '1.8.0' -or $packs[0].filename -ne 'chvm-1.8.0.tgz') {
+                throw 'Unexpected public package'
+              }
+              $tarball = Join-Path $root 'chvm-1.8.0.tgz'
+              $tarHash = (Get-FileHash -LiteralPath $tarball -Algorithm SHA512).Hash
+              $actualSRI = 'sha512-' + [Convert]::ToBase64String([Convert]::FromHexString($tarHash))
+              if ($actualSRI -cne $expectedSRI) { throw 'Published tarball did not match the release integrity' }
+              tar -xzf $tarball -C $verified package/dist/cli.cjs package/package.json
+              if ($LASTEXITCODE -ne 0) { throw 'Could not extract the verified package entries' }
+
+              # Populate npm exec's packument and install with lifecycle scripts disabled.
+              # Run only Node here, not the staged executable, until its bytes are verified.
+              npm exec --yes --package=chvm@1.8.0 -- node --version
+              if ($LASTEXITCODE -ne 0) { throw 'Could not stage the verified version in the npm exec cache' }
+              $expected = Join-Path $verified 'package'
+              $npxCache = Join-Path $env:npm_config_cache '_npx'
+              $installed = @(Get-ChildItem -LiteralPath $npxCache -Directory | ForEach-Object {
+                $candidate = Join-Path $_.FullName 'node_modules/chvm'
+                if (Test-Path -LiteralPath (Join-Path $candidate 'dist/cli.cjs') -PathType Leaf) { $candidate }
+              })
+              if ($installed.Count -ne 1) { throw 'Expected exactly one chvm installation in the isolated npx cache' }
+              $package = $installed[0]
+              foreach ($relative in @('dist/cli.cjs', 'package.json')) {
+                $npxHash = (Get-FileHash -LiteralPath (Join-Path $package $relative) -Algorithm SHA512).Hash
+                $verifiedHash = (Get-FileHash -LiteralPath (Join-Path $expected $relative) -Algorithm SHA512).Hash
+                if ($npxHash -ne $verifiedHash) { throw 'npx installed bytes unlike the verified npm tarball' }
+              }
+              if (Test-Path -LiteralPath $env:CHVM_HOME) { throw 'Quickstart must use a fresh browser home' }
+              # Public commands consume the byte-verified package without another npm fetch.
+              $env:npm_config_offline = 'true'
+              npx --yes chvm@1.8.0 update
+              if ($LASTEXITCODE -ne 0) { throw 'Published quickstart update failed' }
+              npx --yes chvm@1.8.0 install 1465706
+              if ($LASTEXITCODE -ne 0) { throw 'Published quickstart install failed' }
+              $which = @(npx --yes chvm@1.8.0 which 1465706)
+              if ($LASTEXITCODE -ne 0 -or $which.Count -ne 1 -or -not (Test-Path -LiteralPath $which[0] -PathType Leaf)) {
+                throw 'Published quickstart locator did not return one existing executable'
+              }
+            } finally {
+              Pop-Location
+            }
+            node ./scripts/check-native-chromium.mjs $package 1465706 $env:CHVM_HOME $which[0]
+            if ($LASTEXITCODE -ne 0) { throw 'Published quickstart native verification failed' }
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }
