@@ -28,6 +28,29 @@ npx --yes chvm@1.8.0 which 156.0.8078.80 --provider chrome-for-testing
 
 [Managed runner CI](https://github.com/amirkabiri/chvm/actions/runs/47573367436) checks both exact paths from `chvm which` on Ubuntu 22.04 x64. For a non-runner-specific example, the [Jellyfin browser smoke case study](https://github.com/amirkabiri/chvm/blob/main/docs/external-browser-smoke.md) shows how an existing test accepts the executable path without rebuilding chvm. This preview does not support other builds, platforms, `chvm open`, or `chvm uninstall` for this provider.
 
+### Share a two-build reproduction
+
+Run the [tested example](https://amirkabiri.github.io/chvm/#ci-quick-start) in the extracted `chvm-example` folder:
+
+```sh
+npm ci --ignore-scripts
+npm run e2e:playwright
+```
+
+In the example, Chrome `156.0.8078.80` uses a fallback and `158.0.8127.107` draws natively. Both produce the same pixel. When a real test passes on one build and fails on another, share a small public synthetic fixture and put both rows in **Minimal reproduction** in the [browser compatibility form](https://github.com/amirkabiri/chvm/issues/new?template=browser-compatibility.yml). Use the failing pin for the main version field.
+
+```text
+chvm version / provider:
+Host OS release / architecture (native or emulated):
+Runner / version:
+Public fixture or minimal steps:
+Requested pin | Browser-reported version | Stage | Expected | Observed
+Failing pin   |                          |       |          |
+Passing pin   |                          |       |          |
+```
+
+If you did not independently observe the running version, write `not observed`. Report only the relevant stage (install, locate, launch, or render) and a short result. Leave out raw logs, executable paths, proxy settings, and private URLs.
+
 ## Firefox ESR preview on Linux x64
 
 Use a non-root account with GNU tar and xz. This preview manages only Mozilla Firefox ESR `140.0esr` (en-US):
