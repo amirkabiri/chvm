@@ -1,0 +1,55 @@
+name: Ubuntu 26.04 Playwright recipe canary
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ubuntu26-playwright-recipe-canary.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  stock-runner:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: docs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.0'
+      - name: Assert the stock Ubuntu 26.04 x64 image and check the released quickstart
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat /etc/os-release
+          . /etc/os-release
+          test "$ID" = ubuntu && test "$VERSION_ID" = "26.04"
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" -ne 0
+          printf 'ImageOS=%s ImageVersion=%s kernel=%s Node=%s\n' "${ImageOS:-unreported}" "${ImageVersion:-unreported}" "$(uname -r)" "$(node -v)"
+          if test -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns; then
+            printf 'AppArmor unprivileged user namespace policy='
+            cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          fi
+
+          zip=docs/assets/chvm-example-1.8.0.zip
+          echo "9413d738c517797da10d0390938b0390a006540a14887254de418af05fc78f44  $zip" | sha256sum -c
+          grep -Fq 'href="./assets/chvm-example-1.8.0.zip"' docs/index.html
+          work="$(mktemp -d "$RUNNER_TEMP/chvm Ubuntu 26 canary.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          unzip -q "$zip" -d "$work"
+          cd "$work/chvm-example"
+          test "$(node -p 'require("./package.json").dependencies.chvm')" = "1.8.0"
+          test "$(node -p 'require("./package.json").devDependencies?.["@playwright/test"] ?? require("./package.json").dependencies["@playwright/test"]')" = "1.65.0"
+          npm ci --ignore-scripts --no-audit --no-fund --cache "$work/npm-cache"
+          # Use the actual quickstart. Its unchanged spec checks the binary opened,
+          # live version, canvas path and pixel, click and adequate target sandbox.
+          npm run e2e:playwright | tee "$work/playwright.log"
+          for phase in first replay; do
+            grep -Fq "{\"phase\":\"$phase\",\"runner\":\"playwright\",\"chvmVersion\":\"1.8.0\",\"browserVersion\":\"156.0.8078.80\",\"mode\":\"fallback\"," "$work/playwright.log"
+            grep -Fq "{\"phase\":\"$phase\",\"runner\":\"playwright\",\"chvmVersion\":\"1.8.0\",\"browserVersion\":\"158.0.8127.107\",\"mode\":\"drawable\"," "$work/playwright.log"
+          done
