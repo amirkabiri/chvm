@@ -28,6 +28,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function recordedRevision(receipt: unknown): string | undefined {
+  if (!isRecord(receipt) || !Object.hasOwn(receipt, 'revision')) return;
+  const { revision } = receipt;
+  if (typeof revision === 'string' && /^[1-9]\d*$/.test(revision)) return revision;
+}
+
 // Listing needs the registry envelope, not a claim that individual browsers
 // still exist on disk. Keep parsed legacy receipt contents intact for JSON.
 async function readListRegistry(home: string): Promise<Record<string, unknown>> {
@@ -55,33 +61,46 @@ export async function lsCommand(options: LsCommandOptions): Promise<void> {
     if (options.json) {
       console.log(JSON.stringify({ available, installed }, null, 2));
     } else {
+      const catalogKeys = new Set<string>();
       if (available.length === 0) {
-        console.log(
-          chalk.yellow('No versions available. Run "chvm update" first.')
-        );
-        return;
+        console.log(chalk.yellow('No versions available. Run "chvm update" first.'));
+      } else {
+        console.log(chalk.bold('\nAvailable Chromium Versions:\n'));
+        console.log(chalk.gray(tableRow('VERSION', 'CATALOG REVISION', 'CHANNEL', 'STATUS')));
+        console.log(chalk.gray('─'.repeat(64)));
+
+        for (const item of available) {
+          const catalogRevision = item.chromium_main_branch_position?.toString();
+          const key = item.version || catalogRevision;
+          if (key) catalogKeys.add(key);
+          const receipt = key && Object.hasOwn(installed, key) ? installed[key] : undefined;
+          const recorded = recordedRevision(receipt);
+          const status = recorded
+            ? (recorded === catalogRevision ? chalk.green('* installed') : `recorded revision ${recorded}`)
+            : '';
+          console.log(tableRow(
+            tableCell(item.version || '-'),
+            catalogRevision ?? '-',
+            tableCell(item.channel || '-'),
+            status
+          ));
+        }
+        console.log();
       }
 
-      console.log(chalk.bold('\nAvailable Chromium Versions:\n'));
-      console.log(chalk.gray(tableRow('VERSION', 'CATALOG REVISION', 'CHANNEL', 'STATUS')));
-      console.log(chalk.gray('─'.repeat(64)));
-
-      for (const item of available) {
-        const catalogRevision = item.chromium_main_branch_position?.toString();
-        const key = item.version || catalogRevision;
-        const receipt = key && Object.hasOwn(installed, key) ? installed[key] : undefined;
-        const recorded = isRecord(receipt) && Object.hasOwn(receipt, 'revision') ? receipt.revision : undefined;
-        const status = typeof recorded === 'string' && /^[1-9]\d*$/.test(recorded)
-          ? (recorded === catalogRevision ? chalk.green('* installed') : `recorded revision ${recorded}`)
-          : '';
-        console.log(tableRow(
-          tableCell(item.version || '-'),
-          catalogRevision ?? '-',
-          tableCell(item.channel || '-'),
-          status
-        ));
+      let printedHeading = false;
+      for (const [key, receipt] of Object.entries(installed)) {
+        if (catalogKeys.has(key)) continue;
+        const revision = recordedRevision(receipt);
+        if (!revision || (key !== revision && !/^\d+\.\d+\.\d+\.\d+$/.test(key))) continue;
+        if (!printedHeading) {
+          console.log(chalk.bold('Recorded Chromium installs not in the cached catalog:'));
+          console.log(chalk.gray(tableRow('VERSION OR KEY', 'REVISION', '', '')));
+          printedHeading = true;
+        }
+        console.log(tableRow(key, revision, '', ''));
       }
-      console.log();
+      if (printedHeading) console.log();
     }
   } catch (error) {
     console.error(chalk.red(`Error: ${(error as Error).message}`));
