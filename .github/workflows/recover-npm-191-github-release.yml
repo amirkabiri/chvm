@@ -69,7 +69,7 @@ jobs:
           artifact-ids: ${{ needs.verify.outputs.artifact_id }}
           merge-multiple: true
           path: ${{ runner.temp }}/chvm-recovery
-      - name: Create GitHub release without republishing npm or modifying tags
+      - name: Complete the exact existing draft without republishing npm or modifying tags
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

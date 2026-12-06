@@ -6,6 +6,7 @@ set -euo pipefail
 repo=amirkabiri/chvm
 version=1.9.1
 tag=v1.9.1
+placeholder=untagged-93af93bfe3525863f97f
 tag_commit=cc9935a4182510d3dab399ef38048238bf94d37b
 sri='sha512-EQqZp732OpN/rHOlCsmM2GoQcOKemze90Rl+HD1GuBKgO+qgGPt0HxrJrzU9mtaRi+xQL/GOpmctbkF/98UA0Q=='
 registry=https://registry.npmjs.org
@@ -87,31 +88,50 @@ case "$mode" in
     download "$registry/-/package/chvm/dist-tags" "$stage/dist-tags.json"
     jq -e --arg v "$version" '.latest == $v' "$stage/dist-tags.json" >/dev/null \
       || die 'Only reconcile when the fixed version is still the latest on npm.'
-    # Only resume a unique draft whose identity, notes, and existing assets match.
-    get_matches() {
-      gh api --paginate "repos/$repo/releases?per_page=100" | jq -esc --arg tag "$tag" '
-        if length > 0 and all(.[]; type == "array")
-        then [.[][] | select(.tag_name == $tag)]
-        else error("Unexpected GitHub release list")
-        end'
-    }
-    matches=$(get_matches)
-    if [[ $(jq -r length <<<"$matches") = 0 ]]; then
-      gh release create "$tag" --repo "$repo" --verify-tag --target "$tag_commit" --draft --title "$tag" --notes-file "$stage/notes.md"
-      matches=$(get_matches)
+    # The first attempt already created this exact draft. GitHub also exposes
+    # an untagged placeholder for drafts. Never create another release here.
+    draft_html="https://github.com/$repo/releases/tag/$placeholder"
+    matches=$(gh api --paginate "repos/$repo/releases?per_page=100" | jq -esc \
+      --arg pending "$placeholder" --arg url "$draft_html" --arg tag "$tag" '
+      if length > 0 and all(.[]; type == "array")
+      then [.[][] | select(.draft == true and
+        (.tag_name == $pending or .html_url == $url) and .name == $tag and
+        .author.login == "github-actions[bot]")]
+      else error("Unexpected GitHub release list")
+      end')
+    if [[ "$(jq length <<<"$matches")" = 0 ]]; then
+      # The REST list can omit drafts; resolve the same observed URL via GraphQL.
+      matches=$(gh api graphql -f query='
+        query($tag:String!, $pending:String!) {
+          repository(owner:"amirkabiri",name:"chvm") {
+            tagged: release(tagName:$tag) { databaseId isDraft isPrerelease name url }
+            untagged: release(tagName:$pending) { databaseId isDraft isPrerelease name url }
+            recent: releases(first:20,orderBy:{field:CREATED_AT,direction:DESC}) {
+              nodes { databaseId isDraft isPrerelease name url }
+            }
+          }
+        }' -f tag="$tag" -f pending="$placeholder" | jq -ec --arg url "$draft_html" --arg tag "$tag" '
+          .data.repository as $repo |
+          [$repo.tagged, $repo.untagged, $repo.recent.nodes[]?] |
+          map(select(.isDraft == true and .isPrerelease == false and .name == $tag and .url == $url) |
+            {id: .databaseId}) | unique_by(.id)')
     fi
     id=$(jq -er 'if length == 1 and (.[0].id | type == "number") then .[0].id else empty end' <<<"$matches") \
-      || die 'Expected exactly one GitHub release draft for this tag.'
+      || die 'Expected the one previously created GitHub draft; will not create a duplicate.'
     [[ "$id" =~ ^[1-9][0-9]*$ ]] || die 'Unexpected draft ID.'
     draft_url="repos/$repo/releases/$id"
+    upload_url="https://uploads.github.com/repos/$repo/releases/$id/assets"
 
     check_draft() {
       gh api "$draft_url" >"$stage/draft.json"
-      jq -e --arg tag "$tag" --rawfile notes "$stage/notes.md" '
-        .draft == true and .prerelease == false and .tag_name == $tag and .name == $tag and
+      jq -e --arg tag "$tag" --arg pending "$placeholder" --arg url "$draft_html" \
+        --arg upload "$upload_url{?name,label}" --argjson id "$id" --rawfile notes "$stage/notes.md" '
+        .draft == true and .prerelease == false and .name == $tag and .id == $id and
+        (.tag_name == $pending or .html_url == $url or .tag_name == $tag) and .author.login == "github-actions[bot]" and
+        .upload_url == $upload and
         ((.body // "" | sub("\\n+$"; "")) == ($notes | sub("\\n+$"; ""))) and
         (.assets | type == "array" and length <= 4)
-      ' "$stage/draft.json" >/dev/null || die 'Unexpected GitHub draft identity or notes.'
+      ' "$stage/draft.json" >/dev/null || die 'Unexpected GitHub draft identity, notes, or upload destination.'
     }
 
     check_draft
@@ -131,9 +151,19 @@ case "$mode" in
       fi
     done
     [[ "$(jq '.assets | length' "$stage/draft.json")" = "$verified_count" ]] || die 'Draft contains an unknown asset.'
-    if (( ${#missing[@]} > 0 )); then
-      gh release upload "$tag" --repo "$repo" "${missing[@]}"
-    fi
+    for file in "${missing[@]}"; do
+      name=${file##*/}
+      expected="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+      status=$(printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN" | \
+        curl --config - -sS --proto '=https' --max-time 45 --request POST \
+          -H 'Accept: application/vnd.github+json' -H 'Content-Type: application/octet-stream' \
+          --data-binary "@$file" "$upload_url?name=$name" \
+          -w '%{http_code}' -o "$stage/asset-response.json")
+      [[ "$status" = 201 ]] || die "GitHub returned HTTP $status uploading $name."
+      jq -e --arg name "$name" --arg digest "$expected" \
+        '.name == $name and .digest == $digest and .state == "uploaded"' \
+        "$stage/asset-response.json" >/dev/null || die "GitHub upload response did not match $name."
+    done
 
     check_draft
     [[ "$(jq '.assets | length' "$stage/draft.json")" = 4 ]] || die 'Expected all four verified assets.'
