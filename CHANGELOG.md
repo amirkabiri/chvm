@@ -1,3 +1,9 @@
+## [1.10.4](https://github.com/amirkabiri/chvm/compare/v1.10.3...v1.10.4) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* validate exact Chromium snapshot archive metadata ([d104fdc](https://github.com/amirkabiri/chvm/commit/d104fdc2a4c9d55ee1563c3aa4cabfc255137114))
+
 ## [1.10.3](https://github.com/amirkabiri/chvm/compare/v1.10.2...v1.10.3) (2026-12-06)
 
 ### 🐛 Bug Fixes
