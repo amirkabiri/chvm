@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
 import fs from 'fs';
+import promises from 'node:fs/promises';
 import os from 'os';
-import { join } from 'path';
+import { basename, dirname, join } from 'path';
 
 // Mock chvm home for testing
 let testChvmDir: string;
@@ -12,6 +13,7 @@ describe('Unit: storage module', () => {
   });
 
   afterEach(() => {
+    jest.restoreAllMocks();
     if (testChvmDir && fs.existsSync(testChvmDir)) {
       fs.rmSync(testChvmDir, { recursive: true, force: true });
     }
@@ -158,26 +160,100 @@ describe('Unit: storage module', () => {
   });
 
   describe('writeInstalledVersions', () => {
-    it('should write data to installed.json', async () => {
-      const mockData = {
-        '92.0.4515.159': {
-          revision: '882387',
-          path: '/path/to/app',
-          installedAt: '2025-10-01T00:00:00Z',
-          size: 116242173,
-        },
-      };
+    const original = '{  "91.0.4472.124": {"revision":"870763","path":"prior fixture","installedAt":"2025-09-01T00:00:00Z","size":110} }\n';
+    const next = {
+      '92.0.4515.159': {
+        revision: '882387',
+        path: '/path/to/app',
+        installedAt: '2025-10-01T00:00:00Z',
+        size: 116242173,
+      },
+    };
 
-      const { writeInstalledVersions } = await import(
-        '../../src/lib/storage.js'
-      );
-      await writeInstalledVersions(testChvmDir, mockData);
+    function isStage(path: unknown): path is string {
+      return typeof path === 'string' && dirname(path) === testChvmDir &&
+        basename(path).startsWith('.installed.json-');
+    }
 
-      const installedPath = join(testChvmDir, 'installed.json');
-      expect(fs.existsSync(installedPath)).toBe(true);
+    it('replaces the registry with complete JSON and literal dotted keys', async () => {
+      const { writeInstalledVersions } = await import('../../src/lib/storage.js');
+      const installed = join(testChvmDir, 'installed.json');
+      fs.writeFileSync(installed, original);
+      await writeInstalledVersions(testChvmDir, next);
+      expect(fs.readFileSync(installed, 'utf8')).toBe(JSON.stringify(next, null, 2));
+      expect(fs.readdirSync(testChvmDir)).toEqual(['installed.json']);
+    });
 
-      const written = JSON.parse(fs.readFileSync(installedPath, 'utf8'));
-      expect(written).toEqual(mockData);
+    it('leaves the old bytes untouched when writing the stage partially fails', async () => {
+      const { writeInstalledVersions } = await import('../../src/lib/storage.js');
+      const installed = join(testChvmDir, 'installed.json');
+      fs.writeFileSync(installed, original);
+      const error = Object.assign(new Error('simulated partial receipt write'), { code: 'ENOSPC' });
+      const realOpen = promises.open;
+      const partial = jest.fn();
+      jest.spyOn(promises, 'open').mockImplementation(async (path, ...args) => {
+        const handle = await realOpen(path, ...args);
+        if (isStage(path)) {
+          const write = handle.writeFile.bind(handle);
+          handle.writeFile = async () => {
+            await write('{"interrupted":', 'utf8');
+            partial();
+            throw error;
+          };
+        }
+        return handle;
+      });
+
+      await expect(writeInstalledVersions(testChvmDir, next)).rejects.toBe(error);
+      expect(partial).toHaveBeenCalledTimes(1);
+      expect(fs.readFileSync(installed, 'utf8')).toBe(original);
+      expect(fs.readdirSync(testChvmDir)).toEqual(['installed.json']);
+    });
+
+    it('preserves the old registry and original rename error if stage cleanup also fails', async () => {
+      const { writeInstalledVersions } = await import('../../src/lib/storage.js');
+      const installed = join(testChvmDir, 'installed.json');
+      fs.writeFileSync(installed, original);
+      const error = Object.assign(new Error('simulated receipt replacement failure'), { code: 'EACCES' });
+      const cleanupError = new Error('simulated staged file cleanup failure');
+      const realRename = promises.rename;
+      const realRemove = promises.rm;
+      const cleanup = jest.fn();
+      jest.spyOn(promises, 'rename').mockImplementation(async (from, to) => {
+        if (isStage(from) && to === installed) {
+          expect(fs.readFileSync(from, 'utf8')).toBe(JSON.stringify(next, null, 2));
+          expect(fs.readFileSync(installed, 'utf8')).toBe(original);
+          throw error;
+        }
+        return realRename(from, to);
+      });
+      jest.spyOn(promises, 'rm').mockImplementation(async (path, options) => {
+        if (isStage(path)) {
+          cleanup();
+          throw cleanupError;
+        }
+        return realRemove(path, options);
+      });
+
+      await expect(writeInstalledVersions(testChvmDir, next)).rejects.toBe(error);
+      expect(cleanup).toHaveBeenCalledTimes(1);
+      expect(fs.readFileSync(installed, 'utf8')).toBe(original);
+    });
+
+    it('refuses an existing registry reported as shared before staging', async () => {
+      const { writeInstalledVersions } = await import('../../src/lib/storage.js');
+      const installed = join(testChvmDir, 'installed.json');
+      fs.writeFileSync(installed, original);
+      const realStat = promises.lstat;
+      jest.spyOn(promises, 'lstat').mockImplementation(async (...args: Parameters<typeof promises.lstat>) => {
+        const result = await realStat(...args);
+        return args[0] === installed ? Object.assign(result, { nlink: 2 }) : result;
+      });
+      const open = jest.spyOn(promises, 'open');
+
+      await expect(writeInstalledVersions(testChvmDir, next)).rejects.toThrow('direct, unshared file');
+      expect(open).not.toHaveBeenCalled();
+      expect(fs.readFileSync(installed, 'utf8')).toBe(original);
     });
   });
 

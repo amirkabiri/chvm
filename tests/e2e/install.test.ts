@@ -74,7 +74,7 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
 
   function runInstall(
     layout: FixtureLayout,
-    failures: { promotion?: boolean; cleanup?: boolean; receipt?: boolean } = {}
+    failures: { promotion?: boolean; cleanup?: boolean; receipt?: 'partial-write' | 'rename' } = {}
   ) {
     const archive = fixtureArchive(layout);
     const preload = join(temp, 'fetch-fixture.cjs');
@@ -90,11 +90,16 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
       const fs = require('node:fs/promises');
       const { basename, dirname } = require('node:path');
       const failures = ${JSON.stringify(failures)};
-      if (failures.promotion) {
+      const receiptAttempts = ${JSON.stringify(join(temp, 'receipt-attempt.txt'))};
+      if (failures.promotion || failures.receipt === 'rename') {
         const rename = fs.rename;
         fs.rename = async (from, to) => {
-          if (basename(dirname(to)) === 'installs') {
+          if (failures.promotion && basename(dirname(to)) === 'installs') {
             throw Object.assign(new Error('Injected staging rename error'), { code: 'EXDEV' });
+          }
+          if (failures.receipt === 'rename' && basename(to) === 'installed.json') {
+            appendFileSync(receiptAttempts, 'rename');
+            throw Object.assign(new Error('Injected receipt rename error'), { code: 'EACCES' });
           }
           return rename(from, to);
         };
@@ -106,11 +111,19 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
           return rm(path, options);
         };
       }
-      if (failures.receipt) {
-        const writeFile = fs.writeFile;
-        fs.writeFile = async (path, ...args) => {
-          if (basename(path) === 'installed.json') throw new Error('Injected receipt write error');
-          return writeFile(path, ...args);
+      if (failures.receipt === 'partial-write') {
+        const open = fs.open;
+        fs.open = async (path, ...args) => {
+          const handle = await open(path, ...args);
+          if (basename(path).startsWith('.installed.json-')) {
+            const write = handle.writeFile.bind(handle);
+            handle.writeFile = async () => {
+              await write('{"interrupted":', 'utf8');
+              appendFileSync(receiptAttempts, 'partial-write');
+              throw Object.assign(new Error('Injected partial receipt write'), { code: 'ENOSPC' });
+            };
+          }
+          return handle;
         };
       }
       globalThis.fetch = async input => {
@@ -360,13 +373,29 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     expect(existsSync(registry)).toBe(false);
   });
 
-  (nativeInstall ? it : it.skip)('explains manual recovery when the new receipt cannot be saved', () => {
-    const result = runInstall('valid', { receipt: true });
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Check installed.json and move the unrecorded directory aside');
-    expect(existsSync(registry)).toBe(false);
-    expect(readFileSync(join(finalPath, ...executableParts), 'utf8')).toBe(marker);
-  });
+  (nativeInstall ? it : it.skip).each(['partial-write', 'rename'] as const)(
+    'preserves prior receipts and explains recovery after a receipt %s failure',
+    receipt => {
+      const priorKey = '137.0.0.1';
+      const priorBundle = join(home, 'installs', mac ? priorKey + '.app' : priorKey);
+      const priorExecutable = join(priorBundle, ...executableParts);
+      mkdirSync(dirname(priorExecutable), { recursive: true });
+      writeFileSync(priorExecutable, 'previous inert browser', { mode: 0o755 });
+      const original = '  ' + JSON.stringify({
+        [priorKey]: { revision: '1460000', path: priorBundle, installedAt: '2025-10-01T00:00:00Z', size: 22 },
+      }) + '\n';
+      writeFileSync(registry, original);
+
+      const result = runInstall('valid', { receipt });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('Check installed.json and move the unrecorded directory aside');
+      expect(readFileSync(join(temp, 'receipt-attempt.txt'), 'utf8')).toBe(receipt);
+      expect(readFileSync(registry, 'utf8')).toBe(original);
+      expect(readdirSync(home).filter(file => file.startsWith('.installed.json-'))).toEqual([]);
+      expect(readFileSync(priorExecutable, 'utf8')).toBe('previous inert browser');
+      expect(readFileSync(join(finalPath, ...executableParts), 'utf8')).toBe(marker);
+    }
+  );
 
   (nativeInstall ? it : it.skip)('keeps a previous directory intact when the registry has no matching entry', () => {
     const previousExecutable = join(finalPath, ...executableParts);
