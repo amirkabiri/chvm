@@ -9,9 +9,16 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
-const revision = '1465706';
-const versionLabel = '138.0.7204.185';
-const browserVersion = '138.0.7204.0';
+import { colorMixMarkup, colorMixProbe, colorMixStyles, validateColorMix } from './fixtures/native-color-mix.mjs';
+
+const snapshots = new Map([
+  ['1048383', { versionLabel: '108.0.5306.0', browserVersion: '108.0.5306.0', colorMix: false }],
+  ['1465706', { versionLabel: '138.0.7204.185', browserVersion: '138.0.7204.0', colorMix: true }],
+]);
+const [pkg, revision = '1465706', installedHome] = process.argv.slice(2);
+const snapshot = snapshots.get(revision);
+assert.ok(pkg && snapshot && process.argv.length <= 5, 'Expected package directory, optional exact revision and installed home');
+const { versionLabel, browserVersion } = snapshot;
 const mac = process.platform === 'darwin' && process.arch === 'arm64';
 const windows = process.platform === 'win32' && process.arch === 'x64';
 const call = promisify(execFile);
@@ -90,13 +97,17 @@ function stopOwnedBrowser(executable, profile) {
   }
 }
 
-const pkg = process.argv[2];
-assert.ok(pkg, 'Pass the path to the packed offline-installed chvm package');
 const packageInfo = JSON.parse(await readFile(join(pkg, 'package.json'), 'utf8'));
 assert.equal(packageInfo.name, 'chvm');
 const bin = resolve(pkg, 'dist', 'cli.cjs');
 const scratch = await realpath(await mkdtemp(join(process.env.RUNNER_TEMP || tmpdir(), 'chvm interactive ')));
-const home = join(scratch, 'home with spaces');
+// For a published-package replay the workflow owns this independently provisioned
+// runner-temporary home, including both installs; never delete it here.
+const home = installedHome ? await realpath(installedHome) : join(scratch, 'home with spaces');
+if (installedHome) {
+  const temporaryRoot = await realpath(process.env.RUNNER_TEMP || tmpdir());
+  assert.ok(home.startsWith(temporaryRoot + (mac ? '/' : '\\')), 'Replay home must be under runner temporary storage');
+}
 const profile = join(home, 'profiles', versionLabel);
 const launchLog = join(scratch, 'launch.json');
 const nonce = randomBytes(20).toString('hex');
@@ -105,12 +116,15 @@ let acceptEvidence;
 let rejectEvidence;
 let deadline;
 let executable;
+let fixtureGets = 0;
+let fixtureReports = 0;
 const evidence = new Promise((accept, reject) => {
   acceptEvidence = accept;
   rejectEvidence = reject;
 });
 const web = http.createServer((request, response) => {
   if (request.method === 'GET' && request.url === '/fixture/' + nonce) {
+    fixtureGets++;
     response.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
@@ -119,19 +133,24 @@ const web = http.createServer((request, response) => {
     });
     response.end([
       '<!doctype html><meta charset="utf-8"><title>chvm interactive fixture</title>',
-      '<style nonce="' + nonce + '">#probe { width: 141px; }</style><div id="probe"></div>',
+      '<style nonce="' + nonce + '">#probe { width: 141px; }',
+      colorMixStyles,
+      '</style><div id="probe"></div>',
+      colorMixMarkup,
       '<script nonce="' + nonce + '">',
       ' (async () => {',
       '   const probe = document.getElementById("probe");',
       '   probe.textContent = "interactive fixture rendered";',
       '   const layout = probe.getBoundingClientRect().width;',
-      '   const hints = await navigator.userAgentData.getHighEntropyValues(["architecture", "bitness", "fullVersionList"]);',
+      '   const hints = await navigator.userAgentData.getHighEntropyValues(["architecture", "bitness", "fullVersionList", "uaFullVersion"]);',
+      colorMixProbe,
       '   await fetch("/evidence/' + nonce + '", { method: "POST",',
-      '     body: JSON.stringify({ layout, hints, ua: navigator.userAgent, text: probe.textContent }) });',
+      '     body: JSON.stringify({ layout, hints, ua: navigator.userAgent, text: probe.textContent, colors }) });',
       ' })();',
       '</script>',
     ].join('\n'));
   } else if (request.method === 'POST' && request.url === '/evidence/' + nonce) {
+    fixtureReports++;
     let body = '';
     request.setEncoding('utf8');
     request.on('data', chunk => {
@@ -153,8 +172,10 @@ try {
     env, encoding: 'utf8', timeout: 360_000, windowsHide: true,
   });
   assert.equal(run('--version').trim(), packageInfo.version);
-  run('update');
-  run('install', revision);
+  if (!installedHome) {
+    run('update');
+    run('install', revision);
+  }
   const record = JSON.parse(run('ls', '--json')).installed[versionLabel];
   assert.equal(record.revision, revision);
   const app = record.path;
@@ -162,7 +183,7 @@ try {
   assert.ok(executable.startsWith(join(home, 'installs') + (mac ? '/' : '\\')));
   assert.equal(run('which', revision).trim(), executable);
   // Remove only this private test's cached manifest to exercise the offline installed path.
-  await rm(join(home, 'available.json'));
+  if (!installedHome) await rm(join(home, 'available.json'));
 
   let macProbe;
   if (mac) {
@@ -221,7 +242,11 @@ try {
   ].join('\n'));
 
   const timer = new Promise((_, reject) => {
-    deadline = setTimeout(() => reject(new Error('Interactive Chromium did not return the local fixture result')), 60000);
+    deadline = setTimeout(() => {
+      let visible;
+      try { visible = visibleWindowCount(executable, profile, macProbe); } catch { visible = "unknown"; }
+      reject(new Error(`No local fixture result (page requests: ${fixtureGets}, reports: ${fixtureReports}, visible windows: ${visible})`));
+    }, 60000);
   });
   const [launch, rendered] = await Promise.all([
     call(process.execPath, ['--require', preload, bin, 'open', revision], { env, timeout: 20000, windowsHide: true }),
@@ -235,7 +260,10 @@ try {
   assert.doesNotMatch(rendered.ua, /HeadlessChrome/i);
   assert.equal(rendered.hints.architecture, mac ? 'arm' : 'x86');
   assert.equal(rendered.hints.bitness, '64');
-  assert.equal(rendered.hints.fullVersionList.find(entry => entry.brand === 'Chromium')?.version, browserVersion);
+  const reportedVersion = rendered.hints.fullVersionList?.find(entry => entry.brand === 'Chromium')?.version
+    ?? rendered.hints.uaFullVersion;
+  assert.equal(reportedVersion, browserVersion);
+  validateColorMix(rendered.colors, snapshot.colorMix);
 
   console.log('Interactive Chromium returned the expected browser version, architecture and loopback layout.');
   let visible = 0;
@@ -246,13 +274,16 @@ try {
   assert.ok(visible > 0, 'Fixture rendered but no visible window was confirmed for the managed browser.');
   const message = 'Packaged chvm ' + packageInfo.version + ' open ' + revision + ' launched Chromium ' +
     browserVersion + ' (' + process.platform + '/' + process.arch +
-    ') with a visible native window and rendered the loopback fixture.';
+    ') with a visible native window and rendered the loopback fixture.'
+    + ' color-mix supported=' + rendered.colors.supported;
   console.log(message);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, message + '\n');
 } finally {
   clearTimeout(deadline);
   try {
-    if (executable) stopOwnedBrowser(executable, profile);
+    if (executable) {
+      stopOwnedBrowser(executable, profile);
+    }
   } finally {
     web.closeAllConnections();
     web.close();
