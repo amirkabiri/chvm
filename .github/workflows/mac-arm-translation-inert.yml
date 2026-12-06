@@ -42,6 +42,6 @@ jobs:
           /usr/bin/clang -std=c11 -Wall -Wextra -Werror -arch x86_64 scripts/probe-mac-translation.c -o "$work/translated"
           "$work/translated"
           printf '%s\n' '{"rosettaReceiptFound":true,"intelProbeExecuted":true,"browserExecuted":false}'
-      - name: Verify catalog choice with native and translated Node, without fetching catalogs or browsers
+      - name: Verify catalog choice and shared-cache recovery with native and translated Node
         shell: bash
         run: bash scripts/check-mac-translation-cli.sh
