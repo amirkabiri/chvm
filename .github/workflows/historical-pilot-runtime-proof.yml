@@ -1,0 +1,71 @@
+name: Unreleased historical pilot runtime proof
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/historical-pilot-runtime-proof.yml'
+      - 'scripts/check-historical-pilot-runtime.mjs'
+      - 'scripts/check-windows-renderer-token.ps1'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Prove the exact packed pilot against the existing Windows control
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('unreleased historical proof ' + [Guid]::NewGuid().ToString('N'))
+          $consumer = Join-Path $root 'npm consumer'
+          $archives = Join-Path $root 'verified control archive'
+          New-Item -ItemType Directory -Path $consumer,$archives -Force | Out-Null
+          $env:npm_config_cache = Join-Path $root 'npm cache'
+          $packageJson = npm pack --ignore-scripts --json --pack-destination $root
+          if ($LASTEXITCODE -ne 0) { throw 'npm pack failed' }
+          $packed = @(($packageJson -join [Environment]::NewLine) | ConvertFrom-Json)
+          if ($packed.Count -ne 1 -or $packed[0].name -cne 'chvm') { throw 'Unexpected package' }
+          $tgz = Join-Path $root $packed[0].filename
+          Push-Location $consumer
+          try {
+            npm install --offline --ignore-scripts --no-audit --no-fund --no-save --no-package-lock $tgz
+            if ($LASTEXITCODE -ne 0) { throw 'Offline install failed' }
+          } finally {
+            Pop-Location
+          }
+          $zip = Join-Path $archives '1048383.zip'
+          $response = Invoke-WebRequest -Uri 'https://storage.googleapis.com/chromium-browser-snapshots/Win_x64/1048383/chrome-win.zip?generation=1663421320473480' -MaximumRedirection 0 -TimeoutSec 90 -OutFile $zip -PassThru
+          if ($response.StatusCode -ne 200 -or ($response.Headers['x-goog-generation'] -join '') -cne '1663421320473480' -or
+              (Get-Item -LiteralPath $zip).Length -ne 199785786 -or
+              (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'd3b31da43c035190d532f91298506ba64896ff24a19184233fa6b9194bce9b82') {
+            throw 'The exact control archive was not available'
+          }
+          $env:CHVM_RESEARCH_ARCHIVES = $archives
+          $package = Join-Path $consumer 'node_modules/chvm'
+          $json = node scripts/check-historical-pilot-runtime.mjs $package --windows-pilot-runtime | Out-String
+          if ($LASTEXITCODE -ne 0) { throw 'Historical pilot runtime did not verify both candidates' }
+          $result = $json | ConvertFrom-Json
+          if ($result.research -cne 'css-max-pilot-runtime' -or $result.evidence.Count -ne 2 -or
+              $result.evidence[0].revision -cne '1048383' -or $result.evidence[1].revision -cne '664998' -or
+              $result.evidence[1].artifactKind -cne 'unreleased-actual-pilot' -or
+              $result.evidence[0].observed.cssMax.width -ne 140 -or
+              $result.evidence[1].observed.cssMax.width -ne 100) {
+            throw 'Unexpected ordered runtime evidence'
+          }
+          Write-Output $json
