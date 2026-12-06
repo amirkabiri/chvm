@@ -142,7 +142,7 @@ If Chromium snapshot `which` reports an ambiguous installed registry, it did not
 
 ### Chromium snapshot install or uninstall is busy
 
-If chvm reports `Lock file is already being held`, let the other chvm operation using the same `CHVM_HOME` finish, then retry. `uninstall --force` does not bypass the lock. The `chvm.lock` file can remain after a command exits; that alone does not mean anything is locked. Do not delete lock files to unblock a live operation. Independent CI jobs can use separate `CHVM_HOME` directories instead of sharing installation state.
+If chvm reports `Lock file is already being held`, let the other chvm operation using the same `CHVM_HOME` finish, then retry. `uninstall --force` does not bypass the lock. The `chvm.lock` file can remain after a command exits; that alone does not mean anything is locked. Do not delete lock files to unblock a live operation. Independent CI jobs can use separate `CHVM_HOME` directories instead of sharing installation state. An ordinary `install` schedules up to ten minutes of lock retry delays. That budget does not include filesystem calls, downloading, or extraction.
 
 ## Proxies in CI
 
