@@ -17,14 +17,6 @@ export interface CachedChromiumVersion {
   chromium_main_branch_position?: number | null;
 }
 
-export interface AvailableVersion {
-  version: string | null;
-  revision: string;
-  channel: string | null;
-  platform: string;
-  hasVersion: boolean;
-}
-
 export interface InstalledVersion {
   revision: string;
   path: string;
@@ -120,14 +112,6 @@ export async function readAvailableVersions(
     throw new Error(message);
   }
   return catalog;
-}
-
-export async function writeAvailableVersions(
-  chvmHome: string,
-  data: AvailableVersion[]
-): Promise<void> {
-  const availablePath = join(chvmHome, 'available.json');
-  await fs.writeFile(availablePath, JSON.stringify(data, null, 2), 'utf8');
 }
 
 // Registry bytes are untrusted until a caller validates the records it uses.
