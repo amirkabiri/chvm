@@ -55,6 +55,24 @@ describe('chvm uninstall (bundled CLI)', () => {
     expect(JSON.parse(readFileSync(registry, 'utf8'))).toEqual({ [other]: untouched.entry });
   });
 
+  it('leaves the installed snapshot intact when a shorter milestone is not in the catalog', () => {
+    const candidate = fixture(target);
+    const original = JSON.stringify({ [target]: candidate.entry });
+    writeFileSync(registry, original);
+    writeFileSync(join(home, 'available.json'), JSON.stringify([
+      { version: target, chromium_main_branch_position: 882387, channel: 'Canary' },
+    ]));
+
+    const result = runBuiltCli(['uninstall', '9'], home);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Version "9" is not installed.');
+    expect(readFileSync(registry, 'utf8')).toBe(original);
+    for (const dir of candidate.dirs) {
+      expect(readFileSync(join(dir, 'fixture.txt'), 'utf8')).toBe(target);
+    }
+  });
+
   it('waits on the installer lock before removing an exact version', async () => {
     const selected = fixture(target);
     const untouched = fixture(other);

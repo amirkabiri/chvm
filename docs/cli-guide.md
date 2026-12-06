@@ -14,7 +14,7 @@ npx --yes chvm@1.10.6 which 1465706
 
 Revision `1465706` is labeled `138.0.7204.185` in the catalog. The binary reports Chromium `138.0.7204.0`. [The published quickstart check](https://github.com/amirkabiri/chvm/actions/workflows/published-desktop-quickstart.yml) verifies the pinned npm package, runs these commands on both hosts with Node.js 20.20.2, and renders a loopback page headlessly. A [separate native GUI smoke](https://github.com/amirkabiri/chvm/actions/runs/47525217723) verified `chvm open` for this revision on both platforms. Use chvm 1.5.2 or newer for the tested launcher.
 
-For a bare `chvm` command, run `npm install --global chvm`. Use `chvm ls --json` for your platform's catalog. The selector `latest` means the newest entry in that catalog, not the latest public Google Chrome release. A catalog entry alone does not prove the browser will run. Use old snapshots only with isolated profiles and local fixtures.
+For a bare `chvm` command, run `npm install --global chvm`. Use `chvm ls --json` for your platform's catalog. The selector `latest` means the newest entry in that catalog, not the latest public Google Chrome release. Short version selectors match whole components: `138` and `138.0` can select `138.0.7204.185`, but `13` and `138.0.72` cannot. A catalog entry alone does not prove the browser will run. Use old snapshots only with isolated profiles and local fixtures.
 
 On Apple Silicon, looking for builds older than the normal ARM64 catalog? See [what has been tested and what remains research](verified-browser-coverage.md#older-chromium-on-apple-silicon). The Intel Chromium 50 candidate is not an install option in chvm today.
 
