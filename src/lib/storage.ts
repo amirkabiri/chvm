@@ -32,9 +32,7 @@ export interface InstalledVersion {
   size: number;
 }
 
-export interface InstalledVersions {
-  [version: string]: InstalledVersion;
-}
+type InstalledRegistry = Record<string, unknown>;
 
 export interface VersionInfo {
   version: string;
@@ -147,15 +145,24 @@ export async function readInstalledRegistry(
   return decode(content);
 }
 
-// Legacy callers still rely on the stored shape. Migrate them individually
-// before changing loader behavior or what the writers accept.
-export async function readInstalledVersions(chvmHome: string): Promise<InstalledVersions> {
-  return (await readInstalledRegistry(chvmHome)) as InstalledVersions;
+function isInstalledRegistry(value: unknown): value is InstalledRegistry {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// Revalidate the bytes actually used by a writer. Unrelated legacy rows are
+// opaque and survive a rewrite; they aren't asserted to be current receipts.
+async function readRegistryForWrite(chvmHome: string): Promise<InstalledRegistry> {
+  const { decodeChromiumLocatorRegistry } = await import('./chromium-locator-registry.js');
+  const registry = await readInstalledRegistry(chvmHome, decodeChromiumLocatorRegistry);
+  if (!isInstalledRegistry(registry)) {
+    throw new Error('Invalid installed Chromium registry.');
+  }
+  return registry;
 }
 
 export async function writeInstalledVersions(
   chvmHome: string,
-  data: InstalledVersions
+  data: InstalledRegistry
 ): Promise<void> {
   const installedPath = join(chvmHome, 'installed.json');
   const existing = await fs.lstat(installedPath).catch((error: unknown) => {
@@ -185,14 +192,15 @@ export async function addInstalledVersion(
   chvmHome: string,
   versionInfo: VersionInfo
 ): Promise<void> {
-  const installed = await readInstalledVersions(chvmHome);
+  const installed = await readRegistryForWrite(chvmHome);
 
-  installed[versionInfo.version] = {
+  const receipt: InstalledVersion = {
     revision: versionInfo.revision,
     path: versionInfo.path,
     installedAt: new Date().toISOString(),
     size: versionInfo.size,
   };
+  installed[versionInfo.version] = receipt;
 
   await writeInstalledVersions(chvmHome, installed);
 }
@@ -201,7 +209,7 @@ export async function removeInstalledVersion(
   chvmHome: string,
   version: string
 ): Promise<void> {
-  const installed = await readInstalledVersions(chvmHome);
+  const installed = await readRegistryForWrite(chvmHome);
 
   delete installed[version];
 
