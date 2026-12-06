@@ -1,3 +1,9 @@
+## [1.11.0](https://github.com/amirkabiri/chvm/compare/v1.10.13...v1.11.0) (2026-12-06)
+
+### ✨ Features
+
+* add Firefox 153.8.0 ESR for Linux x64 ([#177](https://github.com/amirkabiri/chvm/issues/177)) ([5a53527](https://github.com/amirkabiri/chvm/commit/5a53527f3e7543058d978c4ccc657a2bda40254b))
+
 ## [1.10.13](https://github.com/amirkabiri/chvm/compare/v1.10.12...v1.10.13) (2026-12-06)
 
 ### 🐛 Bug Fixes
