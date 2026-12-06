@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "observedOnUtc": "2026-12-06",
+  "source": "Google Chromium snapshot archive, exact HTTP 206 ranges for the recorded generation",
+  "scope": "ZIP directory and exact app plist; main and framework Mach-O headers/load commands only. No complete archive integrity or runtime evidence.",
+  "anchors": [
+    {
+      "revision": "894099",
+      "milestone": 93,
+      "catalogVersionLabel": "93.0.4548.0",
+      "generation": "1624150523383804",
+      "sizeBytes": 116887760,
+      "crc32c": "Am5ZXQ==",
+      "bundleVersion": "93.0.4548.0",
+      "bundleMinimumMacOS": "10.11.0",
+      "executableHeader": {
+        "architecture": "arm64",
+        "minimumMacOS": "11.0.0"
+      },
+      "frameworkHeader": {
+        "architecture": "arm64",
+        "minimumMacOS": "11.0.0"
+      },
+      "archiveBytesTransferred": 233680,
+      "browserExecuted": false
+    },
+    {
+      "revision": "920553",
+      "milestone": 96,
+      "catalogVersionLabel": "96.0.4640.2",
+      "generation": "1631404859525403",
+      "sizeBytes": 119674649,
+      "crc32c": "LSl52Q==",
+      "bundleVersion": "96.0.4640.0",
+      "bundleMinimumMacOS": "10.11.0",
+      "executableHeader": {
+        "architecture": "arm64",
+        "minimumMacOS": "11.0.0"
+      },
+      "frameworkHeader": {
+        "architecture": "arm64",
+        "minimumMacOS": "11.0.0"
+      },
+      "archiveBytesTransferred": 202521,
+      "browserExecuted": false
+    },
+    {
+      "revision": "963820",
+      "milestone": 100,
+      "catalogVersionLabel": "100.0.4855.0",
+      "generation": "1643248030930399",
+      "sizeBytes": 114286868,
+      "crc32c": "AuUoZQ==",
+      "bundleVersion": "100.0.4855.0",
+      "bundleMinimumMacOS": "10.11.0",
+      "executableHeader": {
+        "architecture": "arm64",
+        "minimumMacOS": "11.0.0"
+      },
+      "frameworkHeader": {
+        "architecture": "arm64",
+        "minimumMacOS": "11.0.0"
+      },
+      "archiveBytesTransferred": 188692,
+      "browserExecuted": false
+    },
+    {
+      "revision": "1012729",
+      "milestone": 104,
+      "catalogVersionLabel": "104.0.5112.101",
+      "generation": "1654815331088100",
+      "sizeBytes": 114637639,
+      "crc32c": "67NWJg==",
+      "bundleVersion": "104.0.5112.0",
+      "bundleMinimumMacOS": "10.13",
+      "executableHeader": {
+        "architecture": "arm64",
+        "minimumMacOS": "11.0.0"
+      },
+      "frameworkHeader": {
+        "architecture": "arm64",
+        "minimumMacOS": "11.0.0"
+      },
+      "archiveBytesTransferred": 277319,
+      "browserExecuted": false
+    }
+  ]
+}

@@ -11,16 +11,18 @@ These are exact Chromium **snapshot revisions**, not the similarly numbered Goog
 
 ## Native coverage test ladder
 
-The four entries below already exist in the ordinary ARM catalog. On December 6, 2026, Google's generation-pinned download endpoints returned matching length and transfer-checksum headers. We did not read the ZIP bodies, inspect their binaries, or test browser launches in this check. These are catalog labels, not executable versions or exact Google Chrome releases.
+The four entries below already exist in the ordinary ARM catalog. An archive-only check read the exact bundle plist and the main executable and framework headers. Each header declares ARM64 and a macOS 11.0 minimum. The plists declare older minimums, which do not describe the ARM64 binary's target. These are declarations, not evidence that any of the four launches on macOS 11 or later.
 
-| Milestone | Catalog label | Exact snapshot revision | This check |
+| Milestone | Exact snapshot revision | Catalog label | Version declared in archive |
 | --- | --- | --- | --- |
-| 93 | `93.0.4548.0` | `894099` | Archive metadata only |
-| 96 | `96.0.4640.2` | `920553` | Archive metadata only |
-| 100 | `100.0.4855.0` | `963820` | Archive metadata only |
-| 104 | `104.0.5112.101` | `1012729` | Archive metadata only |
+| 93 | `894099` | `93.0.4548.0` | `93.0.4548.0` |
+| 96 | `920553` | `96.0.4640.2` | `96.0.4640.0` |
+| 100 | `963820` | `100.0.4855.0` | `100.0.4855.0` |
+| 104 | `1012729` | `104.0.5112.101` | `104.0.5112.0` |
 
-See the [recorded object generations and checksums](research/apple-silicon-native-archive-anchors.json). Use the already-rendered M108 snapshot as a control in the same offline guest before testing M92. Then test the ordinary floor at M93 and a midpoint at M100. Use M96 and M104 to narrow gaps if outcomes differ; a pass at either endpoint does not imply anything about the builds between them. Keep the Intel/Rosetta track separate: the [issue](https://github.com/amirkabiri/chvm/issues/142) also records M60, M70 and M80 candidates, none verified under Rosetta.
+See the [recorded object generations and checksums](research/apple-silicon-native-archive-anchors.json) and [partial inspection results](research/apple-silicon-native-anchor-headers.json). The range reads checked each HTTP 206 response against the pinned generation and object metadata, used the ZIP directory to locate the three exact members, and checked the complete plist against its member CRC. They did not verify the complete ZIP checksum, test launch, or change the catalog labels.
+
+Use the already-rendered M108 snapshot as a control in the same offline guest before testing M92. Then test the ordinary floor at M93 and a midpoint at M100. Use M96 and M104 to narrow gaps if outcomes differ; a pass at either endpoint does not imply anything about the builds between them. Keep the Intel/Rosetta track separate: the [issue](https://github.com/amirkabiri/chvm/issues/142) also records M60, M70 and M80 candidates, none verified under Rosetta.
 
 The [moving upstream ARM pointer](https://storage.googleapis.com/chromium-browser-snapshots/Mac_Arm/LAST_CHANGE) returned revision `1763829` in the same check. Its generation-pinned archive returned HTTP 200 with matching headers, but it is not in chvm's ordinary catalog. This observation is not a valid reason to change chvm's `latest` alias or claim that this is the latest stable Chrome release.
 
