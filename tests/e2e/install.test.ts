@@ -75,7 +75,7 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
 
   function runInstall(
     layout: FixtureLayout,
-    failures: { promotion?: boolean; cleanup?: boolean; receipt?: 'partial-write' | 'rename' } = {},
+    failures: { promotion?: boolean; cleanup?: boolean; receipt?: 'partial-write' | 'rename'; downloadSink?: boolean } = {},
     invocation: Invocation = {}
   ) {
     const archive = fixtureArchive(layout);
@@ -86,13 +86,31 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     // This replaces fetch in the CLI child. Unexpected URLs are rejected,
     // not forwarded to a network client.
     writeFileSync(preload, `
-      const { appendFileSync, readFileSync } = require('node:fs');
+      const fileSystem = require('node:fs');
+      const { appendFileSync, readFileSync, realpathSync } = fileSystem;
       const metadata = 'https://www.googleapis.com/storage/v1/b/chromium-browser-snapshots/o';
       const download = 'https://archive.example.test/' + ${JSON.stringify(zipName)};
       const fs = require('node:fs/promises');
-      const { basename, dirname } = require('node:path');
+      const { basename, dirname, join, relative } = require('node:path');
       const failures = ${JSON.stringify(failures)};
       const receiptAttempts = ${JSON.stringify(join(temp, 'receipt-attempt.txt'))};
+      let sinkClosed;
+      if (failures.downloadSink) {
+        const managedTmp = join(realpathSync(process.env.CHVM_HOME), 'tmp');
+        let finishSink;
+        sinkClosed = new Promise(resolve => { finishSink = resolve; });
+        const createWriteStream = fileSystem.createWriteStream;
+        fileSystem.createWriteStream = (path, ...args) => {
+          if (typeof path === 'string' && basename(path) === 'browser.zip' &&
+              basename(dirname(path)).startsWith('.chvm-stage-') &&
+              relative(managedTmp, dirname(dirname(path))) === '') {
+            const sink = createWriteStream(join(dirname(path), 'injected-missing-download-parent', 'browser.zip'), ...args);
+            sink.once('close', finishSink);
+            return sink;
+          }
+          return createWriteStream(path, ...args);
+        };
+      }
       if (failures.promotion || failures.receipt === 'rename') {
         const rename = fs.rename;
         fs.rename = async (from, to) => {
@@ -137,7 +155,22 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
         }
         if (url.href === download) {
           const bytes = readFileSync(${JSON.stringify(archive)});
-          return new Response(bytes, { headers: { 'content-length': String(bytes.length) } });
+          let body = bytes;
+          if (sinkClosed) {
+            let canceled = false;
+            body = new ReadableStream({
+              // Reproduce an asynchronous destination failure before any input bytes arrive.
+              async pull(controller) {
+                await sinkClosed;
+                if (!canceled) {
+                  controller.enqueue(bytes);
+                  controller.close();
+                }
+              },
+              cancel() { canceled = true; },
+            });
+          }
+          return new Response(body, { headers: { 'content-length': String(bytes.length) } });
         }
         throw new Error('Unexpected request in offline install test');
       };
@@ -416,6 +449,28 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     expect(existsSync(registry)).toBe(false);
     expect(readdirSync(join(home, 'tmp'))).toEqual([]);
     expect(readdirSync(join(home, 'installs'))).toEqual([]);
+  });
+
+  (nativeInstall ? it : it.skip)('cleans up and allows retry when the download destination cannot open', () => {
+    const catalog = join(home, 'available.json');
+    const catalogBefore = readFileSync(catalog, 'utf8');
+    const result = runInstall('valid', { downloadSink: true });
+    expect(result.status).toBe(1);
+    expect(result.signal).toBeNull();
+    expect(result.stderr).toContain('Error: ENOENT');
+    expect(result.stderr).toContain('injected-missing-download-parent');
+    expect(result.stderr).not.toContain("Unhandled 'error' event");
+    expect(existsSync(finalPath)).toBe(false);
+    expect(existsSync(registry)).toBe(false);
+    expect(readdirSync(join(home, 'tmp'))).toEqual([]);
+    expect(readdirSync(join(home, 'installs'))).toEqual([]);
+    expect(existsSync(join(home, 'chvm.lock.lock'))).toBe(false);
+    expect(readFileSync(catalog, 'utf8')).toBe(catalogBefore);
+
+    const retried = runInstall('valid');
+    expect(retried.status).toBe(0);
+    expect(readFileSync(join(finalPath, ...executableParts), 'utf8')).toBe(marker);
+    expect(JSON.parse(readFileSync(registry, 'utf8'))[version]).toMatchObject({ revision, path: finalPath });
   });
 
   (nativeInstall ? it : it.skip)('does not copy into the final name if promotion fails', () => {

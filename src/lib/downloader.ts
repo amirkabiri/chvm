@@ -3,6 +3,8 @@
  */
 
 import { createWriteStream, existsSync, statSync } from 'fs';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { getChromiumPlatformPrefix } from './platform-check.js';
 import { fetchHttp } from './http-transport.js';
 
@@ -84,47 +86,35 @@ export async function downloadWithProgress(
     throw new Error(`Failed to download: HTTP ${response.status}`);
   }
 
-  const totalSize = parseInt(response.headers.get('content-length') || '0', 10);
-  let downloadedSize = 0;
-
-  const fileStream = createWriteStream(outputPath);
-
-  if (!response.body) {
+  const body = response.body;
+  if (!body) {
     throw new Error('Response body is null');
   }
 
-  const reader = response.body.getReader();
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-
-      if (done) break;
-
-      fileStream.write(value);
-      downloadedSize += value.length;
-
-      if (onProgress && totalSize > 0) {
-        const progress: DownloadProgress = {
-          downloaded: downloadedSize,
-          total: totalSize,
-          percentage: Math.round((downloadedSize / totalSize) * 100),
-        };
-        onProgress(progress);
+  const totalSize = parseInt(response.headers.get('content-length') || '0', 10);
+  let downloadedSize = 0;
+  const progressStream = new Transform({
+    transform(chunk: Uint8Array, _encoding, callback) {
+      downloadedSize += chunk.length;
+      try {
+        if (onProgress && totalSize > 0) {
+          onProgress({
+            downloaded: downloadedSize,
+            total: totalSize,
+            percentage: Math.round((downloadedSize / totalSize) * 100),
+          });
+        }
+      } catch (error) {
+        callback(error instanceof Error ? error : new Error('Download progress callback failed.', { cause: error }));
+        return;
       }
-    }
+      callback(null, chunk);
+    },
+  });
 
-    fileStream.end();
-
-    // Wait for file stream to finish
-    await new Promise<void>((resolve, reject) => {
-      fileStream.on('finish', () => resolve());
-      fileStream.on('error', reject);
-    });
-  } catch (error) {
-    fileStream.close();
-    throw error;
-  }
+  // The caller owns the staging directory and removes any failed output.
+  // Connect all error handlers before reading, and let the sink pace the body.
+  await pipeline(Readable.fromWeb(body), progressStream, createWriteStream(outputPath));
 }
 
 export async function retryFetch<T>(
