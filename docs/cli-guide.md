@@ -82,6 +82,10 @@ npx --yes chvm@1.7.0 which 140.0esr --provider firefox-mozilla
 | `chvm open <version> [--disable-cors]` | Open a version (auto-installs if needed)                       |
 | `chvm uninstall <version> [--force]`   | Remove a managed Chromium snapshot and its chvm profile |
 
+### Find an exact Chromium snapshot
+
+`chvm ls` shows the full catalog label and snapshot revision. `* installed` means the recorded revision matches the catalog; if they differ, the table shows the recorded revision separately. Use `chvm which <revision>` to locate an installed executable. If more than one receipt matches, use the exact four-part label.
+
 ### Damaged snapshot catalog
 
 If chvm reports a damaged `available.json`, run `chvm update --force` to replace the local catalog after a fresh catalog downloads and passes validation. This refresh does not reinstall browsers or change their profiles.
