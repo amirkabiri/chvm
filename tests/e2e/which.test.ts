@@ -103,6 +103,42 @@ describe('chvm which (bundled CLI, offline)', () => {
     expect(ambiguous.stderr).toContain('Multiple installations');
   });
 
+  onSupportedHost('accepts a legacy numeric key despite unrelated invalid receipts', () => {
+    const { directory, executable } = fixture();
+    const installedPath = join(home, 'installed.json');
+    const registry = JSON.stringify({ junk: null, [revisionA]: { revision: revisionA, path: directory } });
+    writeFileSync(installedPath, registry);
+    const result = runBuiltCli(['which', revisionA, '--json'], home);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(JSON.parse(result.stdout)).toEqual({
+      schemaVersion: 1,
+      provider: 'chromium-snapshot',
+      versionLabel: revisionA,
+      revision: revisionA,
+      executablePath: executable,
+    });
+    expect(readFileSync(installedPath, 'utf8')).toBe(registry);
+  });
+
+  onSupportedHost('distinguishes malformed bytes, invalid registry shape, and invalid selected receipts', () => {
+    fixture();
+    const cases = [
+      ['{', 'Could not read the installed Chromium registry'],
+      ['null', 'Invalid installed Chromium registry'],
+      [JSON.stringify({ [versionLabel]: { revision: Number(revisionA), path: 'irrelevant' } }), 'The installed Chromium record is invalid'],
+    ];
+    for (const [bytes, reason] of cases) {
+      const installedPath = join(home, 'installed.json');
+      writeFileSync(installedPath, bytes);
+      const result = runBuiltCli(['which', versionLabel, '--json'], home);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toContain(reason);
+      expect(readFileSync(installedPath, 'utf8')).toBe(bytes);
+    }
+  });
+
   onSupportedHost('does not resolve partial selectors', () => {
     fixture();
     const result = runBuiltCli(['which', 'latest'], home);
