@@ -8,7 +8,7 @@ import {
   getChvmHome,
   ensureChvmDir,
   readAvailableVersions,
-  readInstalledVersions,
+  readInstalledRegistry,
 } from '../lib/storage.js';
 
 export interface LsCommandOptions {
@@ -24,13 +24,33 @@ function tableRow(version: string, revision: string, channel: string, status: st
   return `${version.padEnd(16)}  ${revision.padEnd(16)}  ${channel.padEnd(8)}  ${status}`.trimEnd();
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// Listing needs the registry envelope, not a claim that individual browsers
+// still exist on disk. Keep parsed legacy receipt contents intact for JSON.
+async function readListRegistry(home: string): Promise<Record<string, unknown>> {
+  const invalid = 'Invalid installed Chromium registry (installed.json). Restore it from a known-good backup.';
+  let registry: unknown;
+  try {
+    registry = await readInstalledRegistry(home);
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new Error(invalid);
+    if (isRecord(error) && error.code === 'ENOENT') return {};
+    throw new Error('Cannot read the installed Chromium registry (installed.json). Check file access and permissions.');
+  }
+  if (!isRecord(registry)) throw new Error(invalid);
+  return registry;
+}
+
 export async function lsCommand(options: LsCommandOptions): Promise<void> {
   try {
     const chvmHome = getChvmHome();
     await ensureChvmDir(chvmHome);
 
     const available = await readAvailableVersions(chvmHome);
-    const installed = await readInstalledVersions(chvmHome);
+    const installed = await readListRegistry(chvmHome);
 
     if (options.json) {
       console.log(JSON.stringify({ available, installed }, null, 2));
@@ -49,9 +69,8 @@ export async function lsCommand(options: LsCommandOptions): Promise<void> {
       for (const item of available) {
         const catalogRevision = item.chromium_main_branch_position?.toString();
         const key = item.version || catalogRevision;
-        const recorded = key && installed && Object.hasOwn(installed, key)
-          ? installed[key]?.revision
-          : undefined;
+        const receipt = key && Object.hasOwn(installed, key) ? installed[key] : undefined;
+        const recorded = isRecord(receipt) && Object.hasOwn(receipt, 'revision') ? receipt.revision : undefined;
         const status = typeof recorded === 'string' && /^[1-9]\d*$/.test(recorded)
           ? (recorded === catalogRevision ? chalk.green('* installed') : `recorded revision ${recorded}`)
           : '';
