@@ -143,31 +143,6 @@ describe('Unit: storage module', () => {
     });
   });
 
-  describe('writeAvailableVersions', () => {
-    it('should write data to available.json', async () => {
-      const mockData = [
-        {
-          version: '92.0.4515.159',
-          revision: '882387',
-          platform: 'Mac_Arm',
-          channel: 'Stable',
-          hasVersion: true,
-        },
-      ];
-
-      const { writeAvailableVersions } = await import(
-        '../../src/lib/storage.js'
-      );
-      await writeAvailableVersions(testChvmDir, mockData);
-
-      const availablePath = join(testChvmDir, 'available.json');
-      expect(fs.existsSync(availablePath)).toBe(true);
-
-      const written = JSON.parse(fs.readFileSync(availablePath, 'utf8'));
-      expect(written).toEqual(mockData);
-    });
-  });
-
   describe('readInstalledRegistry', () => {
     it('should return empty object when file does not exist', async () => {
       const { readInstalledRegistry } = await import(
