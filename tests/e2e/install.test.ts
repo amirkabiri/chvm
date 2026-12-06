@@ -87,23 +87,24 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     // not forwarded to a network client.
     writeFileSync(preload, `
       const fileSystem = require('node:fs');
-      const { appendFileSync, readFileSync, realpathSync } = fileSystem;
+      const { appendFileSync, readFileSync } = fileSystem;
       const metadata = 'https://www.googleapis.com/storage/v1/b/chromium-browser-snapshots/o';
       const download = 'https://archive.example.test/' + ${JSON.stringify(zipName)};
       const fs = require('node:fs/promises');
-      const { basename, dirname, join, relative } = require('node:path');
+      const { basename, dirname, join } = require('node:path');
       const failures = ${JSON.stringify(failures)};
       const receiptAttempts = ${JSON.stringify(join(temp, 'receipt-attempt.txt'))};
       let sinkClosed;
       if (failures.downloadSink) {
-        const managedTmp = join(realpathSync(process.env.CHVM_HOME), 'tmp');
+        const attempt = ${JSON.stringify(join(temp, 'download-sink-attempt.txt'))};
         let finishSink;
         sinkClosed = new Promise(resolve => { finishSink = resolve; });
         const createWriteStream = fileSystem.createWriteStream;
         fileSystem.createWriteStream = (path, ...args) => {
           if (typeof path === 'string' && basename(path) === 'browser.zip' &&
               basename(dirname(path)).startsWith('.chvm-stage-') &&
-              relative(managedTmp, dirname(dirname(path))) === '') {
+              basename(dirname(dirname(path))) === 'tmp') {
+            appendFileSync(attempt, 'browser.zip');
             const sink = createWriteStream(join(dirname(path), 'injected-missing-download-parent', 'browser.zip'), ...args);
             sink.once('close', finishSink);
             return sink;
@@ -158,16 +159,28 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
           let body = bytes;
           if (sinkClosed) {
             let canceled = false;
+            let guard;
             body = new ReadableStream({
               // Reproduce an asynchronous destination failure before any input bytes arrive.
               async pull(controller) {
-                await sinkClosed;
-                if (!canceled) {
-                  controller.enqueue(bytes);
-                  controller.close();
+                const missedHook = new Promise((_, reject) => {
+                  // A ref'ed timer prevents a silent success if the fixture misses the stream.
+                  guard = setTimeout(() => reject(new Error('Download sink injection did not open')), 3_000);
+                });
+                try {
+                  await Promise.race([sinkClosed, missedHook]);
+                  if (!canceled) {
+                    controller.enqueue(bytes);
+                    controller.close();
+                  }
+                } finally {
+                  clearTimeout(guard);
                 }
               },
-              cancel() { canceled = true; },
+              cancel() {
+                canceled = true;
+                clearTimeout(guard);
+              },
             });
           }
           return new Response(body, { headers: { 'content-length': String(bytes.length) } });
@@ -455,9 +468,17 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     const catalog = join(home, 'available.json');
     const catalogBefore = readFileSync(catalog, 'utf8');
     const result = runInstall('valid', { downloadSink: true });
-    expect(result.status).toBe(1);
+    const attempt = join(temp, 'download-sink-attempt.txt');
+    expect({
+      injection: existsSync(attempt) ? readFileSync(attempt, 'utf8') : 'not reached',
+      status: result.status,
+      stderr: result.stderr,
+    }).toMatchObject({
+      injection: 'browser.zip',
+      status: 1,
+      stderr: expect.stringContaining('Error: ENOENT'),
+    });
     expect(result.signal).toBeNull();
-    expect(result.stderr).toContain('Error: ENOENT');
     expect(result.stderr).toContain('injected-missing-download-parent');
     expect(result.stderr).not.toContain("Unhandled 'error' event");
     expect(existsSync(finalPath)).toBe(false);
