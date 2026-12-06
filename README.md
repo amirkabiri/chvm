@@ -11,9 +11,9 @@ Install exact browser builds side by side. Reproduce frontend bugs without repla
 **Apple Silicon macOS or Windows x64 · Node.js 20+**
 
 ```sh
-npx --yes chvm@1.8.0 update
-npx --yes chvm@1.8.0 install 1465706
-npx --yes chvm@1.8.0 which 1465706
+npx --yes chvm@1.10.1 update
+npx --yes chvm@1.10.1 install 1465706
+npx --yes chvm@1.10.1 which 1465706
 ```
 
 **Ubuntu 22.04 x64?** [Compare Chrome 156 and 158 in Playwright or Cypress](https://amirkabiri.github.io/chvm/#ci-quick-start).
