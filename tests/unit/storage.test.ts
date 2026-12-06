@@ -154,6 +154,26 @@ describe('Unit: storage module', () => {
       expect(installed).toEqual({});
     });
 
+    it.each(['EACCES', 'EIO'] as const)('does not mistake a %s registry read failure for an absent file', async code => {
+      const installedPath = join(testChvmDir, 'installed.json');
+      const original = promises.readFile;
+      const error = Object.assign(new Error('simulated registry read failure'), { code });
+      const { readInstalledRegistry } = await import('../../src/lib/storage.js');
+      jest.spyOn(promises, 'readFile').mockImplementation((...args) =>
+        args[0] === installedPath ? Promise.reject(error) : original(...args)
+      );
+
+      await expect(readInstalledRegistry(testChvmDir)).rejects.toBe(error);
+    });
+
+    it('does not interpret a decoder error as a missing file', async () => {
+      fs.writeFileSync(join(testChvmDir, 'installed.json'), '{}');
+      const error = Object.assign(new Error('simulated decoder failure'), { code: 'ENOENT' });
+      const { readInstalledRegistry } = await import('../../src/lib/storage.js');
+
+      await expect(readInstalledRegistry(testChvmDir, () => { throw error; })).rejects.toBe(error);
+    });
+
     it('should parse and return installed.json', async () => {
       const installedPath = join(testChvmDir, 'installed.json');
       const mockData = {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { runBuiltCli } from '../helpers/run-built-cli.js';
 import { cleanupTestDir, createTestDir } from '../helpers/test-utils.js';
@@ -166,6 +166,25 @@ describe('chvm which (bundled CLI, offline)', () => {
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('Provide an exact installed Chromium revision');
   });
+
+  (process.platform !== 'win32' && process.getuid?.() !== 0 ? it : it.skip)(
+    'reports a registry read failure when the home cannot be searched',
+    () => {
+      const path = join(home, 'installed.json');
+      const bytes = '{"fixture":null}\n';
+      writeFileSync(path, bytes);
+      chmodSync(home, 0o000);
+      try {
+        const result = runBuiltCli(['which', revisionA], home);
+        expect(result.status).toBe(1);
+        expect(result.stdout).toBe('');
+        expect(result.stderr).toBe('Error: Could not read the installed Chromium registry.\n');
+      } finally {
+        chmodSync(home, 0o700);
+      }
+      expect(readFileSync(path, 'utf8')).toBe(bytes);
+    }
+  );
 
   (mac || windows ? it.skip : it)('does not substitute a binary on unsupported hosts', () => {
     fixture();
