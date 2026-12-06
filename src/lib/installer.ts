@@ -60,31 +60,6 @@ export async function extractZip(
   }
 }
 
-async function countFiles(dir: string): Promise<number> {
-  let count = 0;
-
-  async function traverse(path: string): Promise<void> {
-    try {
-      const items = await fs.readdir(path);
-      for (const item of items) {
-        const fullPath = join(path, item);
-        const stats = await fs.stat(fullPath);
-
-        if (stats.isDirectory()) {
-          await traverse(fullPath);
-        } else {
-          count++;
-        }
-      }
-    } catch (err) {
-      // Ignore errors
-    }
-  }
-
-  await traverse(dir);
-  return count;
-}
-
 export async function atomicInstall(
   installFn: (tmpDir: string) => Promise<string>,
   finalPath: string,
