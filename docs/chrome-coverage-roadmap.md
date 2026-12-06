@@ -69,6 +69,8 @@ A HEAD response is only a check for a serving endpoint and metadata at that time
 
 ## Catalog and runtime design
 
+See the [historical snapshot opt-in design](historical-snapshot-access.md) for separately pinned research evidence and acceptance criteria.
+
 Today `update` can fetch OS-labelled release metadata, but `install`/`open` do not share a complete platform mapping. `platform-check.ts` permits macOS ARM64 and Windows x64, while `update.ts` maps both ARM Linux widths to `linux_arm` (currently an empty manifest). `install.ts` resolves a version to a branch position, guesses a ZIP, and keys installs by version alone. [Updater](../src/commands/update.ts) · [Platform check](../src/lib/platform-check.ts) · [Installer command](../src/commands/install.ts) · [Linux ARM manifest](../public/manifest/linux_arm.json)
 
 - **Identity:** use `browser × provider × version/revision × artifact OS/arch` for artifacts, installs, locks, and profiles. Use one canonical full-browser variant for each provider and target in the first implementation: CfT `chrome` and Chromium's standard browser snapshot. Drivers, symbols, and headless shell are not additional variants in this catalog. For a CfT artifact, key on the version; for Chromium snapshots, key on the revision and keep requested release, actual revision, and mapping provenance as separate fields. For runtime evidence, add host OS version/build, host CPU architecture, image, native versus translated/compatibility mode, launch mode, and date. Do not treat `process.arch` of Node under translation as the physical host CPU.
