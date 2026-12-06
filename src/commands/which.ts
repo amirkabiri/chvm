@@ -31,7 +31,10 @@ export function registerWhichCommand(program: Command): void {
         if (options.provider !== snapshotProvider) {
           throw new Error('Unsupported provider. Use chromium-snapshot, chrome-for-testing, or firefox-mozilla.');
         }
-        const installed = await readInstalledRegistry(home).catch(() => {
+        const { AmbiguousChromiumRegistryError, decodeChromiumLocatorRegistry } =
+          await import('../lib/chromium-locator-registry.js');
+        const installed = await readInstalledRegistry(home, decodeChromiumLocatorRegistry).catch((error: unknown) => {
+          if (error instanceof AmbiguousChromiumRegistryError) throw error;
           throw new Error('Could not read the installed Chromium registry.');
         });
         const result = await findInstalledExecutable(version, installed, home);

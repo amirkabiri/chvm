@@ -55,6 +55,10 @@ npx --yes chvm@1.7.0 which 140.0esr --provider firefox-mozilla
 | `chvm open <version> [--disable-cors]` | Open a version (auto-installs if needed)                       |
 | `chvm uninstall <version> [--force]`   | Uninstall a version                                            |
 
+### Ambiguous snapshot registry
+
+If Chromium snapshot `which` reports an ambiguous installed registry, it did not choose an executable or change your files. Back up `installed.json` in your chvm home, then check for duplicate record labels or duplicate/miscased `revision` and `path` fields in a record. These fields are case-sensitive. This check does not change other providers or migrate the registry.
+
 ## Proxies in CI
 
 chvm reads `HTTPS_PROXY` for HTTPS requests and `HTTP_PROXY` for HTTP requests, then falls back to `ALL_PROXY`. Set an explicit `http://` or `https://` proxy URL. SOCKS is not supported. Lowercase settings take precedence when both spellings are set and the environment distinguishes them.
