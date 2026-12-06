@@ -14,7 +14,7 @@ This table records observed results, not every browser or catalog entry. An offi
 
 The Firefox WebDriver canary used fresh profiles in a loopback-only network namespace on hosted Ubuntu 22.04 image `20261129.378.1` and Ubuntu 24.04 image `20261129.29.1`. On each, one observed managed Firefox web-content process ran in seccomp mode 2 with one extra filter versus the harness and `NoNewPrivs=1`. Ubuntu 24.04 also logged an internal namespace denial (`EPERM`). This is evidence for the exact fixture and versions above, not equivalent isolation, general Firefox support, or a Firefox test with Cypress or Playwright.
 
-On [GitHub-hosted Apple Silicon macOS 27.0.1](https://github.com/amirkabiri/chvm/actions/runs/47664223437/job/146128439594) (build `26A434`, image `20261123.0387.2`), the verified npm package `chvm@1.10.10` installed and located revision `1465706`. The native ARM64 browser reported `138.0.7204.0` and rendered the headless loopback fixture. This does not verify `chvm open` or any other revision on macOS 27.
+On GitHub-hosted Apple Silicon macOS 27.0.1 (build `26A434`, image `20261123.0387.2`), separate fresh runners verified both headless renders. [Chromium 108](https://github.com/amirkabiri/chvm/actions/runs/47678103526/job/146172502034) (`1048383`, `108.0.5306.0`, `chvm@1.10.11`) used the literal CSS fallback. [Chromium 138](https://github.com/amirkabiri/chvm/actions/runs/47664223437/job/146128439594) (`1465706`, `138.0.7204.0`, `chvm@1.10.10`) rendered `color-mix()` natively. Each canary verified the published npm package, installed and located the native ARM64 executable, and rendered a loopback fixture. Neither tested `chvm open` on macOS 27 or both versions in the same desktop session.
 
 ## Older Chromium on Apple Silicon
 
