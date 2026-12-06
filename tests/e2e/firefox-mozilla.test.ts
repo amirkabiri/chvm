@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runBuiltCli } from '../helpers/run-built-cli.js';
@@ -95,6 +95,68 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
     expect(result.stderr).toContain('Unsafe Mozilla Firefox storage directory');
     expect(existsSync(requests)).toBe(false);
     expect(readdirSync(home)).toEqual([]);
+  });
+
+  function createLocatorFixture(receiptBuildId = '20250617121454') {
+    const installation = join(home, 'providers', provider, 'linux64', version);
+    const payload = join(installation, 'firefox');
+    mkdirSync(join(payload, 'browser'), { recursive: true, mode: 0o700 });
+
+    // Deliberately incomplete ELF headers: enough for the locator's layout
+    // check, not runnable browser programs.
+    const inertHeader = Buffer.from([
+      0x7f, 0x45, 0x4c, 0x46, 2, 1, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0x3e, 0,
+    ]);
+    for (const file of ['firefox', 'firefox-bin']) {
+      const executable = join(payload, file);
+      writeFileSync(executable, inertHeader);
+      chmodSync(executable, 0o700);
+    }
+    for (const file of ['libxul.so', 'omni.ja', 'browser/omni.ja', 'platform.ini']) {
+      writeFileSync(join(payload, file), '');
+    }
+    writeFileSync(join(payload, 'application.ini'), 'Name=Firefox\nVersion=140.0\nBuildID=20250617121454\n');
+    const receiptPath = join(installation, 'verified-artifact.json');
+    const receiptBytes = JSON.stringify({
+      schemaVersion: 1,
+      provider,
+      version,
+      buildId: receiptBuildId,
+      platform: 'linux64',
+      locale: 'en-US',
+      sha256: '275b6a15b61553469d18cf5ec9d3571e2e82c1e661702a83a695f13b94d80543',
+    });
+    writeFileSync(receiptPath, receiptBytes);
+    return { executablePath: realpathSync(join(payload, 'firefox')), receiptPath, receiptBytes };
+  }
+
+  (supported ? it : it.skip)('locates a pinned Firefox install as a path or schema-versioned JSON', () => {
+    const { executablePath, receiptPath, receiptBytes } = createLocatorFixture();
+    const args = ['which', version, '--provider', provider];
+    const plain = runBuiltCli(args, home);
+    expect(plain.status).toBe(0);
+    expect(plain.stdout.trim()).toBe(executablePath);
+
+    const json = runBuiltCli([...args, '--json'], home);
+    expect(json.status).toBe(0);
+    expect(JSON.parse(json.stdout)).toEqual({
+      schemaVersion: 1,
+      provider,
+      versionLabel: version,
+      buildId: '20250617121454',
+      executablePath,
+    });
+    expect(readFileSync(receiptPath, 'utf8')).toBe(receiptBytes);
+  });
+
+  (supported ? it : it.skip)('does not return an executable for a receipt with the wrong build ID', () => {
+    const { receiptPath, receiptBytes } = createLocatorFixture('20250617121455');
+    const result = runBuiltCli(['which', version, '--provider', provider, '--json'], home);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('installation receipt does not match the pinned artifact');
+    expect(readFileSync(receiptPath, 'utf8')).toBe(receiptBytes);
   });
 
   it('never resolves latest or touches storage for a non-exact selector', () => {
