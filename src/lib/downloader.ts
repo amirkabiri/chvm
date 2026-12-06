@@ -5,6 +5,7 @@
 import { createWriteStream, existsSync, statSync } from 'fs';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { createCrc32c } from './crc32c.js';
 import { getChromiumPlatformPrefix } from './platform-check.js';
 import { fetchHttp } from './http-transport.js';
 
@@ -17,6 +18,8 @@ type SnapshotPlatform = keyof typeof browserArchiveByPlatform;
 export interface SnapshotArchive {
   name: string;
   mediaLink: string;
+  size: number;
+  crc32c?: string;
 }
 
 const mediaOrigins = new Set([
@@ -56,6 +59,26 @@ function validateMediaLink(value: unknown, objectName: string): string {
   throw new Error('Invalid Chromium snapshot archive download URL.');
 }
 
+function positiveDecimalSize(value: unknown): number | undefined {
+  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) return;
+  const size = Number(value);
+  return Number.isSafeInteger(size) && String(size) === value ? size : undefined;
+}
+
+function isIdentityEncoding(value: unknown): boolean {
+  return typeof value === 'string' && value.toLowerCase() === 'identity';
+}
+
+function readSnapshotChecksum(item: Record<string, unknown>): string | undefined {
+  if (!Object.hasOwn(item, 'crc32c')) return;
+  const value = item.crc32c;
+  if (typeof value === 'string' && /^[A-Za-z0-9+/]{6}==$/.test(value)) {
+    const checksum = Buffer.from(value, 'base64');
+    if (checksum.length === 4 && checksum.toString('base64') === value) return value;
+  }
+  throw new Error('Invalid Chromium snapshot archive metadata CRC32C.');
+}
+
 export function decodeSnapshotArchive(
   payload: unknown,
   platform: SnapshotPlatform,
@@ -84,7 +107,16 @@ export function decodeSnapshotArchive(
   if (!selected) {
     throw new Error(`No exact Chromium snapshot archive found for revision ${revision}.`);
   }
-  return { name, mediaLink: validateMediaLink(selected.mediaLink, name) };
+  const mediaLink = validateMediaLink(selected.mediaLink, name);
+  const size = positiveDecimalSize(selected.size);
+  if (size === undefined) {
+    throw new Error('Invalid Chromium snapshot archive metadata size.');
+  }
+  if (Object.hasOwn(selected, 'contentEncoding') && !isIdentityEncoding(selected.contentEncoding)) {
+    throw new Error('Invalid Chromium snapshot archive metadata content encoding.');
+  }
+  const crc32c = readSnapshotChecksum(selected);
+  return crc32c === undefined ? { name, mediaLink, size } : { name, mediaLink, size, crc32c };
 }
 
 export interface DownloadProgress {
@@ -123,12 +155,13 @@ export async function fetchRevisionArchive(
   url.searchParams.set('prefix', `${platformPrefix}/${revision}/`);
   url.searchParams.set(
     'fields',
-    'items(kind,mediaLink,metadata,name,size,updated),kind,prefixes,nextPageToken'
+    'items(kind,mediaLink,metadata,name,size,crc32c,contentEncoding,updated),kind,prefixes,nextPageToken'
   );
 
   const response = await fetchHttp(url.toString());
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     throw new Error(
       `Failed to fetch metadata for revision ${revision}: HTTP ${response.status}`
     );
@@ -148,9 +181,47 @@ export async function downloadWithProgress(
   outputPath: string,
   onProgress?: (progress: DownloadProgress) => void
 ): Promise<void> {
-  const response = await fetchHttp(url);
+  await transferWithProgress(url, outputPath, onProgress);
+}
 
-  if (!response.ok) {
+export async function downloadSnapshotArchive(
+  archive: SnapshotArchive,
+  outputPath: string,
+  onProgress?: (progress: DownloadProgress) => void
+): Promise<void> {
+  await transferWithProgress(archive.mediaLink, outputPath, onProgress, archive);
+}
+
+function snapshotResponseError(response: Response, size: number): Error | undefined {
+  if (response.status !== 200 || response.headers.has('content-range')) {
+    return new Error('Chromium snapshot archive response must be HTTP 200 without Content-Range.');
+  }
+  const encoding = response.headers.get('content-encoding');
+  if (encoding !== null && !isIdentityEncoding(encoding)) {
+    return new Error('Chromium snapshot archive response must use identity content encoding.');
+  }
+  const length = response.headers.get('content-length');
+  if (length !== null && positiveDecimalSize(length) !== size) {
+    return new Error('Chromium snapshot archive Content-Length did not match metadata.');
+  }
+}
+
+async function transferWithProgress(
+  url: string,
+  outputPath: string,
+  onProgress?: (progress: DownloadProgress) => void,
+  archive?: SnapshotArchive
+): Promise<void> {
+  const response = archive
+    ? await fetchHttp(url, { headers: { 'accept-encoding': 'identity' } })
+    : await fetchHttp(url);
+  if (archive) {
+    const responseError = snapshotResponseError(response, archive.size);
+    if (responseError) {
+      await response.body?.cancel().catch(() => {});
+      throw responseError;
+    }
+  } else if (!response.ok) {
     throw new Error(`Failed to download: HTTP ${response.status}`);
   }
 
@@ -159,12 +230,19 @@ export async function downloadWithProgress(
     throw new Error('Response body is null');
   }
 
-  const totalSize = parseInt(response.headers.get('content-length') || '0', 10);
+  const totalSize = archive?.size ?? parseInt(response.headers.get('content-length') || '0', 10);
+  const checksum = archive?.crc32c === undefined ? undefined : createCrc32c();
   let downloadedSize = 0;
   const progressStream = new Transform({
     transform(chunk: Uint8Array, _encoding, callback) {
-      downloadedSize += chunk.length;
+      // The chunk must fit before it can be forwarded to disk.
+      if (archive && chunk.byteLength > archive.size - downloadedSize) {
+        callback(new Error('Chromium snapshot archive length did not match metadata.'));
+        return;
+      }
+      downloadedSize += chunk.byteLength;
       try {
+        checksum?.update(chunk);
         if (onProgress && totalSize > 0) {
           onProgress({
             downloaded: downloadedSize,
@@ -177,6 +255,15 @@ export async function downloadWithProgress(
         return;
       }
       callback(null, chunk);
+    },
+    flush(callback) {
+      if (archive && downloadedSize !== archive.size) {
+        callback(new Error('Chromium snapshot archive length did not match metadata.'));
+      } else if (checksum && checksum.digestBase64() !== archive?.crc32c) {
+        callback(new Error('Chromium snapshot archive CRC32C did not match metadata.'));
+      } else {
+        callback();
+      }
     },
   });
 

@@ -34,6 +34,21 @@ type FixtureLayout = 'valid' | 'incomplete' | 'headless' | 'corrupt';
 type Invocation = { cwd?: string; chvmHome?: string; noCache?: boolean };
 const executableParts = mac ? ['Contents', 'MacOS', 'Chromium'] : ['chrome.exe'];
 
+// Independent bitwise CRC32C for the tiny ZIP fixture. GCS uses four
+// big-endian bytes encoded as base64, not the ZIP entry's CRC32.
+function fixtureCrc32c(bytes: Buffer): Buffer {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) {
+      crc = (crc >>> 1) ^ ((crc & 1) ? 0x82f63b78 : 0);
+    }
+  }
+  const digest = Buffer.alloc(4);
+  digest.writeUInt32BE((crc ^ 0xffffffff) >>> 0);
+  return digest;
+}
+
 describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
   let temp: string;
   let home: string;
@@ -87,6 +102,7 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
       receipt?: 'partial-write' | 'rename';
       downloadSink?: boolean;
       missingExactArchive?: boolean;
+      checksumMismatch?: boolean;
     } = {},
     invocation: Invocation = {}
   ) {
@@ -94,6 +110,8 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     const preload = join(temp, 'fetch-fixture.cjs');
     const objectName = failures.missingExactArchive ? exactSnapshotObject + '.backup' : exactSnapshotObject;
     const mediaLink = mediaEndpoint + encodeURIComponent(objectName) + '?generation=' + fixtureGeneration + '&alt=media';
+    const checksum = fixtureCrc32c(readFileSync(archive));
+    if (failures.checksumMismatch) checksum[0] ^= 1; // Keep the ZIP and its length intact.
 
     // This replaces fetch in the CLI child. Unexpected URLs are rejected,
     // not forwarded to a network client.
@@ -110,6 +128,7 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
           mediaLink,
           generation: fixtureGeneration,
           size: String(statSync(archive).size),
+          crc32c: checksum.toString('base64'),
           updated: '2025-01-01T00:00:00.000Z',
         }],
       })};
@@ -117,6 +136,17 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
       const { basename, dirname, join } = require('node:path');
       const failures = ${JSON.stringify(failures)};
       const receiptAttempts = ${JSON.stringify(join(temp, 'receipt-attempt.txt'))};
+      if (failures.checksumMismatch) {
+        const extractAttempt = ${JSON.stringify(join(temp, 'checksum-extraction-attempt.txt'))};
+        const mkdtemp = fs.mkdtemp;
+        fs.mkdtemp = (prefix, ...args) => {
+          if (typeof prefix === 'string' && basename(dirname(prefix)) === 'installs' &&
+              basename(prefix).startsWith('.chvm-stage-')) {
+            appendFileSync(extractAttempt, 'install staging');
+          }
+          return mkdtemp(prefix, ...args);
+        };
+      }
       let sinkClosed;
       if (failures.downloadSink) {
         const attempt = ${JSON.stringify(join(temp, 'download-sink-attempt.txt'))};
@@ -476,6 +506,26 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     expect(existsSync(registry)).toBe(false);
     expect(readdirSync(join(home, 'tmp'))).toEqual([]);
     expect(readdirSync(join(home, 'installs'))).toEqual([]);
+  });
+
+  (nativeInstall ? it : it.skip)('rejects a same-length CRC32C mismatch before extraction and can retry', () => {
+    const result = runInstall('valid', { checksumMismatch: true });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Chromium snapshot archive CRC32C did not match metadata');
+    expect(readFileSync(requests, 'utf8').trim().split('\n')).toEqual([
+      metadataEndpoint,
+      mediaEndpoint + encodeURIComponent(exactSnapshotObject),
+    ]);
+    expect(existsSync(join(temp, 'checksum-extraction-attempt.txt'))).toBe(false);
+    expect(existsSync(finalPath)).toBe(false);
+    expect(existsSync(registry)).toBe(false);
+    expect(readdirSync(join(home, 'tmp'))).toEqual([]);
+    expect(readdirSync(join(home, 'installs'))).toEqual([]);
+
+    const retried = runInstall('valid');
+    expect(retried.status).toBe(0);
+    expect(readFileSync(join(finalPath, ...executableParts), 'utf8')).toBe(marker);
+    expect(JSON.parse(readFileSync(registry, 'utf8'))[version]).toMatchObject({ revision, path: finalPath });
   });
 
   (nativeInstall ? it : it.skip)('rejects an incomplete archive without promoting it or recording it', () => {
