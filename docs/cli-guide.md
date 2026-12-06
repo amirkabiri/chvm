@@ -59,6 +59,10 @@ npx --yes chvm@1.7.0 which 140.0esr --provider firefox-mozilla
 
 If Chromium snapshot `which` reports an ambiguous installed registry, it did not choose an executable or change your files. Back up `installed.json` in your chvm home, then check for duplicate record labels or duplicate/miscased `revision` and `path` fields in a record. These fields are case-sensitive. This check does not change other providers or migrate the registry.
 
+### Open a managed Chromium snapshot
+
+`chvm open <version>` rechecks the selected revision and its expected installation directory before opening the browser. It uses a separate chvm profile and refuses a redirected managed install or profile directory.
+
 ### Uninstall a managed Chromium snapshot
 
 `chvm uninstall <version>` removes the selected managed browser, its chvm profile, and its temporary files. Back up profile data you want to keep. If a revision matches more than one installation, select its exact four-part catalog version. `--force` is accepted for compatibility and does not bypass managed-path validation.

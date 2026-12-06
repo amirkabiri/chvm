@@ -5,22 +5,53 @@
 import chalk from 'chalk';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'fs/promises';
-import { existsSync } from 'fs';
-import { join, resolve } from 'node:path';
+import { join, relative } from 'node:path';
 import { Command } from 'commander';
 import {
   getChvmHome,
-  ensureChvmDir,
   readAvailableVersions,
-  readInstalledVersions,
+  readInstalledRegistry,
 } from '../lib/storage.js';
 import { prepareVersionToOpen } from '../lib/prepare-open.js';
 import { installChromium } from './install.js';
-import { resolveWindowsAppPath } from '../lib/installer.js';
+import { findSelectedSnapshotLaunch } from '../lib/installed-executable.js';
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
 
 export interface OpenCommandOptions {
   disableCors?: boolean;
+}
+
+// LaunchServices selects an executable from the bundle metadata, not from
+// the path we checked. Confirm that it names the managed Chromium entry.
+async function verifyMacBundleEntry(directory: string): Promise<void> {
+  const info = join(directory, 'Contents', 'Info.plist');
+  try {
+    if (!(await fs.lstat(info)).isFile() || await fs.realpath(info) !== info) {
+      throw new Error('Invalid Info.plist path');
+    }
+    const entry = await new Promise<string>((complete, fail) => {
+      execFile('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleExecutable', info], {
+        encoding: 'utf8',
+        shell: false,
+      }, (error, stdout) => error ? fail(error) : complete(stdout));
+    });
+    if (entry.replace(/\r?\n$/, '') === 'Chromium') return;
+  } catch {
+    // Keep the refusal independent of property contents and filesystem paths.
+  }
+  throw new Error('The installed Chromium app bundle does not name its managed Chromium executable.');
+}
+
+async function ensureDirectProfileDirectory(directory: string): Promise<void> {
+  // mkdir without recursive traversal cannot create children through an
+  // existing directory link. Validate each component before using it.
+  await fs.mkdir(directory).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'EEXIST') throw error;
+  });
+  if (!(await fs.lstat(directory)).isDirectory() ||
+      relative(directory, await fs.realpath(directory)) !== '') {
+    throw new Error('The managed Chromium profile directory is redirected or invalid.');
+  }
 }
 
 export async function openCommand(
@@ -29,9 +60,9 @@ export async function openCommand(
 ): Promise<void> {
   try {
     const chvmHome = getChvmHome();
-    await ensureChvmDir(chvmHome);
-
-    const installed = await readInstalledVersions(chvmHome);
+    const { decodeChromiumLocatorRegistry } = await import('../lib/chromium-locator-registry.js');
+    const readSnapshots = () => readInstalledRegistry(chvmHome, decodeChromiumLocatorRegistry);
+    const installed = await readSnapshots();
     const versionToOpen = await prepareVersionToOpen(
       version,
       installed,
@@ -42,6 +73,13 @@ export async function openCommand(
       }
     );
 
+    // Auto-install may have changed the registry. Re-read it and verify that
+    // the selected label still identifies the same pinned revision.
+    const { canonicalHome, directory, executablePath } = await findSelectedSnapshotLaunch(
+      versionToOpen, await readSnapshots(), chvmHome
+    );
+    if (isMacOSArm()) await verifyMacBundleEntry(directory);
+
     if (options.disableCors) {
       console.log(
         chalk.yellow(
@@ -51,8 +89,10 @@ export async function openCommand(
     }
 
     // Prepare profile directory
-    const profileDir = resolve(chvmHome, 'profiles', versionToOpen.version);
-    await fs.mkdir(profileDir, { recursive: true });
+    const profiles = join(canonicalHome, 'profiles');
+    const profileDir = join(profiles, versionToOpen.version);
+    await ensureDirectProfileDirectory(profiles);
+    await ensureDirectProfileDirectory(profileDir);
 
     const args: string[] = [`--user-data-dir=${profileDir}`];
     if (options.disableCors) {
@@ -63,21 +103,10 @@ export async function openCommand(
 
     // macOS
     if (isMacOSArm()) {
-      const bundle = resolve(versionToOpen.path);
-      const execPath = join(
-        bundle,
-        'Contents',
-        'MacOS',
-        'Chromium'
-      );
-      if (!existsSync(execPath)) {
-        throw new Error(`Chromium executable not found at ${execPath}`);
-      }
-
       // Use LaunchServices without asking a shell to reparse paths or flags.
       // A new app process can hand off to the browser already using this profile.
       await new Promise<void>((complete, fail) => {
-        execFile('/usr/bin/open', ['-n', '-a', bundle, '--args', ...args], {
+        execFile('/usr/bin/open', ['-n', '-a', directory, '--args', ...args], {
           shell: false,
         }, error => error ? fail(error) : complete());
       });
@@ -86,16 +115,9 @@ export async function openCommand(
 
     // Windows
     if (isWindows()) {
-      const winAppDir = resolveWindowsAppPath(versionToOpen.path);
-      const exePath = resolve(winAppDir, 'chrome.exe');
-
-      if (!existsSync(exePath)) {
-        throw new Error(`chrome.exe not found at ${exePath}`);
-      }
-
       // Return after the graphical process starts, not when it closes.
       await new Promise<void>((complete, fail) => {
-        const child = spawn(exePath, args, { detached: true, stdio: 'ignore', shell: false });
+        const child = spawn(executablePath, args, { detached: true, stdio: 'ignore', shell: false });
         child.once('error', fail);
         child.once('spawn', () => {
           child.unref();
