@@ -8,9 +8,12 @@ This table records observed results, not every browser or catalog entry. An offi
 | Chromium snapshot, managed by chvm | `1465706`; binary `138.0.7204.0` | Apple Silicon macOS, Windows x64 | [Rendered the local CSS fixture](https://github.com/amirkabiri/chvm/actions/runs/47525027139). A [separate native test](https://github.com/amirkabiri/chvm/actions/runs/47525217723) also verified a visible window via `chvm open`. |
 | Chrome for Testing preview, managed by chvm | `156.0.8078.80` and `158.0.8127.107` | Ubuntu 22.04 x64 | [Managed runner CI](https://github.com/amirkabiri/chvm/actions/runs/47573367436) checks the exact paths, canvas fallback/native pixel, and target sandbox with pinned Playwright and Cypress. |
 | Mozilla Firefox ESR preview, managed by chvm | `140.0esr` (en-US) | Ubuntu 22.04 x64 | [Packed chvm installed, located and rendered the local fixture](https://github.com/amirkabiri/chvm/actions/runs/47527565680/job/145697402037) with content-process sandboxing active. No managed open/uninstall. |
+| Mozilla Firefox ESR, local WebDriver canary | `140.0esr` (en-US), geckodriver `0.37.1` | GitHub-hosted Ubuntu 22.04 and 24.04 x64 | [Published chvm 1.8.0](https://github.com/amirkabiri/chvm/actions/runs/47588171696) located the managed binary. WebDriver verified the live process, loopback click, layout, and canvas pixel. |
 
 | Microsoft Edge, system install | `158.0.4370.45` | Windows x64 | [Read-only detection through the npm-installed CLI verified](https://github.com/amirkabiri/chvm/actions/runs/47527106904). No install or launch; use `chvm detect`. |
 | Apple Safari, system install | `27.2` | Apple Silicon macOS | [Read-only detection through the npm-installed CLI verified](https://github.com/amirkabiri/chvm/actions/runs/47527106904). Safari Technology Preview was absent; no install or launch tested. |
+
+The Firefox WebDriver canary used fresh profiles in a loopback-only network namespace on hosted Ubuntu 22.04 image `20261129.378.1` and Ubuntu 24.04 image `20261129.29.1`. On each, one observed managed Firefox web-content process ran in seccomp mode 2 with one extra filter versus the harness and `NoNewPrivs=1`. Ubuntu 24.04 also logged an internal namespace denial (`EPERM`). This is evidence for the exact fixture and versions above, not equivalent isolation, general Firefox support, or a Firefox test with Cypress or Playwright.
 
 ## Not supported by the current preview
 
