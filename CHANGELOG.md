@@ -1,3 +1,9 @@
+## [1.8.6](https://github.com/amirkabiri/chvm/compare/v1.8.5...v1.8.6) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* **storage:** preserve prior Chromium receipts on write failure ([#103](https://github.com/amirkabiri/chvm/issues/103)) ([e51f926](https://github.com/amirkabiri/chvm/commit/e51f9267899b6e1e43de120fcee7fa91a43c3545))
+
 ## [1.8.5](https://github.com/amirkabiri/chvm/compare/v1.8.4...v1.8.5) (2026-12-06)
 
 ### 🐛 Bug Fixes
