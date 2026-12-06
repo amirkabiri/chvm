@@ -21,9 +21,10 @@ import time
 
 from PIL import Image
 
-ARCHIVE_NAME = "firefox-140.0esr.tar.xz"
-ARCHIVE_SHA256 = "275b6a15b61553469d18cf5ec9d3571e2e82c1e661702a83a695f13b94d80543"
-VERSION = "140.0esr"
+ARCHIVE_CHECKSUMS = {
+    "140.0esr": "275b6a15b61553469d18cf5ec9d3571e2e82c1e661702a83a695f13b94d80543",
+    "153.8.0esr": "a252c83e79b5520d452c6d49917c4ab3482ba9f35f856477b6c545efc5c493ac",
+}
 PAGE_SIZE = (256, 192)
 TARGET_COLOR = (42, 202, 121)
 BACKGROUND_COLOR = (17, 51, 85)
@@ -105,7 +106,7 @@ def run_capture(args, env):
         raise
 
 
-def render(binary, work):
+def render(binary, work, version):
     profile = work / "profile"
     home = work / "home"
     runtime = work / "runtime"
@@ -114,7 +115,7 @@ def render(binary, work):
     env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": str(home),
            "XDG_RUNTIME_DIR": str(runtime)}
     reported_version = run_capture([str(binary), "--version"], env)
-    require(re.search(r"(?m)^Mozilla Firefox " + re.escape(VERSION) + r"$", reported_version),
+    require(re.search(r"(?m)^Mozilla Firefox " + re.escape(version) + r"$", reported_version),
             "Unexpected Firefox version output: " + reported_version)
     baseline = int(process_status(os.getpid())["Seccomp_filters"])
     nonce = secrets.token_urlsafe(24)
@@ -240,7 +241,9 @@ def main():
     parser.add_argument("firefox", type=Path)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--managed-by-chvm", action="store_true", help="Label a validated chvm install")
+    parser.add_argument("--version", choices=ARCHIVE_CHECKSUMS, default="140.0esr")
     args = parser.parse_args()
+    archive_sha256 = ARCHIVE_CHECKSUMS[args.version]
     require(platform.system() == "Linux" and platform.machine() == "x86_64",
             "This smoke test is only for the Linux x86-64 host target")
     require(os.geteuid() != 0, "Never run Firefox as root")
@@ -250,13 +253,13 @@ def main():
         digest = hashlib.sha256()
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
-    require(digest.hexdigest() == ARCHIVE_SHA256, "Archive SHA-256 did not match the Mozilla pin")
+    require(digest.hexdigest() == archive_sha256, "Archive SHA-256 did not match the Mozilla pin")
     binary = args.firefox.resolve(strict=True)
     identity(binary)
     with tempfile.TemporaryDirectory(prefix="chvm-firefox-loopback-") as directory:
-        report = render(binary, Path(directory))
+        report = render(binary, Path(directory), args.version)
     print(json.dumps({
-        "browser": "Firefox ESR", "artifact": ARCHIVE_NAME, "sha256": ARCHIVE_SHA256,
+        "browser": "Firefox ESR", "artifact": f"firefox-{args.version}.tar.xz", "sha256": archive_sha256,
         "host": platform.platform(), "host_arch": platform.machine(), "native": True,
         "network": "loopback-only namespace", "uid": os.geteuid(),
         "managed_by_chvm": args.managed_by_chvm, **report,
