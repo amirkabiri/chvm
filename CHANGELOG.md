@@ -1,3 +1,9 @@
+## [1.10.0](https://github.com/amirkabiri/chvm/compare/v1.9.1...v1.10.0) (2026-12-06)
+
+### ✨ Features
+
+* **ls:** show exact Chromium snapshot versions and revisions ([#113](https://github.com/amirkabiri/chvm/issues/113)) ([06fcf82](https://github.com/amirkabiri/chvm/commit/06fcf82121463b0d88ce1b9d913dd73f00e89af9))
+
 ## [1.9.1](https://github.com/amirkabiri/chvm/compare/v1.9.0...v1.9.1) (2026-12-06)
 
 ### 🐛 Bug Fixes
