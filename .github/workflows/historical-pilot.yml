@@ -1,0 +1,91 @@
+name: Isolated historical snapshot install
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/historical-pilot.yml'
+      - 'src/commands/research.ts'
+      - 'src/lib/historical-*.ts'
+      - 'tests/e2e/research.test.ts'
+
+permissions:
+  contents: read
+
+jobs:
+  install-only:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Verify the isolated install and lookup from the packed CLI without launching Chromium
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = Join-Path $env:RUNNER_TEMP 'chvm historical pilot proof'
+          $consumer = Join-Path $base 'clean npm consumer'
+          $research = Join-Path $base 'isolated research home'
+          $ordinary = Join-Path $base 'empty ordinary home'
+          $other = Join-Path $base 'different caller'
+          New-Item -ItemType Directory -Path $consumer,$research,$ordinary,$other -Force | Out-Null
+          $env:npm_config_cache = Join-Path $base 'isolated npm cache'
+          $env:CHVM_HOME = $ordinary
+          $packedOutput = npm pack --ignore-scripts --json --pack-destination $base
+          if ($LASTEXITCODE -ne 0) { throw 'npm pack failed' }
+          $packed = @(($packedOutput -join [Environment]::NewLine) | ConvertFrom-Json)
+          if ($packed.Count -ne 1 -or $packed[0].name -ne 'chvm') { throw 'Unexpected package' }
+          $tarball = Join-Path $base $packed[0].filename
+          Push-Location $consumer
+          try {
+            npm install --offline --ignore-scripts --no-audit --no-fund --no-save --no-package-lock $tarball
+            if ($LASTEXITCODE -ne 0) { throw 'Offline install failed' }
+          } finally {
+            Pop-Location
+          }
+          $cli = Join-Path $consumer 'node_modules/chvm/dist/cli.cjs'
+          $collision = ((node $cli research install 664998 --directory $ordinary --local-test-only 2>$null) | Out-String).Trim()
+          if ($LASTEXITCODE -eq 0 -or $collision -or @(Get-ChildItem -LiteralPath $ordinary -Force).Count -ne 0) {
+            throw 'Research install accepted or changed its ordinary home'
+          }
+          $installed = ((node $cli research install 664998 --directory $research --local-test-only) | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Exact historical install failed' }
+          $expected = Join-Path $research 'chromium-664998/chrome-win/chrome.exe'
+          if ([IO.Path]::GetFullPath($installed) -ine [IO.Path]::GetFullPath($expected) -or
+              -not (Test-Path -LiteralPath $expected -PathType Leaf)) {
+            throw 'Install did not return the exact isolated executable'
+          }
+          $receiptPath = Join-Path $research 'chromium-664998/historical-research-receipt.json'
+          $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+          $exeHash = (Get-FileHash -LiteralPath $expected -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($receipt.kind -cne 'isolated-historical-research' -or $receipt.schemaVersion -ne 1 -or
+              $receipt.revision -cne '664998' -or $receipt.platform -cne 'Win_x64' -or
+              $receipt.generation -cne '1559265393045561' -or $receipt.bytes -ne 147359781 -or
+              $receipt.sha256 -cne '2856c7bbf1a0bf682c772f6d553273dc26ff46d9d8bdf7915f236cb232302da8' -or
+              $receipt.executableSha256 -cne $exeHash) {
+            throw 'Pilot receipt did not record the exact archive and direct executable'
+          }
+          Push-Location $other
+          try {
+            $located = ((node $cli research which 664998 --directory $research) | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $located -ine $installed) { throw 'Exact research lookup failed' }
+          } finally {
+            Pop-Location
+          }
+          if (@(Get-ChildItem -LiteralPath $ordinary -Force).Count -ne 0) { throw 'Ordinary state was modified' }
+          $normal = ((node $cli which 664998 2>$null) | Out-String).Trim()
+          if ($LASTEXITCODE -eq 0 -or $normal) { throw 'Ordinary lookup unexpectedly saw research state' }
+          $env:CHVM_HOME = $research
+          $normal = ((node $cli which 664998 2>$null) | Out-String).Trim()
+          if ($LASTEXITCODE -eq 0 -or $normal) { throw 'Ordinary lookup interpreted the isolated research receipt' }
+          Write-Host 'Verified exact research revision 664998 install and lookup without changing ordinary state. No browser launched.'
