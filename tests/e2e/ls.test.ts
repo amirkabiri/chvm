@@ -23,6 +23,42 @@ describe('chvm ls (bundled CLI)', () => {
     expect(result.stdout).toContain('Run "chvm update" first.');
   });
 
+  it('lists recorded Chromium installs when the catalog cache is absent', () => {
+    const cache = join(home, 'installed.json');
+    const bytes = JSON.stringify({ '108.0.5306.0': { revision: '1048383', path: '/private/example' } });
+    writeFileSync(cache, bytes);
+
+    const result = runBuiltCli(['ls'], home);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toContain('Run "chvm update" first.');
+    expect(result.stdout).toContain('Recorded Chromium installs not in the cached catalog:');
+    expect(result.stdout).toMatch(/^108\.0\.5306\.0[ \t]+1048383\r?$/m);
+    expect(result.stdout).not.toContain('/private/example');
+    expect(result.stdout).not.toContain('* installed');
+    expect(readFileSync(cache, 'utf8')).toBe(bytes);
+  });
+
+  it('shows only unmatched well-formed receipt identities below the catalog', () => {
+    writeFileSync(join(home, 'available.json'), JSON.stringify([version]));
+    const installed = {
+      [version.version]: { revision: '882387' },
+      '1048383': { revision: '1048383' },
+      '901912': { revision: '901913' },
+      'private\nrow': { revision: '42' },
+      '108.0.5306.0': { revision: 'bad-revision' },
+    };
+    writeFileSync(join(home, 'installed.json'), JSON.stringify(installed));
+
+    const result = runBuiltCli(['ls'], home);
+    expect(result.status).toBe(0);
+    const [catalog, receipts] = result.stdout.split('Recorded Chromium installs not in the cached catalog:');
+    expect(catalog).toContain('* installed');
+    expect(receipts).toMatch(/^1048383[ \t]+1048383\r?$/m);
+    expect(receipts).not.toMatch(/92\.0\.4515\.159|901912|901913|private|108\.0\.5306\.0/);
+    expect(JSON.parse(runBuiltCli(['ls', '--json'], home).stdout)).toEqual({ available: [version], installed });
+  });
+
   it('emits empty structured JSON before the first update', () => {
     const result = runBuiltCli(['ls', '--json'], home);
     expect(result.status).toBe(0);
