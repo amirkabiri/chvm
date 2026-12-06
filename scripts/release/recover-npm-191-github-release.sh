@@ -25,8 +25,18 @@ download() {
 check_local_tag() {
   [[ $(git rev-parse --verify "refs/tags/$tag") = "$tag_commit" ]] || die 'Unexpected local release tag.'
 }
+github_get() {
+  local path=$1 dst=$2
+  [[ -n ${GH_TOKEN:-} ]] || die 'GitHub verification requires the workflow-scoped token.'
+  printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN" | \
+    curl --config - -sS --proto '=https' --max-time 25 \
+      -H 'Accept: application/vnd.github+json' \
+      "$github/repos/$repo/$path" -o "$dst" -w '%{http_code}'
+}
 check_remote_tag() {
-  download "$github/repos/$repo/git/ref/tags/$tag" "$stage/tag.json"
+  local status
+  status=$(github_get "git/ref/tags/$tag" "$stage/tag.json")
+  [[ "$status" = 200 ]] || die "GitHub tag lookup failed with HTTP $status."
   jq -e --arg tag "$tag" --arg sha "$tag_commit" \
     '.ref == ("refs/tags/" + $tag) and .object.type == "commit" and .object.sha == $sha' \
     "$stage/tag.json" >/dev/null || die 'Unexpected public tag or commit.'
@@ -56,9 +66,13 @@ validate_assets() {
 }
 ensure_remote_absence() {
   local response
-  response=$(curl -sS --proto '=https' --max-time 15 -o "$stage/release-state.json" -w '%{http_code}' \
-    "$github/repos/$repo/releases/tags/$tag")
-  [[ "$response" = 404 ]] || die "Expected definitive missing GitHub release, got HTTP $response."
+  response=$(github_get "releases/tags/$tag" "$stage/release-state.json")
+  case "$response" in
+    404) ;;
+    200) jq -e --argjson id "$draft_id" '.draft == true and .id == $id' \
+      "$stage/release-state.json" >/dev/null || die 'A public or different GitHub release already exists.' ;;
+    *) die "GitHub release state check failed with HTTP $response." ;;
+  esac
 }
 
 case "$mode" in

@@ -32,6 +32,8 @@ jobs:
           persist-credentials: false
       - name: Verify pinned tag, notes, npm digest and release assets
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash scripts/release/recover-npm-191-github-release.sh verify "$RUNNER_TEMP/chvm-recovery"
       - uses: actions/upload-artifact@v4
         id: bundle
