@@ -1,0 +1,61 @@
+name: Research macOS 27 Chromium canary
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/research-macos27-chromium.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  published-canary:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.20.2'
+      - name: Record host and verify one published Chromium revision on loopback
+        shell: bash
+        env:
+          npm_config_registry: https://registry.npmjs.org/
+          npm_config_ignore_scripts: 'true'
+          NO_COLOR: '1'
+        run: |
+          set -euo pipefail
+          sw_vers
+          [[ "$(sw_vers -productVersion)" == 27.* ]]
+          [[ "$(uname -m)" == arm64 ]]
+          [[ "$(node -p process.arch)" == arm64 ]]
+          printf 'Runner image: %s / %s\n' "${ImageOS:-unreported}" "${ImageVersion:-unreported}"
+          root="$(mktemp -d "$RUNNER_TEMP/chvm macos27.XXXXXXXX")"
+          trap 'rm -rf -- "$root"' EXIT
+          export npm_config_cache="$root/npm-cache"
+          export CHVM_HOME="$root/browser home"
+          mkdir "$root/consumer"
+          cd "$root/consumer"
+          printf '%s\n' '{"private":true}' > package.json
+          npm pack chvm@1.10.10 --ignore-scripts --pack-destination "$root"
+          tarball="$root/chvm-1.10.10.tgz"
+          node --input-type=module - "$tarball" <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          import assert from 'node:assert/strict';
+          const digest = createHash('sha512').update(readFileSync(process.argv[2])).digest('base64');
+          assert.equal('sha512-' + digest,
+            'sha512-Xy6F7f2bxEBKhv56VQuWcXCr0958XqY5zPpE8j3aUkHCujgCmjbxBOK/XiCNMzv588CUdPk934yzAtpgaTqC6w==');
+          NODE
+          npm install --offline --no-save --no-package-lock --ignore-scripts --no-audit --no-fund "$tarball"
+          [[ "$(./node_modules/.bin/chvm --version)" == 1.10.10 ]]
+          [[ ! -e "$CHVM_HOME" ]]
+          ./node_modules/.bin/chvm update
+          ./node_modules/.bin/chvm install 1465706
+          binary="$(./node_modules/.bin/chvm which 1465706)"
+          [[ -f "$binary" ]]
+          node "$GITHUB_WORKSPACE/scripts/check-native-chromium.mjs" \
+            "$PWD/node_modules/chvm" 1465706 "$CHVM_HOME" "$binary"
