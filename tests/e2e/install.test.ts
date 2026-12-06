@@ -7,6 +7,7 @@ import {
   readdirSync,
   realpathSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -71,7 +72,10 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     return archive;
   }
 
-  function runInstall(layout: FixtureLayout) {
+  function runInstall(
+    layout: FixtureLayout,
+    failures: { promotion?: boolean; cleanup?: boolean; receipt?: boolean } = {}
+  ) {
     const archive = fixtureArchive(layout);
     const preload = join(temp, 'fetch-fixture.cjs');
     const prefix = mac ? 'Mac_Arm' : 'Win_x64';
@@ -83,6 +87,32 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
       const { appendFileSync, readFileSync } = require('node:fs');
       const metadata = 'https://www.googleapis.com/storage/v1/b/chromium-browser-snapshots/o';
       const download = 'https://archive.example.test/' + ${JSON.stringify(zipName)};
+      const fs = require('node:fs/promises');
+      const { basename, dirname } = require('node:path');
+      const failures = ${JSON.stringify(failures)};
+      if (failures.promotion) {
+        const rename = fs.rename;
+        fs.rename = async (from, to) => {
+          if (basename(dirname(to)) === 'installs') {
+            throw Object.assign(new Error('Injected staging rename error'), { code: 'EXDEV' });
+          }
+          return rename(from, to);
+        };
+      }
+      if (failures.cleanup) {
+        const rm = fs.rm;
+        fs.rm = async (path, options) => {
+          if (basename(path).startsWith('.chvm-stage-')) throw new Error('Injected cleanup error');
+          return rm(path, options);
+        };
+      }
+      if (failures.receipt) {
+        const writeFile = fs.writeFile;
+        fs.writeFile = async (path, ...args) => {
+          if (basename(path) === 'installed.json') throw new Error('Injected receipt write error');
+          return writeFile(path, ...args);
+        };
+      }
       globalThis.fetch = async input => {
         const url = new URL(input);
         appendFileSync(${JSON.stringify(requests)}, url.origin + url.pathname + '\\n');
@@ -124,7 +154,7 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
       const { appendFileSync } = require('node:fs');
       globalThis.fetch = async () => {
         appendFileSync(${JSON.stringify(requests)}, 'unexpected request\\n');
-        throw new Error('Unexpected network access in install cache test');
+        throw new Error('Unexpected network access in offline install test');
       };
     `);
     return runWithPreload(preload, selector);
@@ -221,6 +251,9 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
   });
 
   (nativeInstall ? it : it.skip)('installs a staged full-browser layout that which can locate', () => {
+    const oldArchive = join(home, 'tmp', `chrome-${revision}.zip`);
+    mkdirSync(dirname(oldArchive));
+    writeFileSync(oldArchive, 'unrelated local file');
     const result = runInstall('valid');
     expect(result.status).toBe(0);
     expect(result.stderr).toContain(`Installed ${version}`);
@@ -241,8 +274,43 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     const which = runBuiltCli(['which', version], home);
     expect(which.status).toBe(0);
     expect(which.stdout.trimEnd()).toBe(realpathSync.native(executable));
-    expect(readdirSync(join(home, 'tmp'))).toEqual([]);
+    expect(readdirSync(join(home, 'installs'))).toEqual([mac ? `${version}.app` : version]);
+    expect(readdirSync(join(home, 'tmp'))).toEqual([`chrome-${revision}.zip`]);
+    expect(readFileSync(oldArchive, 'utf8')).toBe('unrelated local file');
   });
+
+  (nativeInstall ? it : it.skip)('accepts an explicit home alias with direct managed children', () => {
+    const original = home;
+    const alias = join(temp, 'home alias');
+    symlinkSync(original, alias, windows ? 'junction' : 'dir');
+    home = alias;
+    const result = runInstall('valid');
+    expect(result.status).toBe(0);
+    const executable = join(finalPath, ...executableParts);
+    expect(readFileSync(executable, 'utf8')).toBe(marker);
+    const which = runBuiltCli(['which', version], alias);
+    expect(which.status).toBe(0);
+    expect(which.stdout.trimEnd()).toBe(realpathSync.native(executable));
+    expect(readdirSync(join(original, 'tmp'))).toEqual([]);
+  });
+
+  (nativeInstall ? it : it.skip).each(['installs', 'tmp'])(
+    'refuses non-direct %s even when its fixture target is a readable directory',
+    name => {
+      const detached = join(temp, 'separate storage');
+      mkdirSync(detached);
+      writeFileSync(join(detached, 'note.txt'), marker);
+      symlinkSync(detached, join(home, name), windows ? 'junction' : 'dir');
+
+      const result = runOfflineReuse(version);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`Chromium snapshot ${name} directory must be a direct managed directory`);
+      expect(existsSync(requests)).toBe(false);
+      expect(existsSync(registry)).toBe(false);
+      expect(readdirSync(detached)).toEqual(['note.txt']);
+      expect(readFileSync(join(detached, 'note.txt'), 'utf8')).toBe(marker);
+    }
+  );
 
   (nativeInstall ? it : it.skip)('rejects an incomplete archive without promoting it or recording it', () => {
     const result = runInstall('incomplete');
@@ -251,6 +319,7 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     expect(existsSync(finalPath)).toBe(false);
     expect(existsSync(registry)).toBe(false);
     expect(readdirSync(join(home, 'tmp'))).toEqual([]);
+    expect(readdirSync(join(home, 'installs'))).toEqual([]);
   });
 
   (nativeInstall ? it : it.skip)('cleans up the download and staging directory after extraction fails', () => {
@@ -260,6 +329,43 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     expect(existsSync(finalPath)).toBe(false);
     expect(existsSync(registry)).toBe(false);
     expect(readdirSync(join(home, 'tmp'))).toEqual([]);
+    expect(readdirSync(join(home, 'installs'))).toEqual([]);
+  });
+
+  (nativeInstall ? it : it.skip)('does not copy into the final name if promotion fails', () => {
+    const result = runInstall('valid', { promotion: true });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Injected staging rename error');
+    expect(existsSync(registry)).toBe(false);
+    expect(readdirSync(join(home, 'tmp'))).toEqual([]);
+    expect(readdirSync(join(home, 'installs'))).toEqual([]);
+  });
+
+  (nativeInstall ? it : it.skip)('reports cleanup trouble without losing a successful receipt', () => {
+    const result = runInstall('valid', { cleanup: true });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain('Could not remove a temporary Chromium snapshot directory');
+    expect(result.stderr).not.toContain('Injected cleanup error');
+    expect(JSON.parse(readFileSync(registry, 'utf8'))[version]).toMatchObject({ revision, path: finalPath });
+    expect(readFileSync(join(finalPath, ...executableParts), 'utf8')).toBe(marker);
+  });
+
+  (nativeInstall ? it : it.skip)('reports corrupt archive rather than masking it with a cleanup error', () => {
+    const result = runInstall('corrupt', { cleanup: true });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Could not remove a temporary Chromium snapshot directory');
+    expect(result.stderr).toContain('Failed to extract zip');
+    expect(result.stderr).not.toContain('Injected cleanup error');
+    expect(existsSync(finalPath)).toBe(false);
+    expect(existsSync(registry)).toBe(false);
+  });
+
+  (nativeInstall ? it : it.skip)('explains manual recovery when the new receipt cannot be saved', () => {
+    const result = runInstall('valid', { receipt: true });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Check installed.json and move the unrecorded directory aside');
+    expect(existsSync(registry)).toBe(false);
+    expect(readFileSync(join(finalPath, ...executableParts), 'utf8')).toBe(marker);
   });
 
   (nativeInstall ? it : it.skip)('keeps a previous directory intact when the registry has no matching entry', () => {
@@ -269,13 +375,25 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     const priorRegistry = JSON.stringify({ '137.0.0.1': { revision: '1460000', path: join(home, 'installs', 'other') } });
     writeFileSync(registry, priorRegistry);
 
-    const result = runInstall('incomplete');
+    const result = runOfflineReuse(version);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Installation verification failed');
+    expect(result.stderr).toContain('destination already exists without a matching receipt');
+    expect(existsSync(requests)).toBe(false);
     expect(readFileSync(previousExecutable, 'utf8')).toBe('prior install');
     expect(readFileSync(registry, 'utf8')).toBe(priorRegistry);
     expect(readdirSync(finalPath)).toEqual(mac ? ['Contents'] : ['chrome.exe']);
-    expect(readdirSync(join(home, 'tmp'))).toEqual([]);
+    expect(existsSync(join(home, 'tmp'))).toBe(false);
+  });
+
+  (nativeInstall ? it : it.skip)('refuses a file at the selected destination before requesting metadata', () => {
+    mkdirSync(dirname(finalPath));
+    writeFileSync(finalPath, marker);
+    const result = runOfflineReuse(version);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('destination already exists without a matching receipt');
+    expect(existsSync(requests)).toBe(false);
+    expect(existsSync(registry)).toBe(false);
+    expect(readFileSync(finalPath, 'utf8')).toBe(marker);
   });
 
   (windows ? it : it.skip)('does not register a headless-only archive as a full browser', () => {
