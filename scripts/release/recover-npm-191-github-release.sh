@@ -6,6 +6,8 @@ set -euo pipefail
 repo=amirkabiri/chvm
 version=1.9.1
 tag=v1.9.1
+placeholder=untagged-93af93bfe3525863f97f
+draft_id=470871963
 tag_commit=cc9935a4182510d3dab399ef38048238bf94d37b
 sri='sha512-EQqZp732OpN/rHOlCsmM2GoQcOKemze90Rl+HD1GuBKgO+qgGPt0HxrJrzU9mtaRi+xQL/GOpmctbkF/98UA0Q=='
 registry=https://registry.npmjs.org
@@ -23,8 +25,18 @@ download() {
 check_local_tag() {
   [[ $(git rev-parse --verify "refs/tags/$tag") = "$tag_commit" ]] || die 'Unexpected local release tag.'
 }
+github_get() {
+  local path=$1 dst=$2
+  [[ -n ${GH_TOKEN:-} ]] || die 'GitHub verification requires the workflow-scoped token.'
+  printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN" | \
+    curl --config - -sS --proto '=https' --max-time 25 \
+      -H 'Accept: application/vnd.github+json' \
+      "$github/repos/$repo/$path" -o "$dst" -w '%{http_code}'
+}
 check_remote_tag() {
-  download "$github/repos/$repo/git/ref/tags/$tag" "$stage/tag.json"
+  local status
+  status=$(github_get "git/ref/tags/$tag" "$stage/tag.json")
+  [[ "$status" = 200 ]] || die "GitHub tag lookup failed with HTTP $status."
   jq -e --arg tag "$tag" --arg sha "$tag_commit" \
     '.ref == ("refs/tags/" + $tag) and .object.type == "commit" and .object.sha == $sha' \
     "$stage/tag.json" >/dev/null || die 'Unexpected public tag or commit.'
@@ -54,9 +66,13 @@ validate_assets() {
 }
 ensure_remote_absence() {
   local response
-  response=$(curl -sS --proto '=https' --max-time 15 -o "$stage/release-state.json" -w '%{http_code}' \
-    "$github/repos/$repo/releases/tags/$tag")
-  [[ "$response" = 404 ]] || die "Expected definitive missing GitHub release, got HTTP $response."
+  response=$(github_get "releases/tags/$tag" "$stage/release-state.json")
+  case "$response" in
+    404) ;;
+    200) jq -e --argjson id "$draft_id" '.draft == true and .id == $id' \
+      "$stage/release-state.json" >/dev/null || die 'A public or different GitHub release already exists.' ;;
+    *) die "GitHub release state check failed with HTTP $response." ;;
+  esac
 }
 
 case "$mode" in
@@ -87,31 +103,23 @@ case "$mode" in
     download "$registry/-/package/chvm/dist-tags" "$stage/dist-tags.json"
     jq -e --arg v "$version" '.latest == $v' "$stage/dist-tags.json" >/dev/null \
       || die 'Only reconcile when the fixed version is still the latest on npm.'
-    # Only resume a unique draft whose identity, notes, and existing assets match.
-    get_matches() {
-      gh api --paginate "repos/$repo/releases?per_page=100" | jq -esc --arg tag "$tag" '
-        if length > 0 and all(.[]; type == "array")
-        then [.[][] | select(.tag_name == $tag)]
-        else error("Unexpected GitHub release list")
-        end'
-    }
-    matches=$(get_matches)
-    if [[ $(jq -r length <<<"$matches") = 0 ]]; then
-      gh release create "$tag" --repo "$repo" --verify-tag --target "$tag_commit" --draft --title "$tag" --notes-file "$stage/notes.md"
-      matches=$(get_matches)
-    fi
-    id=$(jq -er 'if length == 1 and (.[0].id | type == "number") then .[0].id else empty end' <<<"$matches") \
-      || die 'Expected exactly one GitHub release draft for this tag.'
-    [[ "$id" =~ ^[1-9][0-9]*$ ]] || die 'Unexpected draft ID.'
-    draft_url="repos/$repo/releases/$id"
+    # This draft has been independently resolved by its observed GitHub URL.
+    # Never list candidates, choose a different draft, or create another release.
+    draft_html="https://github.com/$repo/releases/tag/$placeholder"
+    draft_url="repos/$repo/releases/$draft_id"
+    upload_url="https://uploads.github.com/repos/$repo/releases/$draft_id/assets"
 
     check_draft() {
       gh api "$draft_url" >"$stage/draft.json"
-      jq -e --arg tag "$tag" --rawfile notes "$stage/notes.md" '
-        .draft == true and .prerelease == false and .tag_name == $tag and .name == $tag and
+      jq -e --arg tag "$tag" --arg pending "$placeholder" --arg url "$draft_html" \
+        --arg upload "$upload_url{?name,label}" --argjson id "$draft_id" --arg commit "$tag_commit" --rawfile notes "$stage/notes.md" '
+        .draft == true and .prerelease == false and .name == $tag and .id == $id and
+        (.tag_name == $tag or .tag_name == $pending) and .html_url == $url and
+        .target_commitish == $commit and .author.login == "github-actions[bot]" and
+        .upload_url == $upload and
         ((.body // "" | sub("\\n+$"; "")) == ($notes | sub("\\n+$"; ""))) and
         (.assets | type == "array" and length <= 4)
-      ' "$stage/draft.json" >/dev/null || die 'Unexpected GitHub draft identity or notes.'
+      ' "$stage/draft.json" >/dev/null || die 'Unexpected GitHub draft identity, notes, or upload destination.'
     }
 
     check_draft
@@ -131,9 +139,19 @@ case "$mode" in
       fi
     done
     [[ "$(jq '.assets | length' "$stage/draft.json")" = "$verified_count" ]] || die 'Draft contains an unknown asset.'
-    if (( ${#missing[@]} > 0 )); then
-      gh release upload "$tag" --repo "$repo" "${missing[@]}"
-    fi
+    for file in "${missing[@]}"; do
+      name=${file##*/}
+      expected="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+      status=$(printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN" | \
+        curl --config - -sS --proto '=https' --max-time 45 --request POST \
+          -H 'Accept: application/vnd.github+json' -H 'Content-Type: application/octet-stream' \
+          --data-binary "@$file" "$upload_url?name=$name" \
+          -w '%{http_code}' -o "$stage/asset-response.json")
+      [[ "$status" = 201 ]] || die "GitHub returned HTTP $status uploading $name."
+      jq -e --arg name "$name" --arg digest "$expected" \
+        '.name == $name and .digest == $digest and .state == "uploaded"' \
+        "$stage/asset-response.json" >/dev/null || die "GitHub upload response did not match $name."
+    done
 
     check_draft
     [[ "$(jq '.assets | length' "$stage/draft.json")" = 4 ]] || die 'Expected all four verified assets.'
@@ -146,7 +164,7 @@ case "$mode" in
     done
     check_remote_tag
     gh api --method PATCH "$draft_url" -f tag_name="$tag" -F draft=false -f make_latest=true | \
-      jq -e --arg tag "$tag" --argjson id "$id" \
+      jq -e --arg tag "$tag" --argjson id "$draft_id" \
         '.draft == false and .tag_name == $tag and .name == $tag and .id == $id' >/dev/null
     printf 'Published verified GitHub page for existing %s; npm was not written.\n' "$tag"
     ;;
