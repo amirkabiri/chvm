@@ -1,17 +1,22 @@
 name: Managed Firefox WebDriver stock canary
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - '.github/workflows/firefox-webdriver-stock-canary.yml'
       - 'tests/smoke/firefox_webdriver_loopback.py'
+      - 'tests/smoke/firefox_linux_loopback.py'
 
 permissions:
   contents: read
 
 jobs:
   webdriver:
-    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     strategy:
       fail-fast: false
       matrix:
