@@ -54,12 +54,13 @@ jobs:
             Pop-Location
           }
           $cli = Join-Path $consumer 'node_modules/chvm/dist/cli.cjs'
-          $collision = ((node $cli research install 664998 --directory $ordinary --local-test-only 2>$null) | Out-String).Trim()
-          if ($LASTEXITCODE -eq 0 -or $collision -or @(Get-ChildItem -LiteralPath $ordinary -Force).Count -ne 0) {
-            throw 'Research install accepted or changed its ordinary home'
-          }
           $installed = ((node $cli research install 664998 --directory $research --local-test-only) | Out-String).Trim()
           if ($LASTEXITCODE -ne 0) { throw 'Exact historical install failed' }
+          $collision = ((node $cli research install 664998 --directory $ordinary --local-test-only 2>&1) | Out-String)
+          if ($LASTEXITCODE -eq 0 -or $collision -notmatch 'must not overlap ordinary chvm storage' -or
+              @(Get-ChildItem -LiteralPath $ordinary -Force).Count -ne 0) {
+            throw 'Research install did not reject the ordinary home for the expected reason'
+          }
           $expected = Join-Path $research 'chromium-664998/chrome-win/chrome.exe'
           if ([IO.Path]::GetFullPath($installed) -ine [IO.Path]::GetFullPath($expected) -or
               -not (Test-Path -LiteralPath $expected -PathType Leaf)) {
@@ -89,3 +90,63 @@ jobs:
           $normal = ((node $cli which 664998 2>$null) | Out-String).Trim()
           if ($LASTEXITCODE -eq 0 -or $normal) { throw 'Ordinary lookup interpreted the isolated research receipt' }
           Write-Host 'Verified exact research revision 664998 install and lookup without changing ordinary state. No browser launched.'
+      - name: Diagnose a rejected stock-host probe without changing it
+        if: failure()
+        shell: pwsh
+        run: |
+          $base = Join-Path $env:RUNNER_TEMP 'chvm historical pilot proof'
+          $cli = Join-Path $base 'clean npm consumer/node_modules/chvm/dist/cli.cjs'
+          if (-not (Test-Path -LiteralPath $cli)) { Write-Host 'No packed CLI available'; exit 0 }
+          $preload = Join-Path $base 'trace-stock-host.cjs'
+          @'
+          const cp = require('node:child_process');
+          const exec = cp.execFile;
+          cp.execFile = function(file, args, options, callback) {
+            const started = Date.now();
+            return exec.call(this, file, args, options, (error, stdout, stderr) => {
+              const out = String(stdout || '').trim().split(/\r?\n/).filter(Boolean);
+              const err = String(stderr || '');
+              const classification = [
+                ['module', /module|Import-Module|Cannot find path/i],
+                ['permission', /access is denied|Unauthorized|permission/i],
+                ['wmi', /CimException|WinRM|Get-CimInstance|RPC/i],
+                ['argument', /ParserError|Unexpected token|parameter|syntax/i],
+                ['policy', /execution policy|running scripts is disabled/i],
+              ].filter(([,p]) => p.test(err)).map(([label]) => label);
+              console.error(JSON.stringify({
+                stockProbeObserved: true, code: error && error.code, killed: !!(error && error.killed),
+                elapsedMs: Date.now() - started,
+                architectureMarkers: out.filter(x => /^chvm-processor-architecture=\d+$/.test(x)),
+                otherOutputLines: out.filter(x => !/^chvm-processor-architecture=\d+$/.test(x)).length,
+                hasStderr: !!err, classification,
+                probeErrorName: error && error.name,
+              }));
+              if (error && error.killed) {
+                const later = Date.now();
+                // Diagnostic only: repeat the identical read-only query with a
+                // longer bound, never feed its result back to the CLI gate.
+                exec.call(this, file, args, { ...options, timeout: 20000 }, (nextError, nextOut, nextErr) => {
+                  const markers = String(nextOut || '').trim().split(/\r?\n/).filter(Boolean);
+                  console.error(JSON.stringify({
+                    longerReadOnlyProbe: true,
+                    code: nextError && nextError.code,
+                    killed: !!(nextError && nextError.killed),
+                    elapsedMs: Date.now() - later,
+                    stockX64: markers.length > 0 && markers.every(x => x === 'chvm-processor-architecture=9'),
+                    hasStderr: !!nextErr,
+                  }));
+                });
+              }
+              callback(error, stdout, stderr);
+            });
+          };
+          console.error(JSON.stringify({
+            nodePlatform: process.platform, nodeArch: process.arch,
+            stockRoot: /^c:[\\/]windows[\\/]?$/i.test(process.env.SystemRoot || ''),
+            arm64Emulation: process.env.PROCESSOR_ARCHITEW6432?.trim().toUpperCase() === 'ARM64',
+            processorArch: process.env.PROCESSOR_ARCHITECTURE === 'AMD64' ? 'AMD64' : 'other',
+          }));
+          '@ | Set-Content -LiteralPath $preload -Encoding ascii
+          $env:CHVM_HOME = Join-Path $base 'empty ordinary home'
+          node --require $preload $cli research which 664998 --directory relative-diagnostic-only
+          exit 0
