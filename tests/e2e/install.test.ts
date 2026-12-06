@@ -10,7 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
 import { runBuiltCli } from '../helpers/run-built-cli.js';
@@ -25,6 +25,7 @@ const version = '138.0.7204.185';
 const revision = '1465706';
 const marker = 'archive fixture only; never executed';
 type FixtureLayout = 'valid' | 'incomplete' | 'headless' | 'corrupt';
+type Invocation = { cwd?: string; chvmHome?: string };
 const executableParts = mac ? ['Contents', 'MacOS', 'Chromium'] : ['chrome.exe'];
 
 describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
@@ -74,7 +75,8 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
 
   function runInstall(
     layout: FixtureLayout,
-    failures: { promotion?: boolean; cleanup?: boolean; receipt?: 'partial-write' | 'rename' } = {}
+    failures: { promotion?: boolean; cleanup?: boolean; receipt?: 'partial-write' | 'rename' } = {},
+    invocation: Invocation = {}
   ) {
     const archive = fixtureArchive(layout);
     const preload = join(temp, 'fetch-fixture.cjs');
@@ -141,19 +143,20 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
       };
     `);
 
-    return runWithPreload(preload, version);
+    return runWithPreload(preload, ['install', version], invocation);
   }
 
-  function runWithPreload(preload: string, selector: string) {
+  function runWithPreload(preload: string, args: string[], invocation: Invocation = {}) {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
       !/^(?:https?_proxy|all_proxy|no_proxy)$/i.test(key)
     ));
     const result = spawnSync(
       process.execPath,
-      ['--require', preload, cliPath, 'install', selector],
+      ['--require', preload, cliPath, ...args],
       {
         encoding: 'utf8',
-        env: { ...env, CHVM_HOME: home, NO_COLOR: '1' },
+        cwd: invocation.cwd,
+        env: { ...env, CHVM_HOME: invocation.chvmHome ?? home, NO_COLOR: '1' },
         timeout: 10_000,
       }
     );
@@ -161,7 +164,7 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     return result;
   }
 
-  function runOfflineReuse(selector: string) {
+  function runOfflineCli(args: string[], invocation: Invocation = {}) {
     const preload = join(temp, 'deny-fetch.cjs');
     writeFileSync(preload, `
       const { appendFileSync } = require('node:fs');
@@ -170,7 +173,11 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
         throw new Error('Unexpected network access in offline install test');
       };
     `);
-    return runWithPreload(preload, selector);
+    return runWithPreload(preload, args, invocation);
+  }
+
+  function runOfflineReuse(selector: string, invocation: Invocation = {}) {
+    return runOfflineCli(['install', selector], invocation);
   }
 
   it('runs on the expected CI host when configured', () => {
@@ -290,6 +297,33 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     expect(readdirSync(join(home, 'installs'))).toEqual([mac ? `${version}.app` : version]);
     expect(readdirSync(join(home, 'tmp'))).toEqual([`chrome-${revision}.zip`]);
     expect(readFileSync(oldArchive, 'utf8')).toBe('unrelated local file');
+  });
+
+  (nativeInstall ? it : it.skip)('locates and reuses an install from another cwd when CHVM_HOME was relative', () => {
+    const installCwd = realpathSync.native(temp);
+    const otherCwd = join(temp, 'different working directory');
+    mkdirSync(otherCwd);
+    const relativeHome = relative(installCwd, realpathSync.native(home));
+    const installed = runInstall('valid', {}, { cwd: installCwd, chvmHome: relativeHome });
+    expect(installed.status).toBe(0);
+
+    const absolutePath = realpathSync.native(finalPath);
+    const executable = join(absolutePath, ...executableParts);
+    const stored = readFileSync(registry, 'utf8');
+    const initialRequests = readFileSync(requests, 'utf8');
+    expect(JSON.parse(stored)[version]).toMatchObject({ revision, path: absolutePath });
+    expect(installed.stderr).toContain(absolutePath);
+
+    const invocation = { cwd: otherCwd, chvmHome: realpathSync.native(home) };
+    const which = runOfflineCli(['which', version], invocation);
+    expect(which.status).toBe(0);
+    expect(which.stdout.trimEnd()).toBe(realpathSync.native(executable));
+    const reused = runOfflineReuse(version, invocation);
+    expect(reused.status).toBe(0);
+    expect(reused.stdout).toContain('already installed');
+    expect(readFileSync(registry, 'utf8')).toBe(stored);
+    expect(readFileSync(requests, 'utf8')).toBe(initialRequests);
+    expect(readFileSync(executable, 'utf8')).toBe(marker);
   });
 
   (nativeInstall ? it : it.skip)('accepts an explicit home alias with direct managed children', () => {
