@@ -245,6 +245,7 @@ async function observeBrowser(executable, profile, target, snapshot, rendererCon
   });
   let fixtureRequests = 0;
   let evidenceRequests = 0;
+  let legacyTokenObservation;
   const localPage = http.createServer((request, response) => {
     if (request.method === 'GET' && request.url === '/fixture/' + nonce) {
       fixtureRequests++;
@@ -254,7 +255,19 @@ async function observeBrowser(executable, profile, target, snapshot, rendererCon
         'Content-Security-Policy': "default-src 'none'; script-src 'nonce-" + nonce +
           "'; style-src 'nonce-" + nonce + "'; connect-src 'self'",
       });
-      response.end(snapshot.cssMax ? cssMaxFixture(nonce) : fixture(nonce));
+      const html = snapshot.cssMax ? cssMaxFixture(nonce) : fixture(nonce);
+      if (snapshot.legacyUserAgent && !legacyTokenObservation) {
+        // Old headless can exit once navigation is complete. Keep this one
+        // local response open while the read-only observer samples the guest.
+        response.write(html);
+        legacyTokenObservation = inspectWindowsRenderer(browser, executable, profile);
+        legacyTokenObservation.then(
+          () => response.end(),
+          error => { response.end(); rejectEvidence(error); }
+        );
+      } else {
+        response.end(html);
+      }
     } else if (request.method === 'POST' && request.url === '/evidence/' + nonce) {
       evidenceRequests++;
       let body = '';
@@ -313,7 +326,9 @@ async function observeBrowser(executable, profile, target, snapshot, rendererCon
       deadline = setTimeout(() => reject(new Error('Chromium did not render the loopback fixture in 60 seconds')), 60_000);
     });
     const observed = await Promise.race([evidence, exited, timeout]);
-    if (rendererControl) observed.rendererToken = await inspectWindowsRenderer(browser, executable, profile);
+    if (rendererControl) {
+      observed.rendererToken = await (legacyTokenObservation ?? inspectWindowsRenderer(browser, executable, profile));
+    }
     if (snapshot.cssMax) {
       assert.equal(fixtureRequests, 1, 'Expected exactly one request of the CSS max fixture');
       assert.equal(evidenceRequests, 1, 'Expected exactly one nonce-bound CSS max evidence report');
