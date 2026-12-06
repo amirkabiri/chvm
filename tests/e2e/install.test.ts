@@ -25,7 +25,7 @@ const version = '138.0.7204.185';
 const revision = '1465706';
 const marker = 'archive fixture only; never executed';
 type FixtureLayout = 'valid' | 'incomplete' | 'headless' | 'corrupt';
-type Invocation = { cwd?: string; chvmHome?: string };
+type Invocation = { cwd?: string; chvmHome?: string; noCache?: boolean };
 const executableParts = mac ? ['Contents', 'MacOS', 'Chromium'] : ['chrome.exe'];
 
 describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
@@ -143,7 +143,8 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
       };
     `);
 
-    return runWithPreload(preload, ['install', version], invocation);
+    const args = ['install', version, ...(invocation.noCache ? ['--no-cache'] : [])];
+    return runWithPreload(preload, args, invocation);
   }
 
   function runWithPreload(preload: string, args: string[], invocation: Invocation = {}) {
@@ -184,8 +185,18 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     expect(host).toBe(process.env.CHVM_INSTALL_EXPECT_HOST ?? host);
   });
 
+  it('describes --no-cache without promising to replace an existing installation', () => {
+    const result = runBuiltCli(['install', '--help'], home);
+    expect(result.status).toBe(0);
+    const help = result.stdout.replace(/\s+/g, ' ');
+    expect(help).toContain('--no-cache');
+    expect(help).toContain('Require a fresh Chromium snapshot install');
+    expect(help).toContain('will not replace an existing install');
+    expect(help).not.toContain('Skip cache and download fresh');
+  });
+
   (nativeInstall ? it : it.skip).each([version, revision])(
-    'reuses direct managed cache %s without requesting a download',
+    'reuses direct managed cache %s by default but refuses replacement with --no-cache',
     key => {
       if (key === revision) {
         writeFileSync(join(home, 'available.json'), JSON.stringify([
@@ -204,6 +215,16 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
       const result = runOfflineReuse(key);
       expect(result.status).toBe(0);
       expect(result.stdout).toContain('already installed');
+      expect(existsSync(requests)).toBe(false);
+      expect(readFileSync(registry, 'utf8')).toBe(stored);
+      expect(readFileSync(executable, 'utf8')).toBe(marker);
+
+      const noCache = runOfflineCli(['install', key, '--no-cache']);
+      expect(noCache.status).toBe(1);
+      expect(noCache.stderr).toContain('--no-cache will not replace an existing Chromium snapshot');
+      expect(noCache.stderr).toContain('fresh CHVM_HOME');
+      expect(noCache.stderr).toContain('chvm update');
+      expect(noCache.stdout).not.toContain('already installed');
       expect(existsSync(requests)).toBe(false);
       expect(readFileSync(registry, 'utf8')).toBe(stored);
       expect(readFileSync(executable, 'utf8')).toBe(marker);
@@ -241,11 +262,13 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
   it('keeps the different-revision error ahead of cache filesystem checks', () => {
     const stored = JSON.stringify({ [version]: { revision: '1460000', path: finalPath } });
     writeFileSync(registry, stored);
-    const result = runOfflineReuse(version);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('records a different revision; refusing to replace it');
-    expect(existsSync(requests)).toBe(false);
-    expect(readFileSync(registry, 'utf8')).toBe(stored);
+    for (const options of [[], ['--no-cache']]) {
+      const result = runOfflineCli(['install', version, ...options]);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('records a different revision; refusing to replace it');
+      expect(existsSync(requests)).toBe(false);
+      expect(readFileSync(registry, 'utf8')).toBe(stored);
+    }
   });
 
   it('refuses an ambiguous cache identity before downloading', () => {
@@ -296,6 +319,22 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     expect(which.stdout.trimEnd()).toBe(realpathSync.native(executable));
     expect(readdirSync(join(home, 'installs'))).toEqual([mac ? `${version}.app` : version]);
     expect(readdirSync(join(home, 'tmp'))).toEqual([`chrome-${revision}.zip`]);
+    expect(readFileSync(oldArchive, 'utf8')).toBe('unrelated local file');
+  });
+
+  (nativeInstall ? it : it.skip)('downloads a fresh snapshot with --no-cache when none is installed', () => {
+    const oldArchive = join(home, 'tmp', `chrome-${revision}.zip`);
+    mkdirSync(dirname(oldArchive));
+    writeFileSync(oldArchive, 'unrelated local file');
+    const result = runInstall('valid', {}, { noCache: true });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain(`Installed ${version}`);
+    expect(readFileSync(requests, 'utf8').trim().split('\n')).toEqual([
+      'https://www.googleapis.com/storage/v1/b/chromium-browser-snapshots/o',
+      `https://archive.example.test/${mac ? 'chrome-mac.zip' : 'chrome-win.zip'}`,
+    ]);
+    expect(JSON.parse(readFileSync(registry, 'utf8'))[version]).toMatchObject({ revision, path: finalPath });
+    expect(readFileSync(join(finalPath, ...executableParts), 'utf8')).toBe(marker);
     expect(readFileSync(oldArchive, 'utf8')).toBe('unrelated local file');
   });
 

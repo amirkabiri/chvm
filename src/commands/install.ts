@@ -173,6 +173,9 @@ export async function installChromium(
         const { directory } = await findSelectedSnapshotLaunch(
           { version: installKey, revision }, installed, chvmHome
         );
+        if (options.cache === false) {
+          throw new Error('--no-cache will not replace an existing Chromium snapshot. Use a fresh CHVM_HOME and run "chvm update" there.');
+        }
         console.log(
           chalk.yellow(`Version ${displayVersion} is already installed.`)
         );
@@ -303,7 +306,7 @@ export function registerInstallCommand(program: Command): void {
     .alias('i')
     .description('Install an exact browser build (Chromium snapshots by default)')
     .option('--provider <name>', 'Browser provider (chromium-snapshot, chrome-for-testing, or firefox-mozilla)', snapshotProvider)
-    .option('--no-cache', 'Skip cache and download fresh')
+    .option('--no-cache', 'Require a fresh Chromium snapshot install; will not replace an existing install (unsupported for preview providers)')
     .option('--quiet', 'Minimal output')
     .action(installCommand);
 }
