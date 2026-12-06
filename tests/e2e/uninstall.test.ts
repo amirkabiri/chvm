@@ -93,6 +93,68 @@ describe('chvm uninstall (bundled CLI)', () => {
     }
   });
 
+  it('refuses ambiguous numeric revisions but still accepts an exact dotted label', () => {
+    const revision = '882387';
+    const legacy = fixture(revision);
+    const dotted = fixture(target);
+    const original = JSON.stringify({ [revision]: legacy.entry, [target]: dotted.entry });
+    writeFileSync(registry, original);
+
+    const ambiguous = runBuiltCli(['uninstall', revision], home);
+
+    expect(ambiguous.status).toBe(1);
+    expect(ambiguous.stderr).toContain('Multiple installations record this revision.');
+    expect(readFileSync(registry, 'utf8')).toBe(original);
+    expect(existsSync(join(home, 'chvm.lock'))).toBe(false);
+    for (const dir of [...legacy.dirs, ...dotted.dirs]) expect(existsSync(join(dir, 'fixture.txt'))).toBe(true);
+
+    const exact = runBuiltCli(['uninstall', target], home);
+
+    expect(exact.status).toBe(0);
+    expect(JSON.parse(readFileSync(registry, 'utf8'))).toEqual({ [revision]: legacy.entry });
+    for (const dir of dotted.dirs) expect(existsSync(dir)).toBe(false);
+    for (const dir of legacy.dirs) expect(existsSync(join(dir, 'fixture.txt'))).toBe(true);
+  });
+
+  it('does not bypass a malformed same-key numeric receipt', () => {
+    const revision = '882387';
+    const legacy = fixture(revision);
+    const dotted = fixture(target);
+    const original = JSON.stringify({
+      [revision]: { ...legacy.entry, revision: '882388' },
+      [target]: dotted.entry,
+    });
+    writeFileSync(registry, original);
+
+    const result = runBuiltCli(['uninstall', revision], home);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Invalid selected Chromium installation record.');
+    expect(readFileSync(registry, 'utf8')).toBe(original);
+    expect(existsSync(join(home, 'chvm.lock'))).toBe(false);
+    for (const dir of [...legacy.dirs, ...dotted.dirs]) expect(existsSync(join(dir, 'fixture.txt'))).toBe(true);
+  });
+
+  it('accepts an explicitly configured home alias without redirecting managed descendants', () => {
+    const aliasParent = createTestDir();
+    const alias = join(aliasParent, 'configured home alias');
+    try {
+      symlinkSync(home, alias, process.platform === 'win32' ? 'junction' : 'dir');
+      const selected = fixture(target);
+      writeFileSync(registry, JSON.stringify({
+        [target]: { ...selected.entry, path: join(alias, 'installs', target) },
+      }));
+
+      const result = runBuiltCli(['uninstall', target], alias);
+
+      expect(result.status).toBe(0);
+      for (const dir of selected.dirs) expect(existsSync(dir)).toBe(false);
+      expect(JSON.parse(readFileSync(registry, 'utf8'))).toEqual({});
+    } finally {
+      cleanupTestDir(aliasParent);
+    }
+  });
+
   it.each(['92.0.4515.15', ''])('does not treat absent full version or empty selector (%s) as a catalog prefix', (query) => {
     const existing = fixture(target);
     const original = JSON.stringify({ [target]: existing.entry });

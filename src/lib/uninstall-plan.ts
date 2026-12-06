@@ -51,11 +51,22 @@ async function existingManagedDirectory(parent: string, name: string): Promise<s
   return actual;
 }
 
+function requireSnapshotReceipt(label: string, entry: unknown): { revision: string; path: string } {
+  if ((!revisionNumber.test(label) && !fullVersion.test(label)) ||
+      !record(entry) || typeof entry.path !== 'string' || !entry.path ||
+      typeof entry.revision !== 'string' || !revisionNumber.test(entry.revision) ||
+      (revisionNumber.test(label) && label !== entry.revision)) {
+    throw new Error('Invalid selected Chromium installation record.');
+  }
+  return { revision: entry.revision, path: entry.path };
+}
+
 async function chooseLabel(home: string, installed: Record<string, unknown>, query: string): Promise<string> {
   if (!query.trim()) throw new Error('Provide an installed Chromium version to uninstall.');
-  if (Object.hasOwn(installed, query)) return query;
-
   if (revisionNumber.test(query)) {
+    // A legacy key with the same spelling is a receipt, not an override of
+    // exact revision matching. Validate it before considering other matches.
+    if (Object.hasOwn(installed, query)) requireSnapshotReceipt(query, installed[query]);
     const labels = Object.entries(installed).filter(([, row]) =>
       record(row) && row.revision === query
     );
@@ -63,6 +74,8 @@ async function chooseLabel(home: string, installed: Record<string, unknown>, que
       throw new Error('Multiple installations record this revision. Select an exact catalog version instead.');
     }
     if (labels.length === 1) return labels[0][0];
+  } else if (Object.hasOwn(installed, query)) {
+    return query;
   }
 
   const resolved = fullVersion.test(query) ? null : resolveVersion(query, await readAvailableVersions(home));
@@ -82,13 +95,7 @@ export async function planSnapshotUninstall(configuredHome: string, home: string
   const installed = await readInstalledRegistry(home, decodeChromiumLocatorRegistry);
   if (!record(installed)) throw new Error('Invalid installed Chromium registry.');
   const label = await chooseLabel(home, installed, query);
-  const entry = installed[label];
-  if ((!revisionNumber.test(label) && !fullVersion.test(label)) ||
-      !record(entry) || typeof entry.path !== 'string' || !entry.path ||
-      typeof entry.revision !== 'string' || !revisionNumber.test(entry.revision) ||
-      (revisionNumber.test(label) && label !== entry.revision)) {
-    throw new Error('Invalid selected Chromium installation record.');
-  }
+  const entry = requireSnapshotReceipt(label, installed[label]);
 
   const stored = resolve(entry.path);
   // Windows writes a bare directory, macOS writes a .app, and legacy records

@@ -1,3 +1,9 @@
+## [1.8.1](https://github.com/amirkabiri/chvm/compare/v1.8.0...v1.8.1) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* **which:** reject ambiguous Chromium registry records ([#94](https://github.com/amirkabiri/chvm/issues/94)) ([0e52a12](https://github.com/amirkabiri/chvm/commit/0e52a12a628a30f4dac51b6d20c649b8f4372796))
+
 ## [1.8.0](https://github.com/amirkabiri/chvm/compare/v1.7.3...v1.8.0) (2026-12-05)
 
 ### ✨ Features
