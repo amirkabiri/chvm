@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "kind": "historical-snapshot-research-evidence",
   "downloadObservedOnUtc": "2026-12-06",
-  "runtimeEvidence": "https://github.com/amirkabiri/chvm/actions/runs/47596572041/job/145914831777",
-  "archiveDigestsMeasuredInRuntimeJob": false,
+  "runtimeEvidence": "https://github.com/amirkabiri/chvm/actions/runs/47598758153/job/145921859564",
+  "archiveDigestsMeasuredInRuntimeJob": true,
   "observations": [
     {
       "revision": "664998",
@@ -29,5 +29,6 @@
       "fixtureWidthPx": 140,
       "inDefaultCatalog": true
     }
-  ]
+  ],
+  "initialRuntimeEvidence": "https://github.com/amirkabiri/chvm/actions/runs/47596572041/job/145914831777"
 }
