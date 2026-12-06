@@ -7,8 +7,8 @@ export class AmbiguousChromiumRegistryError extends Error {
   }
 }
 
-// Validate strict JSON with the platform parser. The visitor then inspects
-// decoded member names before duplicate occurrences are lost in a JSON object.
+// Validate strict JSON with the platform parser. Read the decoded member
+// names from the original text, not the parsed object's unique keys.
 export function decodeChromiumLocatorRegistry(bytes: string): unknown {
   const registry: unknown = JSON.parse(bytes);
   if (!registry || typeof registry !== 'object' || Array.isArray(registry)) return registry;
