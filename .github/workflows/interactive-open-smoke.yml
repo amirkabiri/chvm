@@ -8,6 +8,7 @@ on:
       - 'scripts/check-interactive-open.mjs'
       - 'scripts/fixtures/native-color-mix.mjs'
       - 'src/commands/open.ts'
+      - 'src/lib/mapping.ts'
       - 'src/lib/prepare-open.ts'
 
 permissions:
