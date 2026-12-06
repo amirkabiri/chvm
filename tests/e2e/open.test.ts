@@ -236,18 +236,18 @@ describe('chvm open (bundled CLI, offline)', () => {
 
     const result = runLaunch();
     if (result.error) throw result.error;
-    const profile = '--user-data-dir=' + join(realpathSync(spacedHome), 'profiles', version);
+    const profile = '--user-data-dir=' + join(realpathSync.native(spacedHome), 'profiles', version);
     expect(result.status).toBe(0);
     expect(result.stderr).toBe('');
     const launch = JSON.parse(readFileSync(capturedPath, 'utf8'));
     expect(launch).toEqual(macArm ? {
       kind: 'execFile',
       file: '/usr/bin/open',
-      args: ['-n', '-a', realpathSync(app), '--args', profile],
+      args: ['-n', '-a', realpathSync.native(app), '--args', profile],
       options: { shell: false },
     } : {
       kind: 'spawn',
-      file: realpathSync(executable),
+      file: realpathSync.native(executable),
       args: [profile],
       options: { detached: true, shell: false, stdio: 'ignore' },
     });
