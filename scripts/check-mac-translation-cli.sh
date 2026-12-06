@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Inert shape check: no Rosetta installation, Chromium download or launch.
+set -euo pipefail
+test "$(uname -m)" = arm64
+test "$(id -u)" -ne 0
+if ! /usr/sbin/pkgutil --pkg-info com.apple.pkg.RosettaUpdateAuto >/dev/null 2>&1; then
+  printf '%s\n' '{"rosettaReceiptFound":false,"cliComparisonCompleted":false}'
+  exit 0
+fi
+work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/chvm-translation-cli.XXXXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+download() {
+  curl --fail --silent --show-error --max-time 90 --max-filesize "$3" --proto '=https' --output "$2" "$1"
+}
+
+# Official Node 22.23.5 release checksums, checked before extracting only node.
+download https://nodejs.org/dist/v22.23.5/node-v22.23.5-darwin-arm64.tar.gz arm.tgz 56000000
+download https://nodejs.org/dist/v22.23.5/node-v22.23.5-darwin-x64.tar.gz intel.tgz 56000000
+printf '%s\n' \
+  'e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d  arm.tgz' \
+  'c53383238206b9ae4db23c5d8a63645e2e753bec8ab51a49cc81939aa64e9422  intel.tgz' | shasum -a 256 -c -
+arm=node-v22.23.5-darwin-arm64/bin/node
+intel=node-v22.23.5-darwin-x64/bin/node
+tar -xzf arm.tgz "$arm"
+tar -xzf intel.tgz "$intel"
+test "$(/usr/bin/lipo -archs "$arm")" = arm64
+test "$(/usr/bin/lipo -archs "$intel")" = x86_64
+test "$(env -i "$work/$arm" -p 'process.arch+":"+process.version')" = arm64:v22.23.5
+test "$(env -i "$work/$intel" -p 'process.arch+":"+process.version')" = x64:v22.23.5
+
+download https://registry.npmjs.org/chvm/-/chvm-1.10.9.tgz chvm.tgz 2000000
+hash="$(/usr/bin/openssl dgst -sha512 -binary chvm.tgz | /usr/bin/openssl base64 -A)"
+test "$hash" = 'WalszX2qaqPcRwVy1yFYscLfpw7jnPsIyygwLH0GGsG2o2UTjq2qTXtHDAsyfmgWJaQnShDRFglTMt4qdvZRWw=='
+tar -xzf chvm.tgz package/dist/cli.cjs
+
+cat > fetch-fixture.cjs <<'JS'
+const fs = require('node:fs');
+globalThis.fetch = async input => {
+  const url = String(input);
+  fs.appendFileSync(process.env.FIXTURE_REQUESTS, url + '\n');
+  if (url !== process.env.FIXTURE_MANIFEST) throw new Error('Unexpected request in offline fixture');
+  return Response.json([{ version: '138.0.7204.185', channel: 'Stable', chromium_main_branch_position: 1465706 }]);
+};
+JS
+
+base=https://raw.githubusercontent.com/amirkabiri/chvm/refs/heads/main/public/manifest
+check() {
+  local node="$1" manifest="$2" label="$3" result
+  local expected="$base/$manifest.json"
+  mkdir "$label home"
+  local -a fixture
+  fixture=(
+    "CHVM_HOME=$work/$label home" "FIXTURE_REQUESTS=$work/$label.requests"
+    "FIXTURE_MANIFEST=$expected" NO_PROXY='*' "NODE_OPTIONS=--require=\"$work/fetch-fixture.cjs\""
+  )
+  test "$(env -i "$work/$node" package/dist/cli.cjs --version)" = 1.10.9
+  env -i "${fixture[@]}" "$work/$node" package/dist/cli.cjs update --force >"$label.out" 2>"$label.err"
+  printf '%s\n' "$expected" | cmp - "$label.requests"
+  if [[ "$label" == intel ]]; then
+    result=0
+    env -i "${fixture[@]}" "$work/$node" package/dist/cli.cjs install 1465706 --quiet >"$label.install.out" 2>"$label.install.err" || result=$?
+    test "$result" = 1
+    grep -Fx 'Error: Unsupported platform: darwin x64' "$label.install.err"
+    printf '%s\n' "$expected" | cmp - "$label.requests"
+  fi
+  printf 'chvm 1.10.9 got %s.json under %s Node from the offline fixture\n' "$manifest" "$label"
+}
+check "$arm" mac_arm native
+check "$intel" mac intel
