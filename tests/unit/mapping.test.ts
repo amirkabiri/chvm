@@ -158,8 +158,14 @@ describe('catalog mapping', () => {
   it('prefers the full version over a prefix match', () => {
     expect(resolveVersion(patch.version, catalog)).toBe(patch);
     expect(resolveVersion('138', catalog)).toBe(named);
+    expect(resolveVersion('138.0', catalog)).toBe(named);
     expect(resolveVersion('138.0.7204', catalog)).toBe(named);
   });
+
+  it.each(['1', '13', '138.0.72', '138.0.7204.18', '138.', ''])(
+    'does not select a browser for incomplete selector %j',
+    query => expect(resolveVersion(query, catalog)).toBeNull()
+  );
 
   it('resolves a complete positive branch position, not its prefix', () => {
     expect(resolveVersion('1465706', catalog)).toBe(named);

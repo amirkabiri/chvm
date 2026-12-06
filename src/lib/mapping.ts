@@ -284,13 +284,9 @@ export function resolveVersion<T extends CachedChromiumVersion>(
     if (match) return match;
   }
 
-  // Try partial version match (e.g., "92" matches "92.0.4515.159")
-  match = available.find(
-    item => item.version && item.version.startsWith(query)
-  );
-  if (match) return match;
-
-  return null;
+  // A partial version must end at a component boundary: "9" is not "92".
+  if (!/^\d+(?:\.\d+){0,2}$/.test(query)) return null;
+  return available.find(item => item.version?.startsWith(query + '.')) ?? null;
 }
 
 export function compareVersions(v1: string, v2: string): number {

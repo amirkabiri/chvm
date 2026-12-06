@@ -10,6 +10,7 @@ on:
       - 'src/commands/install.ts'
       - 'src/lib/downloader.ts'
       - 'src/lib/installer.ts'
+      - 'src/lib/mapping.ts'
       - 'src/lib/storage.ts'
 
 permissions:
