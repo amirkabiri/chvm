@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runBuiltCli } from '../helpers/run-built-cli.js';
+import { catalogPath, getManifestTarget } from '../../src/lib/chromium-catalog-target.js';
 
 const cli = fileURLToPath(new URL('../../dist/cli.cjs', import.meta.url));
 const updatedVersion = {
@@ -25,20 +26,27 @@ describe('chvm update (bundled CLI, offline)', () => {
 
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'chvm-update-'));
-    cache = join(home, 'available.json');
+    const target = getManifestTarget();
+    if (!target) throw new Error('Unsupported update test host');
+    cache = catalogPath(home, target);
     preload = join(home, 'mock-manifest.cjs');
   });
 
   afterEach(() => rmSync(home, { recursive: true, force: true }));
 
-  function runUpdate(mockFetch: string, ...args: string[]) {
-    writeFileSync(preload, `globalThis.fetch = ${mockFetch};\n`);
+  function runFixture(mockFetch: string, args: string[], arch?: 'arm64' | 'x64', extra = '') {
+    const host = arch
+      ? `Object.defineProperty(process, 'platform', {value:'darwin'});
+Object.defineProperty(process, 'arch', {value:'${arch}'});
+`
+      : '';
+    writeFileSync(preload, host + extra + `\nglobalThis.fetch = ${mockFetch};\n`);
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
       !/^(?:https?_proxy|all_proxy|no_proxy)$/i.test(key)
     ));
     const result = spawnSync(
       process.execPath,
-      ['--require', preload, cli, 'update', ...args],
+      ['--require', preload, cli, ...args],
       {
         encoding: 'utf8',
         env: { ...env, CHVM_HOME: home, NO_COLOR: '1' },
@@ -47,6 +55,10 @@ describe('chvm update (bundled CLI, offline)', () => {
     );
     if (result.error) throw result.error;
     return result;
+  }
+
+  function runUpdate(mockFetch: string, ...args: string[]) {
+    return runFixture(mockFetch, ['update', ...args]);
   }
 
   it('writes the cache after a delayed successful fetch', () => {
@@ -109,7 +121,7 @@ describe('chvm update (bundled CLI, offline)', () => {
   );
 
   it('restores usable list output after a forced refresh of a damaged catalog', () => {
-    writeFileSync(cache, JSON.stringify([version, null]));
+    writeFileSync(join(home, 'available.json'), JSON.stringify([version, null]));
     const before = runBuiltCli(['ls', '--json'], home);
     expect(before.status).toBe(1);
     expect(before.stderr).toContain('chvm update --force');
@@ -179,4 +191,77 @@ describe('chvm update (bundled CLI, offline)', () => {
     expect(result.stderr).not.toContain('triggerUncaughtException');
     expect(JSON.parse(readFileSync(cache, 'utf8'))).toEqual([version]);
   });
+
+  const noFetch = 'async () => { throw new Error("unexpected fetch"); }';
+  const sampleManifest = (name: string, data: unknown) => `async url => {
+    if (String(url) !== 'https://raw.githubusercontent.com/amirkabiri/chvm/refs/heads/main/public/manifest/${name}.json') {
+      throw new Error('unexpected manifest request');
+    }
+    return Response.json(${JSON.stringify(data)});
+  }`;
+
+  it('keeps native and translated catalogs distinct across repeated updates', () => {
+    const native = ['update'];
+    const translated = ['update', '--force'];
+    expect(runFixture(sampleManifest('mac_arm', [version]), native, 'arm64').status).toBe(0);
+    expect(runFixture(sampleManifest('mac', [updatedVersion]), translated, 'x64').status).toBe(0);
+    expect(runFixture(noFetch, native, 'arm64').stdout).toContain('Using cached list (1 versions)');
+    expect(runFixture(noFetch, native, 'x64').stdout).toContain('Using cached list (1 versions)');
+    const list = ['ls', '--json'];
+    expect(JSON.parse(runFixture(noFetch, list, 'arm64').stdout)).toEqual({ available: [version], installed: {} });
+    expect(JSON.parse(runFixture(noFetch, list, 'x64').stdout)).toEqual({ available: [updatedVersion], installed: {} });
+    const armBytes = readFileSync(join(home, 'available.mac_arm.json'), 'utf8');
+    const intelBytes = readFileSync(join(home, 'available.mac.json'), 'utf8');
+    expect(runFixture('async () => new Response(null, {status:503})', ['update', '--force'], 'arm64').status).toBe(1);
+    expect(readFileSync(join(home, 'available.mac_arm.json'), 'utf8')).toBe(armBytes);
+    expect(readFileSync(join(home, 'available.mac.json'), 'utf8')).toBe(intelBytes);
+    expect(existsSync(join(home, 'available.json'))).toBe(false);
+  });
+
+  it('does not replace the current target or leave staging files when promotion fails', () => {
+    const oldBytes = ' ' + JSON.stringify([version]) + '\n';
+    const armPath = join(home, 'available.mac_arm.json');
+    writeFileSync(armPath, oldBytes);
+    const result = runFixture(sampleManifest('mac_arm', [updatedVersion]), ['update', '--force'], 'arm64', `
+      const fs = require('node:fs/promises');
+      const original = fs.rename;
+      fs.rename = (from, to, ...args) => to === ${JSON.stringify(armPath)}
+        ? Promise.reject(Object.assign(new Error('simulated rename failure'), { code: 'EPERM' }))
+        : original(from, to, ...args);
+    `);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('simulated rename failure');
+    expect(readFileSync(armPath, 'utf8')).toBe(oldBytes);
+    expect(readdirSync(home).some(name => name.startsWith('.manifest-'))).toBe(false);
+  });
+
+  it('reads a legacy-only home offline but never reuses it as a warm update cache', () => {
+    const legacy = join(home, 'available.json');
+    const prior = JSON.stringify([version]);
+    writeFileSync(legacy, prior);
+    const list = ['ls', '--json'];
+    expect(JSON.parse(runFixture(noFetch, list, 'arm64').stdout)).toEqual({ available: [version], installed: {} });
+    expect(runFixture('async () => new Response(null, {status:503})', ['update'], 'arm64').status).toBe(1);
+    expect(JSON.parse(runFixture(noFetch, list, 'arm64').stdout)).toEqual({ available: [version], installed: {} });
+    expect(runFixture(sampleManifest('mac', [updatedVersion]), ['update'], 'x64').status).toBe(0);
+    expect(JSON.parse(runFixture(noFetch, list, 'arm64').stdout)).toEqual({ available: [], installed: {} });
+    expect(readFileSync(legacy, 'utf8')).toBe(prior);
+    expect(runFixture(sampleManifest('mac_arm', [updatedVersion]), ['update'], 'arm64').status).toBe(0);
+    expect(JSON.parse(runFixture(noFetch, list, 'arm64').stdout)).toEqual({ available: [updatedVersion], installed: {} });
+    expect(readFileSync(legacy, 'utf8')).toBe(prior);
+  });
+
+  it('does not substitute legacy rows for an empty or corrupt scoped catalog', () => {
+    const legacy = join(home, 'available.json');
+    const scoped = join(home, 'available.mac.json');
+    writeFileSync(legacy, JSON.stringify([version]));
+    const list = ['ls', '--json'];
+    expect(runFixture(sampleManifest('mac', []), ['update'], 'x64').status).toBe(0);
+    expect(JSON.parse(runFixture(noFetch, list, 'x64').stdout)).toEqual({ available: [], installed: {} });
+    writeFileSync(scoped, 'not JSON');
+    const corrupt = runFixture(noFetch, list, 'x64');
+    expect(corrupt.status).toBe(1);
+    expect(corrupt.stderr).toContain('Invalid cached Chromium catalog (available.mac.json)');
+  });
+
 });

@@ -124,7 +124,7 @@ npx --yes chvm@1.7.0 which 140.0esr --provider firefox-mozilla
 
 ### Damaged snapshot catalog
 
-If chvm reports a damaged `available.json`, run `chvm update --force` to replace the local catalog after a fresh catalog downloads and passes validation. This refresh does not reinstall browsers or change their profiles.
+Current catalogs are cached separately for each platform. Older homes can still read a legacy `available.json` offline until the first successful scoped update. A plain `chvm update` fetches the current platform when its scoped catalog is missing. If the catalog is damaged, run `chvm update --force`. It does not reinstall browsers, change profiles, or rewrite the legacy file.
 
 ### Chromium snapshot archive errors
 

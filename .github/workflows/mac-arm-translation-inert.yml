@@ -7,6 +7,9 @@ on:
       - '.github/workflows/mac-arm-translation-inert.yml'
       - 'scripts/probe-mac-translation.c'
       - 'scripts/check-mac-translation-cli.sh'
+      - 'src/commands/update.ts'
+      - 'src/lib/chromium-catalog-target.ts'
+      - 'src/lib/storage.ts'
 
 permissions:
   contents: read
@@ -42,6 +45,14 @@ jobs:
           /usr/bin/clang -std=c11 -Wall -Wextra -Werror -arch x86_64 scripts/probe-mac-translation.c -o "$work/translated"
           "$work/translated"
           printf '%s\n' '{"rosettaReceiptFound":true,"intelProbeExecuted":true,"browserExecuted":false}'
-      - name: Verify catalog choice and shared-cache recovery with native and translated Node
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Compare published catalog reuse and candidate isolation under both Node architectures
         shell: bash
-        run: bash scripts/check-mac-translation-cli.sh
+        run: bash scripts/check-mac-translation-cli.sh "$GITHUB_WORKSPACE/dist/cli.cjs"

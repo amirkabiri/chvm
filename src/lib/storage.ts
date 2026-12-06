@@ -4,9 +4,10 @@
 
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'os';
-import { join } from 'path';
+import { join, basename } from 'path';
 import fs from 'fs/promises';
 import { existsSync } from 'fs';
+import { catalogPath, getManifestTarget, includesScopedCatalog } from './chromium-catalog-target.js';
 
 // The ordinary on-disk cache may predate the current upstream manifest.
 // Only the fields the snapshot CLI consumes are part of this boundary.
@@ -77,20 +78,40 @@ function isCachedChromiumVersion(value: unknown): value is CachedChromiumVersion
     (position === undefined && typeof row.revision === 'string' && /^[1-9]\d*$/.test(row.revision)));
 }
 
+function isMissingCatalog(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
+}
+
+async function readCatalogFile(path: string): Promise<string | undefined> {
+  try {
+    return await fs.readFile(path, 'utf8');
+  } catch (error) {
+    if (isMissingCatalog(error)) return undefined;
+    throw new Error(`Cannot read the cached Chromium catalog (${basename(path)}). Check permissions and run "chvm update --force".`, { cause: error });
+  }
+}
+
 export async function readAvailableVersions(
   chvmHome: string
 ): Promise<CachedChromiumVersion[]> {
-  let content: string;
-  try {
-    content = await fs.readFile(join(chvmHome, 'available.json'), 'utf8');
-  } catch (error) {
-    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
-      return [];
-    }
-    throw new Error('Cannot read the cached Chromium catalog (available.json). Check permissions and run "chvm update --force".', { cause: error });
+  const target = getManifestTarget();
+  let path = target ? catalogPath(chvmHome, target) : undefined;
+  let content = path === undefined ? undefined : await readCatalogFile(path);
+  if (content === undefined) {
+    // Legacy bytes have no target identity. Allow offline reads in homes
+    // with no scoped catalogs, but never substitute them for a missing
+    // current target once this home has started using scoped storage.
+    const names = await fs.readdir(chvmHome).catch((error: unknown) => {
+      if (isMissingCatalog(error)) return [];
+      throw new Error('Cannot inspect the cached Chromium catalogs. Check the chvm home permissions.', { cause: error });
+    });
+    if (includesScopedCatalog(names)) return [];
+    path = join(chvmHome, 'available.json');
+    content = await readCatalogFile(path);
   }
+  if (content === undefined || path === undefined) return [];
 
-  const message = 'Invalid cached Chromium catalog (available.json). Run "chvm update --force" to refresh it.';
+  const message = `Invalid cached Chromium catalog (${basename(path)}). Run "chvm update --force" to refresh it.`;
   let catalog: unknown;
   try {
     catalog = JSON.parse(content);

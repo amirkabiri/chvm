@@ -8,49 +8,11 @@ import { Command } from 'commander';
 import { getChvmHome, ensureChvmDir } from '../lib/storage.js';
 import { fetchHttp } from '../lib/http-transport.js';
 import { getPlatformInfo } from '../lib/platform-check.js';
+import { catalogPath, getManifestTarget } from '../lib/chromium-catalog-target.js';
 import { mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'path';
 
 const MANIFEST_TTL_MS = 60 * 60 * 1000;
-
-type ManifestPlatform =
-  | 'android'
-  | 'android_arm64'
-  | 'linux'
-  | 'linux_arm'
-  | 'linux_x64'
-  | 'mac'
-  | 'mac_arm'
-  | 'win'
-  | 'win32'
-  | 'win32_x64'
-  | 'win_arm64'
-  | 'win_x64';
-
-function getManifestPlatform(): ManifestPlatform {
-  const platform = process.platform;
-  const arch = process.arch;
-
-  if (platform === 'linux') {
-    if (arch === 'x64') return 'linux_x64';
-    if (arch === 'arm' || arch === 'arm64') return 'linux_arm';
-    return 'linux';
-  }
-
-  if (platform === 'darwin') {
-    if (arch === 'arm64') return 'mac_arm';
-    return 'mac';
-  }
-
-  if (platform === 'win32') {
-    if (arch === 'x64') return 'win_x64';
-    if (arch === 'arm64') return 'win_arm64';
-    if (arch === 'ia32') return 'win32';
-    return 'win';
-  }
-
-  throw new Error(`Your platform is not supported yet: ${platform} ${arch}`);
-}
 
 // Validate the fields the CLI consumes without discarding upstream metadata.
 function isManifest(data: unknown): data is unknown[] {
@@ -94,13 +56,14 @@ async function freshManifestLength(
 
 async function replaceManifest(
   chvmHome: string,
+  destination: string,
   data: unknown[]
 ): Promise<void> {
   const tmpDir = await mkdtemp(join(chvmHome, '.manifest-'));
   const tmpPath = join(tmpDir, 'available.json');
   try {
     await writeFile(tmpPath, JSON.stringify(data, null, 2), 'utf8');
-    await rename(tmpPath, join(chvmHome, 'available.json'));
+    await rename(tmpPath, destination);
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -116,14 +79,15 @@ export async function updateCommand(
   try {
     const chvmHome = getChvmHome();
     await ensureChvmDir(chvmHome);
-    const manifestPlatform = getManifestPlatform();
+    const manifestPlatform = getManifestTarget();
+    if (!manifestPlatform) {
+      throw new Error(`Your platform is not supported yet: ${process.platform} ${process.arch}`);
+    }
+    const path = catalogPath(chvmHome, manifestPlatform);
     const { isSupported: requireNonEmpty } = getPlatformInfo();
 
     if (!options.force) {
-      const length = await freshManifestLength(
-        join(chvmHome, 'available.json'),
-        requireNonEmpty
-      );
+      const length = await freshManifestLength(path, requireNonEmpty);
       if (length !== undefined) {
         console.log(
           chalk.green(`Using cached list (${length} versions). Use --force to refresh.`)
@@ -149,7 +113,7 @@ export async function updateCommand(
         throw new Error('Invalid Chromium version manifest');
       if (requireNonEmpty && data.length === 0)
         throw new Error('Empty Chromium version manifest; existing cache left unchanged.');
-      await replaceManifest(chvmHome, data);
+      await replaceManifest(chvmHome, path, data);
       spinner.succeed(
         chalk.green(`Updated! ${data.length} versions available.`)
       );
