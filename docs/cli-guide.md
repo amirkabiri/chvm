@@ -14,6 +14,36 @@ Revision `1465706` is labeled `138.0.7204.185` in the catalog. The binary report
 
 For a bare `chvm` command, run `npm install --global chvm`. Use `chvm ls --json` for your platform's catalog. The selector `latest` means the newest entry in that catalog, not the latest public Google Chrome release. A catalog entry alone does not prove the browser will run. Use old snapshots only with isolated profiles and local fixtures.
 
+### Try a fresh Chromium install
+
+With chvm 1.10.2 or newer, `install --no-cache` requires a fresh Chromium snapshot install. It refuses to replace an existing install. The Chrome for Testing and Firefox previews do not support this flag.
+
+Run the recipe in a separate terminal. It uses a new temporary `CHVM_HOME` and only installs revision `1465706` if the catalog update succeeds. Your usual chvm home is untouched, and the temporary files are not deleted automatically.
+
+Apple Silicon macOS (POSIX shell):
+
+```sh
+(
+  CHVM_HOME=$(mktemp -d "${TMPDIR:-/tmp}/chvm-fresh.XXXXXX") &&
+  export CHVM_HOME &&
+  npx --yes chvm@1.10.2 update &&
+  npx --yes chvm@1.10.2 install 1465706 --no-cache
+)
+```
+
+Windows x64 (PowerShell):
+
+```powershell
+& {
+  $ErrorActionPreference = 'Stop'
+  $dir = Join-Path ([IO.Path]::GetTempPath()) ("chvm-fresh-" + [guid]::NewGuid())
+  $env:CHVM_HOME = (New-Item -ItemType Directory -Path $dir).FullName
+  npx.cmd --yes chvm@1.10.2 update
+  if ($LASTEXITCODE -ne 0) { throw 'chvm update failed; Chromium was not installed.' }
+  npx.cmd --yes chvm@1.10.2 install 1465706 --no-cache
+}
+```
+
 ## Chrome for Testing preview on Linux x64
 
 Install either reviewed Chrome for Testing build independently of the Chromium snapshot catalog:
