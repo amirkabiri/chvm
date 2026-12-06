@@ -1,3 +1,9 @@
+## [1.10.3](https://github.com/amirkabiri/chvm/compare/v1.10.2...v1.10.3) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* handle interrupted Chromium snapshot downloads ([2a19e53](https://github.com/amirkabiri/chvm/commit/2a19e536b9fc82b8cfa83f3f87dfab9e6636a55f))
+
 ## [1.10.2](https://github.com/amirkabiri/chvm/compare/v1.10.1...v1.10.2) (2026-12-06)
 
 ### 🐛 Bug Fixes
