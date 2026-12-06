@@ -6,6 +6,8 @@ on:
     paths:
       - 'docs/index.html'
       - 'docs/assets/chvm-example-1.8.0.zip'
+      - 'examples/e2e-pinned-chrome/run.mjs'
+      - 'examples/e2e-pinned-chrome/proxy-env.test.mjs'
       - '.github/workflows/docs-example-download.yml'
 
 permissions:
@@ -20,10 +22,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          sparse-checkout: docs
+          sparse-checkout: |
+            docs
+            examples/e2e-pinned-chrome
       - uses: actions/setup-node@v4
         with:
           node-version: '22.22.0'
+      - name: Verify the website ZIP uses the tested launcher and proxy settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "$RUNNER_TEMP/chvm archive check.XXXXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          unzip -q docs/assets/chvm-example-1.8.0.zip -d "$dir"
+          cmp examples/e2e-pinned-chrome/run.mjs "$dir/chvm-example/run.mjs"
+          CHVM_EXAMPLE_UNDER_TEST="$dir/chvm-example" node --test examples/e2e-pinned-chrome/proxy-env.test.mjs
       - name: Unpack the same ZIP linked from the website and run its Playwright example
         shell: bash
         run: |
