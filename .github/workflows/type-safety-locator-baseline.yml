@@ -62,7 +62,7 @@ jobs:
           set -euo pipefail
           root=docs/type-safety-fixtures/locator
           go build -trimpath -o "artifact/go-locator${SUFFIX}" "$root/go/main.go"
-          python "$root/baseline.py" "artifact/go-locator${SUFFIX}" --candidate
+          python "$root/baseline.py" "artifact/go-locator${SUFFIX}" --candidate go
           rustup toolchain install "$RUST_VERSION" --profile minimal
           cargo +"$RUST_VERSION" build --locked --manifest-path "$root/rust/Cargo.toml"
-          python "$root/baseline.py" "$root/rust/target/debug/chvm_locator_probe${SUFFIX}" --candidate
+          python "$root/baseline.py" "$root/rust/target/debug/chvm_locator_probe${SUFFIX}" --candidate rust

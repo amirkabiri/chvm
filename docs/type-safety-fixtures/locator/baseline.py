@@ -2,7 +2,9 @@
 
 Run: python3 baseline.py /path/to/npm-package/dist/cli.cjs
 Optional --simulate-mac on Linux: test the macOS branch on local POSIX I/O.
-Windows native runs use the nested executable layout. No browser is launched.
+Windows native runs use the nested executable layout. Candidates named with
+--candidate go or --candidate rust pin any known differential outcomes.
+No browser is launched.
 """
 import argparse
 import copy
@@ -29,7 +31,7 @@ def files_at(root):
     return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
-def exercise(case, root, cli, mac, simulate, candidate=False):
+def exercise(case, root, cli, mac, simulate, candidate=None):
     home = root / "home with spaces"
     install = home / "installs" / "current"
     executable = install / ("Contents/MacOS/Chromium" if mac else "chrome-win/chrome.exe")
@@ -48,7 +50,13 @@ def exercise(case, root, cli, mac, simulate, candidate=False):
         if isinstance(records, dict):
             for record in records.values():
                 if isinstance(record, dict) and "path" in record:
-                    record["path"] = str(home / record["path"])
+                    # Install receipt spelling is input: do not lexically resolve it here.
+                    stored = str(home) + os.sep + record["path"].replace("/", os.sep)
+                    if case.get("verifyCaseAlias"):
+                        assert stored != str(install) and Path(stored).samefile(install), (
+                            "Windows case-alias fixture requires a case-insensitive fixture directory"
+                        )
+                    record["path"] = stored
         (home / "installed.json").write_text(json.dumps(records))
     before = files_at(home)
     command = [] if candidate else ["node"]
@@ -67,7 +75,8 @@ def exercise(case, root, cli, mac, simulate, candidate=False):
                          timeout=15, capture_output=True, text=True)
     name = case["name"]
     assert files_at(home) == before and not (home / "profiles").exists() and not (home / "tmp").exists(), name
-    if "success" in case:
+    divergent_error = case.get("candidateErrors", {}).get(candidate)
+    if "success" in case and not divergent_error:
         label, revision = case["success"]
         assert run.returncode == 0 and run.stderr == "", (name, run.stderr)
         assert json.loads(run.stdout) == {
@@ -76,15 +85,19 @@ def exercise(case, root, cli, mac, simulate, candidate=False):
         }, (name, run.stdout)
     else:
         assert run.returncode == 1 and run.stdout == "", (name, run.stdout, run.stderr)
-        assert ERROR_MARKERS[case["error"]] in run.stderr, (name, run.stderr)
-    print(f"{name}: passed")
+        expected_error = divergent_error or case["error"]
+        assert ERROR_MARKERS[expected_error] in run.stderr, (name, run.stderr)
+    if divergent_error:
+        print(f"{name}: expected {candidate} divergence ({divergent_error}; baseline expects success)")
+    else:
+        print(f"{name}: passed")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cli", type=Path)
     parser.add_argument("--simulate-mac", action="store_true")
-    parser.add_argument("--candidate", action="store_true", help="run a compiled candidate, not the npm CLI")
+    parser.add_argument("--candidate", choices=("go", "rust"), help="run the named compiled candidate, not the npm CLI")
     args = parser.parse_args()
     cli = args.cli.resolve(strict=True)
     platform, arch = subprocess.check_output(
@@ -96,7 +109,15 @@ if __name__ == "__main__":
         parser.error("the simulation flag is only for Linux")
     cases = json.loads((HERE / "cases.json").read_text())
     print(f"Host: {platform}/{arch}" + (" (simulated macOS dispatch on real Linux filesystem)" if args.simulate_mac else " (native dispatch)"))
-    for case in cases:
+    mac = platform == "darwin" or args.simulate_mac
+    layout = "mac" if mac else "win"
+    applicable = [case for case in cases if case.get("layout", layout) == layout]
+    divergences = 0
+    for case in applicable:
         with tempfile.TemporaryDirectory(prefix="chvm locator corpus ") as work:
-            exercise(case, Path(work).resolve(), cli, platform == "darwin" or args.simulate_mac, args.simulate_mac, args.candidate)
-    print(f"{len(cases)}/{len(cases)} {'candidate' if args.candidate else 'packaged'} which fixture outcomes match")
+            exercise(case, Path(work).resolve(), cli, mac, args.simulate_mac, args.candidate)
+        divergences += bool(case.get("candidateErrors", {}).get(args.candidate))
+    engine = args.candidate or "packaged"
+    matched = len(applicable) - divergences
+    print(f"{engine}: {matched}/{len(applicable)} which fixture outcomes match baseline expectations; "
+          f"{divergences} expected divergences verified")
