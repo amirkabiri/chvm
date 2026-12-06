@@ -4,10 +4,10 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { verifyConditions as verifyNpm } from '@semantic-release/npm';
 import { prepareStagedRelease } from './staged-release.mjs';
+import { verifyRegistryVisibility } from './registry-visibility.mjs';
 
 const exec = promisify(execFile);
 const registry = 'https://registry.npmjs.org/';
@@ -115,39 +115,15 @@ export async function publish(_, { cwd, env, nextRelease, logger }) {
       'Live npm publication unexpectedly reported dry-run mode');
     for (const notice of notices) logger.log('%s', notice);
 
-    // Use the direct exact-version endpoint instead of npm view's cached packument.
-    // Do not retry publishing, even when registry verification is delayed.
-    let observed;
-    let status;
-    for (let attempt = 0; attempt < 60; attempt++) {
-      try {
-        const metadata = new URL('chvm/' + encodeURIComponent(nextRelease.version), registry);
-        metadata.searchParams.set('verification', `${process.env.GITHUB_RUN_ID ?? 'release'}-${attempt + 1}`);
-        const response = await fetch(metadata, {
-          headers: { 'Cache-Control': 'no-cache' },
-          signal: AbortSignal.timeout(5000),
-          redirect: 'error',
-        });
-        status = response.status;
-        if (response.ok) {
-          const info = await response.json();
-          if (info.name === 'chvm' && info.version === nextRelease.version) {
-            observed = info.dist?.integrity;
-          }
-        } else {
-          await response.body?.cancel();
-        }
-      } catch {
-        status = 'request failed';
-      }
-      if (observed !== undefined) break;
-      if (attempt < 59) await sleep(5000);
-    }
-    logger.log('Exact npm version lookup returned %s', status);
-    assert.equal(observed, artifact.integrity,
-      'Registry integrity unverified: inspect exact npm version and Git tags before any retry');
-    logger.log('Published chvm@%s with verified registry integrity (%s)',
+    logger.log('npm acknowledged chvm@%s (%s); checking public exact-version visibility without publishing again',
       nextRelease.version, artifact.integrity);
+    const verification = await verifyRegistryVisibility({
+      version: nextRelease.version,
+      integrity: artifact.integrity,
+      verificationPrefix: `${env.GITHUB_RUN_ID ?? 'release'}-${env.GITHUB_RUN_ATTEMPT ?? '1'}`,
+    });
+    logger.log('Published chvm@%s with verified registry integrity (%s; %s checks, %ss elapsed)',
+      nextRelease.version, artifact.integrity, verification.attempts, Math.round(verification.elapsedMs / 1000));
     return { name: 'npm package', url: `https://www.npmjs.com/package/chvm/v/${nextRelease.version}` };
   } finally {
     artifacts.delete(nextRelease.version);
