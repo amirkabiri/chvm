@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { previewCatalog } from './preview-catalog.js';
 
-const usage = 'Usage: node --import tsx src/manifest/preview-cli.ts --target Mac_Arm|Win_x64 --releases <json> --matches <json>';
+const usage =
+  'Usage: node --import tsx src/manifest/preview-cli.ts --target Mac_Arm|Win_x64 --releases <json> --matches <json>';
 const allowedFlags = new Set(['--target', '--releases', '--matches']);
 
 function parseArgs(args: string[]) {
@@ -12,7 +13,13 @@ function parseArgs(args: string[]) {
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i];
     const value = args[i + 1];
-    if (!flag || !allowedFlags.has(flag) || values.has(flag) || !value || value.startsWith('-')) {
+    if (
+      !flag ||
+      !allowedFlags.has(flag) ||
+      values.has(flag) ||
+      !value ||
+      value.startsWith('-')
+    ) {
       throw new Error(usage);
     }
     values.set(flag, value);
@@ -27,7 +34,10 @@ function parseArgs(args: string[]) {
   return { target, releases, matches };
 }
 
-async function readJson(file: string, option: '--releases' | '--matches'): Promise<unknown> {
+async function readJson(
+  file: string,
+  option: '--releases' | '--matches'
+): Promise<unknown> {
   let text: string;
   try {
     text = await readFile(file, 'utf8');
@@ -47,14 +57,20 @@ async function main() {
     readJson(releases, '--releases'),
     readJson(matches, '--matches'),
   ]);
-  process.stdout.write(JSON.stringify(previewCatalog(target, rawReleases, rawMatches), null, 2) + '\n');
+  process.stdout.write(
+    JSON.stringify(previewCatalog(target, rawReleases, rawMatches), null, 2) +
+      '\n'
+  );
 }
 
 function isMain(): boolean {
   const entry = process.argv[1];
   if (!entry) return false;
   try {
-    return realpathSync.native(entry) === realpathSync.native(fileURLToPath(import.meta.url));
+    return (
+      realpathSync.native(entry) ===
+      realpathSync.native(fileURLToPath(import.meta.url))
+    );
   } catch {
     return false;
   }
@@ -62,7 +78,10 @@ function isMain(): boolean {
 
 if (isMain()) {
   main().catch((error: unknown) => {
-    process.stderr.write((error instanceof Error ? error.message : 'Catalog preview failed.') + '\n');
+    process.stderr.write(
+      (error instanceof Error ? error.message : 'Catalog preview failed.') +
+        '\n'
+    );
     process.exitCode = 1;
   });
 }
