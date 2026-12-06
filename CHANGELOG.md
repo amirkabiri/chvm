@@ -1,3 +1,9 @@
+## [1.10.10](https://github.com/amirkabiri/chvm/compare/v1.10.9...v1.10.10) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* **cache:** isolate Chromium catalogs by manifest target ([#162](https://github.com/amirkabiri/chvm/issues/162)) ([e3e73a1](https://github.com/amirkabiri/chvm/commit/e3e73a127ed2784864b33b3839cfb38d660ddbc8))
+
 ## [1.10.9](https://github.com/amirkabiri/chvm/compare/v1.10.8...v1.10.9) (2026-12-06)
 
 ### 🐛 Bug Fixes
