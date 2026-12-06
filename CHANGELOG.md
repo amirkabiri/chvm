@@ -1,3 +1,9 @@
+## [1.10.2](https://github.com/amirkabiri/chvm/compare/v1.10.1...v1.10.2) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* **install:** refuse snapshot reuse with --no-cache ([#122](https://github.com/amirkabiri/chvm/issues/122)) ([75f5850](https://github.com/amirkabiri/chvm/commit/75f5850a15f62cb7af8611568ffca071434311ce)), closes [#6](https://github.com/amirkabiri/chvm/issues/6)
+
 ## [1.10.1](https://github.com/amirkabiri/chvm/compare/v1.10.0...v1.10.1) (2026-12-06)
 
 ### 🐛 Bug Fixes
