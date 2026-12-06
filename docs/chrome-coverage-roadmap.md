@@ -69,7 +69,7 @@ A HEAD response is only a check for a serving endpoint and metadata at that time
 
 ## Catalog and runtime design
 
-See the [historical snapshot opt-in design](historical-snapshot-access.md) for separately pinned research evidence and acceptance criteria.
+See the [historical snapshot opt-in design](historical-snapshot-access.md) and [Apple Silicon verification plan](apple-silicon-historical-coverage.md) for separate research evidence and acceptance criteria.
 
 Ordinary Chromium snapshot installs are [verified for named builds](verified-browser-coverage.md) on Apple Silicon macOS and Windows x64. `update` can fetch an OS-labelled catalog for a host where ordinary install is not supported; both Linux ARM widths currently map to an empty catalog. The installer requires one exact archive for the selected platform and revision, and checks transfer length and CRC32C where available before extracting. The existing folder key is still the catalog version label, with the installed revision recorded separately. Chrome for Testing is a separate preview. [Updater](../src/commands/update.ts) · [Installer](../src/commands/install.ts) · [Limits](verified-browser-coverage.md)
 
