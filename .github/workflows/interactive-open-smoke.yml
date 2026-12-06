@@ -87,14 +87,11 @@ jobs:
           - os: macos-15
             label: M138
             revisions: '1465706'
-          # Bounded investigation: same runner image, package, both installs,
-          # one home per job, tested in the two possible launch orders.
+          # Same runner, but a separate chvm home for each managed build.
           - os: macos-15
-            label: same-home M108 then M138
+            label: M108 then M138, separate homes
             revisions: '1048383 1465706'
-          - os: macos-15
-            label: same-home M138 then M108
-            revisions: '1465706 1048383'
+            separate_homes: 'yes'
           - os: windows-2025
             label: M108 then M138
             revisions: '1048383 1465706'
@@ -111,13 +108,12 @@ jobs:
         shell: pwsh
         env:
           CHVM_TEST_REVISIONS: ${{ matrix.revisions }}
+          CHVM_SEPARATE_HOMES: ${{ matrix.separate_homes }}
         run: |
           $ErrorActionPreference = 'Stop'
           $revisions = @($env:CHVM_TEST_REVISIONS -split ' ')
-          $installOrder = $revisions
-          if ($revisions.Count -eq 2) {
-            $installOrder = @('1048383','1465706')
-          }
+          $separateHomes = $env:CHVM_SEPARATE_HOMES -eq 'yes'
+          $homeByRevision = @{}
           $root = Join-Path $env:RUNNER_TEMP ('chvm published css ' + [Guid]::NewGuid().ToString('N'))
           $consumer = Join-Path $root 'consumer'
           $env:CHVM_HOME = Join-Path $root 'browser home'
@@ -141,9 +137,17 @@ jobs:
               npm install --offline --ignore-scripts --no-audit --no-fund --no-save --no-package-lock $tarball
               if ($LASTEXITCODE -ne 0) { throw 'Could not install the sealed release locally' }
               $env:npm_config_offline = 'true'
-              npx --yes chvm@1.10.9 update
-              if ($LASTEXITCODE -ne 0) { throw 'update failed' }
-              foreach ($revision in $installOrder) {
+              if (!$separateHomes) {
+                npx --yes chvm@1.10.9 update
+                if ($LASTEXITCODE -ne 0) { throw 'update failed' }
+              }
+              foreach ($revision in $revisions) {
+                if ($separateHomes) {
+                  $env:CHVM_HOME = Join-Path $root ('browser home ' + $revision)
+                  npx --yes chvm@1.10.9 update
+                  if ($LASTEXITCODE -ne 0) { throw "update failed for $revision" }
+                }
+                $homeByRevision[$revision] = $env:CHVM_HOME
                 npx --yes chvm@1.10.9 install $revision
                 if ($LASTEXITCODE -ne 0) { throw "install failed for $revision" }
                 $which = @(npx --yes chvm@1.10.9 which $revision)
@@ -156,7 +160,7 @@ jobs:
             }
             $package = Join-Path $consumer 'node_modules/chvm'
             foreach ($revision in $revisions) {
-              node ./scripts/check-interactive-open.mjs $package $revision $env:CHVM_HOME
+              node ./scripts/check-interactive-open.mjs $package $revision ($homeByRevision[$revision])
               if ($LASTEXITCODE -ne 0) { throw "Published GUI smoke failed for $revision" }
             }
           } finally {
