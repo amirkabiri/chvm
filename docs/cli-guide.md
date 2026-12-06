@@ -82,6 +82,10 @@ npx --yes chvm@1.7.0 which 140.0esr --provider firefox-mozilla
 | `chvm open <version> [--disable-cors]` | Open a version (auto-installs if needed)                       |
 | `chvm uninstall <version> [--force]`   | Remove a managed Chromium snapshot and its chvm profile |
 
+### Damaged snapshot catalog
+
+If chvm reports a damaged `available.json`, run `chvm update --force` to replace the local catalog after a fresh catalog downloads and passes validation. This refresh does not reinstall browsers or change their profiles.
+
 ### Ambiguous snapshot registry
 
 If Chromium snapshot `which` reports an ambiguous installed registry, it did not choose an executable or change your files. Back up `installed.json` in your chvm home, then check for duplicate record labels or duplicate/miscased `revision` and `path` fields in a record. These fields are case-sensitive. This check does not change other providers or migrate the registry.

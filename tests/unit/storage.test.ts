@@ -88,15 +88,55 @@ describe('Unit: storage module', () => {
       expect(versions).toEqual(mockData);
     });
 
-    it('should handle corrupted JSON gracefully', async () => {
+    it('preserves metadata, legacy revision-only rows, and catalogs with no rows', async () => {
       const availablePath = join(testChvmDir, 'available.json');
-      fs.writeFileSync(availablePath, 'invalid json {{{');
+      const { readAvailableVersions } = await import('../../src/lib/storage.js');
+      const snapshot = { version: '', chromium_main_branch_position: 882387 };
+      const unmapped = { version: '92.0.4515.159', chromium_main_branch_position: null, channel: 'Stable' };
+      const metadata = { ...unmapped, chromium_main_branch_position: 882388, hashes: { chromium: 'test' } };
 
-      const { readAvailableVersions } = await import(
-        '../../src/lib/storage.js'
-      );
+      for (const rows of [[], [snapshot, unmapped, metadata]]) {
+        const bytes = JSON.stringify(rows, null, 2) + '\n';
+        fs.writeFileSync(availablePath, bytes);
+        await expect(readAvailableVersions(testChvmDir)).resolves.toEqual(rows);
+        expect(fs.readFileSync(availablePath, 'utf8')).toBe(bytes);
+      }
+    });
 
-      await expect(readAvailableVersions(testChvmDir)).rejects.toThrow();
+    it.each([
+      ['syntax', 'invalid json {{{'],
+      ['object instead of an array', '{}'],
+      ['null row', '[null]'],
+      ['array row', '[[]]'],
+      ['missing label', '[{"chromium_main_branch_position":882387}]'],
+      ['non-string label', '[{"version":null,"chromium_main_branch_position":882387}]'],
+      ['old unlabeled row', '[{"version":null,"revision":"882387","channel":null,"platform":"Mac_Arm","hasVersion":false}]'],
+      ['missing branch position', '[{"version":"92.0.4515.159"}]'],
+      ['string branch position', '[{"version":"92.0.4515.159","chromium_main_branch_position":"882387"}]'],
+      ['zero branch position', '[{"version":"92.0.4515.159","chromium_main_branch_position":0}]'],
+      ['fractional branch position', '[{"version":"92.0.4515.159","chromium_main_branch_position":12.5}]'],
+      ['unsafe branch position', '[{"version":"92.0.4515.159","chromium_main_branch_position":9007199254740992}]'],
+      ['blank label and null branch position', '[{"version":"","chromium_main_branch_position":null}]'],
+      ['invalid channel', '[{"version":"92.0.4515.159","chromium_main_branch_position":882387,"channel":42}]'],
+    ])('rejects %s with a recovery command and preserves the file', async (_label, bytes) => {
+      const availablePath = join(testChvmDir, 'available.json');
+      fs.writeFileSync(availablePath, bytes);
+      const { readAvailableVersions } = await import('../../src/lib/storage.js');
+
+      await expect(readAvailableVersions(testChvmDir)).rejects.toThrow(/available\.json.*chvm update --force/);
+      expect(fs.readFileSync(availablePath, 'utf8')).toBe(bytes);
+    });
+
+    it('does not mistake a non-ENOENT read error for an absent file', async () => {
+      const availablePath = join(testChvmDir, 'available.json');
+      const bytes = '[]\n';
+      fs.writeFileSync(availablePath, bytes);
+      const { readAvailableVersions } = await import('../../src/lib/storage.js');
+      const error = Object.assign(new Error('simulated cache read failure'), { code: 'EACCES' });
+      jest.spyOn(promises, 'readFile').mockRejectedValueOnce(error);
+
+      await expect(readAvailableVersions(testChvmDir)).rejects.toThrow(/available\.json.*permissions/);
+      expect(fs.readFileSync(availablePath, 'utf8')).toBe(bytes);
     });
   });
 

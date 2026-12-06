@@ -1,7 +1,7 @@
 /**
  * Mapping module - Revision to Version mapping
  */
-import { Version } from '../manifest/shared/types';
+import type { CachedChromiumVersion } from './storage.js';
 import { fetchHttp } from './http-transport.js';
 
 export interface Revision {
@@ -254,10 +254,10 @@ export async function buildAvailableVersions(): Promise<AvailableVersion[]> {
   return [...versioned, ...unversioned];
 }
 
-export function resolveVersion(
+export function resolveVersion<T extends CachedChromiumVersion>(
   query: string,
-  available: Version[]
-): Version | null {
+  available: readonly T[]
+): T | null {
   if (!available || available.length === 0) {
     return null;
   }
