@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFile, mkdtemp, open, readFile, realpath, rm } from 'node:fs/promises';
+import { appendFile, mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -16,6 +16,14 @@ const snapshots = [
     headless: '--headless=new', colorMix: true },
   { revision: '1048383', catalogVersion: '108.0.5306.0', browserVersion: '108.0.5306.0',
     headless: '--headless=chrome', macHeadless: '--headless', colorMix: false },
+];
+// A deliberate research pair, not provider data. Order is the gate: the
+// older guest must not start unless the same-job M108 control has succeeded.
+const cssMaxResearchSnapshots = [
+  { revision: '1048383', browserVersion: '108.0.5306.0', headless: '--headless=chrome',
+    cssMax: { width: 140, supported: true } },
+  { revision: '664998', browserVersion: '76.0.3809.0', headless: '--headless',
+    cssMax: { width: 100, supported: false }, legacyUserAgent: true },
 ];
 const targets = {
   'darwin-arm64': {
@@ -57,6 +65,50 @@ function fixture(nonce) {
     '})();',
     '</script></body></html>',
   ].join('\n');
+}
+
+function cssMaxFixture(nonce) {
+  return [
+    '<!doctype html><html lang="en"><meta charset="utf-8"><title>chvm local CSS max research</title>',
+    '<style nonce="' + nonce + '">#probe { display: block; width: 100px; width: max(120px, 140px); }</style>',
+    '<body><div id="probe">Local CSS max fixture</div>',
+    '<script nonce="' + nonce + '">',
+    '(async () => {',
+    '  const hints = navigator.userAgentData',
+    '    ? await navigator.userAgentData.getHighEntropyValues(["architecture", "bitness", "fullVersionList", "uaFullVersion", "wow64"])',
+    '    : null;',
+    '  const width = document.getElementById("probe").getBoundingClientRect().width;',
+    '  const supported = CSS.supports("width", "max(120px, 140px)");',
+    '  await fetch("/evidence/' + nonce + '", { method: "POST", headers: { "Content-Type": "application/json" },',
+    '    body: JSON.stringify({ width, supported, hints, userAgent: navigator.userAgent }) });',
+    '})();',
+    '</script></body></html>',
+  ].join('\n');
+}
+
+function validateCssMaxRender(result, requestUserAgent, snapshot) {
+  assert.equal(typeof result.userAgent, 'string', 'Missing user agent from the live guest');
+  assert.equal(result.userAgent, requestUserAgent, 'HTTP and browser user agents differ');
+  const uaVersion = result.userAgent.match(/(?:HeadlessChrome|Chrome)\/(\d+\.\d+\.\d+\.\d+)/)?.[1];
+  assert.ok(uaVersion, 'Guest did not report a full browser user-agent version');
+  const hints = result.hints;
+  let fullVersion;
+  if (snapshot.legacyUserAgent) {
+    // The legacy guest predates UA Client Hints. Native image attribution
+    // and PE checks are separate; this uses its own unmodified full UA.
+    fullVersion = uaVersion;
+  } else {
+    const hintsVersion = hints?.fullVersionList?.find(entry => entry.brand === 'Chromium')?.version;
+    fullVersion = hintsVersion ?? hints?.uaFullVersion;
+    assert.equal(hints?.architecture, 'x86');
+    assert.equal(hints?.bitness, '64');
+    assert.notEqual(hints?.wow64, true);
+    assert.equal(uaVersion.split('.')[0], fullVersion?.split('.')[0], 'User-agent milestone contradicts client hints');
+  }
+  assert.equal(fullVersion, snapshot.browserVersion, 'Running snapshot does not match the research pin');
+  const cssMax = { width: result.width, supported: result.supported };
+  assert.deepEqual(cssMax, snapshot.cssMax, 'CSS max fixture did not report the expected layout and CSS.supports result');
+  return { fullVersion, userAgent: result.userAgent, hints, cssMax };
 }
 
 async function listen(server) {
@@ -202,7 +254,7 @@ async function observeBrowser(executable, profile, target, snapshot, rendererCon
         'Content-Security-Policy': "default-src 'none'; script-src 'nonce-" + nonce +
           "'; style-src 'nonce-" + nonce + "'; connect-src 'self'",
       });
-      response.end(fixture(nonce));
+      response.end(snapshot.cssMax ? cssMaxFixture(nonce) : fixture(nonce));
     } else if (request.method === 'POST' && request.url === '/evidence/' + nonce) {
       evidenceRequests++;
       let body = '';
@@ -214,7 +266,10 @@ async function observeBrowser(executable, profile, target, snapshot, rendererCon
       request.on('end', () => {
         response.writeHead(204).end();
         try {
-          receive(validateRender(JSON.parse(body), target, snapshot));
+          const result = JSON.parse(body);
+          receive(snapshot.cssMax
+            ? validateCssMaxRender(result, request.headers['user-agent'], snapshot)
+            : validateRender(result, target, snapshot));
         } catch (error) {
           rejectEvidence(error);
         }
@@ -259,6 +314,10 @@ async function observeBrowser(executable, profile, target, snapshot, rendererCon
     });
     const observed = await Promise.race([evidence, exited, timeout]);
     if (rendererControl) observed.rendererToken = await inspectWindowsRenderer(browser, executable, profile);
+    if (snapshot.cssMax) {
+      assert.equal(fixtureRequests, 1, 'Expected exactly one request of the CSS max fixture');
+      assert.equal(evidenceRequests, 1, 'Expected exactly one nonce-bound CSS max evidence report');
+    }
     return observed;
   } catch (error) {
     console.error('Loopback fixture GETs: %d; browser evidence POSTs: %d', fixtureRequests, evidenceRequests);
@@ -372,35 +431,99 @@ async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath
   }
 }
 
+async function researchWindowsCssMax(packageDir, scratch) {
+  const manifest = JSON.parse(await readFile(join(packageDir, 'package.json'), 'utf8'));
+  assert.equal(manifest.name, 'chvm');
+  assert.match(manifest.bin?.chvm ?? '', /^(?:\.\/)?dist\/cli\.cjs$/);
+  const bin = resolve(packageDir, manifest.bin.chvm);
+  const chvmHome = await mkdtemp(join(scratch, 'research browser home with spaces-'));
+  const runAt = (cwd, ...args) => execFileSync(process.execPath, [bin, ...args], {
+    cwd, encoding: 'utf8', timeout: 360_000, windowsHide: true,
+    env: { ...process.env, CHVM_HOME: chvmHome, NO_COLOR: '1' },
+  });
+  const run = (...args) => runAt(process.cwd(), ...args);
+  assert.equal(run('--version').trim(), manifest.version);
+  assert.deepEqual(JSON.parse(run('ls', '--json')), { available: [], installed: {} });
+  const catalog = cssMaxResearchSnapshots.map(({ revision }) => ({
+    version: '', chromium_main_branch_position: Number(revision),
+  }));
+  await writeFile(join(chvmHome, 'available.json'), JSON.stringify(catalog), { flag: 'wx' });
+  assert.deepEqual(JSON.parse(run('ls', '--json')), { available: catalog, installed: {} });
+  const evidence = [];
+  for (const snapshot of cssMaxResearchSnapshots) {
+    const { revision } = snapshot;
+    // Deliberately no update, fallback, or caught error in this loop. Even
+    // installation of the legacy guest waits for all stock control evidence.
+    run('install', revision);
+    const installed = JSON.parse(run('ls', '--json'));
+    assert.deepEqual(installed.available, catalog, 'Scratch catalog unexpectedly changed');
+    assert.deepEqual(Object.keys(installed.installed).sort(), [...evidence.map(row => row.revision), revision].sort());
+    const receipt = installed.installed[revision];
+    const absoluteHome = await realpath(chvmHome);
+    const directDirectory = join(absoluteHome, 'installs', revision);
+    assert.equal(receipt?.revision, revision);
+    assert.ok(isAbsolute(receipt.path), 'Expected an absolute numeric receipt path');
+    assert.equal(relative(directDirectory, receipt.path), '', 'Receipt is not for its exact managed child');
+    assert.equal(relative(directDirectory, await realpath(directDirectory)), '', 'Managed installation resolved elsewhere');
+    const path = join(directDirectory, 'chrome.exe');
+    const executable = await realpath(path);
+    assert.equal(relative(path, executable), '', 'Managed executable resolved elsewhere');
+    assert.equal(runAt(scratch, 'which', revision), executable + '\n');
+    assert.deepEqual(JSON.parse(runAt(scratch, 'which', revision, '--json')), {
+      schemaVersion: 1, provider: 'chromium-snapshot', versionLabel: revision, revision, executablePath: executable,
+    });
+    assert.deepEqual(await executableArchitectures(executable), ['x64']);
+    const profile = await mkdtemp(join(scratch, 'research isolated-profile-'));
+    const observed = await observeBrowser(executable, profile, targets['win32-x64'], snapshot, true);
+    evidence.push({
+      host: 'win32-x64', packageVersion: manifest.version, revision,
+      asset: 'Win_x64/' + revision + '/chrome-win.zip', executableArch: ['x64'], observed,
+    });
+  }
+  console.log(JSON.stringify({ research: 'css-max', evidence }, null, 2));
+}
+
 const [packageDir, requested, existingHome, quickstartPath] = process.argv.slice(2);
 const rendererControl = requested === '--windows-renderer-control';
+const cssMaxResearch = requested === '--windows-css-max-research';
 const revision = rendererControl ? '1048383' : requested;
 assert.ok(packageDir, 'Pass the path of the packed-and-installed chvm package');
 if (rendererControl) {
   assert.equal(process.argv.length, 4, 'The Windows renderer control requires only an installed package path');
   assert.equal(process.platform + '-' + process.arch, 'win32-x64', 'The renderer control is Windows x64 only');
 }
-assert.ok(rendererControl || process.argv.length === 3 || process.argv.length === 6,
+if (cssMaxResearch) {
+  assert.equal(process.argv.length, 4, 'The Windows CSS max research requires only an installed package path');
+  assert.equal(process.platform + '-' + process.arch, 'win32-x64', 'The CSS max research is Windows x64 only');
+  assert.equal(process.env.RUNNER_ARCH, 'X64', 'Expected the required runner architecture');
+  assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted', 'Expected the disposable GitHub-hosted runner');
+  assert.ok(process.env.RUNNER_TEMP && isAbsolute(process.env.RUNNER_TEMP), 'Expected an absolute runner temp directory');
+}
+assert.ok(rendererControl || cssMaxResearch || process.argv.length === 3 || process.argv.length === 6,
   'Pass either the package path or the package path, exact revision, installed home and observed npx path');
 if (existingHome !== undefined) {
   assert.ok(isAbsolute(existingHome), 'The quickstart home must be absolute');
   assert.ok(isAbsolute(quickstartPath), 'The npx quickstart must report an absolute executable');
 }
-const selectedSnapshots = revision === undefined ? snapshots : snapshots.filter(snapshot => snapshot.revision === revision);
+const selectedSnapshots = cssMaxResearch || revision === undefined ? snapshots : snapshots.filter(snapshot => snapshot.revision === revision);
 assert.ok(selectedSnapshots.length, 'Unknown pinned native smoke revision');
 // The GitHub runner's temporary directory avoids the Windows user-profile Temp ACL.
 const scratch = await mkdtemp(join(process.env.RUNNER_TEMP || tmpdir(), 'chvm-native-'));
 try {
-  const failures = [];
-  for (const snapshot of selectedSnapshots) {
-    try {
-      await smoke(packageDir, scratch, snapshot, existingHome, quickstartPath, rendererControl);
-    } catch (error) {
-      console.error('Snapshot ' + snapshot.revision + ' failed:', error);
-      failures.push(error);
+  if (cssMaxResearch) {
+    await researchWindowsCssMax(packageDir, scratch);
+  } else {
+    const failures = [];
+    for (const snapshot of selectedSnapshots) {
+      try {
+        await smoke(packageDir, scratch, snapshot, existingHome, quickstartPath, rendererControl);
+      } catch (error) {
+        console.error('Snapshot ' + snapshot.revision + ' failed:', error);
+        failures.push(error);
+      }
     }
+    if (failures.length) throw new AggregateError(failures, 'Native Chromium checks failed');
   }
-  if (failures.length) throw new AggregateError(failures, 'Native Chromium checks failed');
 } finally {
   await rm(scratch, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
 }

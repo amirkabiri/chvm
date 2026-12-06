@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 jobs:
-  chromium-108:
+  css-max-control-and-candidate:
     if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-2025
     timeout-minutes: 9
@@ -44,9 +44,9 @@ jobs:
           } finally {
             Pop-Location
           }
-      - name: Render with the known Windows Chromium snapshot and read renderer token
+      - name: Require the M108 sandbox control before comparing the M76 CSS fallback
         shell: pwsh
         run: |
           $package = Join-Path $env:RUNNER_TEMP 'chvm-renderer-control/consumer/node_modules/chvm'
-          node ./scripts/check-native-chromium.mjs $package --windows-renderer-control
-          if ($LASTEXITCODE -ne 0) { throw 'Renderer control did not produce positive evidence' }
+          node ./scripts/check-native-chromium.mjs $package --windows-css-max-research
+          if ($LASTEXITCODE -ne 0) { throw 'Windows CSS research did not produce the complete control and candidate evidence' }
