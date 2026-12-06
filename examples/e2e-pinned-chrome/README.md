@@ -21,6 +21,8 @@ node strict-canvas-repro.mjs
 
 The same requirement, **native HTML-in-Canvas drawing**, fails on Chrome 156 (fallback) and passes on Chrome 158 (native). This is a synthetic frontend test, not a claim that the fallback is a browser bug. The script prints the result of that requirement for each build and replay. A zero exit means the known fail/pass matrix was reproduced. Missing browser evidence, launch failure, or a different result exits nonzero instead of being counted as the expected fail. The unchanged Playwright checks verify the exact managed binary, live version, sandbox, loopback click, layout, and pixel first.
 
+Downloads inherit your proxy environment, including both bypass variable spellings (`NO_PROXY` and `no_proxy`). Cypress resolves download proxies using [its own rules](https://docs.cypress.io/app/references/proxy-configuration#how-cypress-selects-a-proxy). Only the local test runs use the example's loopback-only bypass list.
+
 ## Use the managed browser in your own project
 
 To use the locator in your own shell setup after installing the same artifact:
