@@ -1,6 +1,6 @@
 # Type safety design for chvm
 
-**Decision:** keep TypeScript, Node and npm for the next delivery milestones. The first source change has merged; no language migration is planned. **Audit base:** `0b3fcc9ab2222d43ce6426cf507fd2d708fdb1e4`.
+**Decision:** keep TypeScript, Node and npm for the next delivery milestones. The first source change has merged; no language migration is planned. **Original audit base:** `0b3fcc9ab2222d43ce6426cf507fd2d708fdb1e4`. The measured experiments below are historical; shipped boundaries are listed separately.
 
 ## Decision and rationale
 
@@ -8,7 +8,7 @@ Which language and architecture best prevent chvm from confusing a version with 
 
 **Why stay:** the checked TypeScript and Rust domain probes caught the closed-dispatch omissions; Go required additional guards. Go matched the tested native file-resolution contract, while the Rust prototype differed in two cases. Both standalone prototypes started faster in a scoped Linux experiment, but that is not an equivalent release comparison or a demonstrated user-facing bottleneck. Keep the current npm delivery and ship narrow boundary improvements first. [The merged `which` refactor](https://github.com/amirkabiri/chvm/pull/91) validates raw selected receipts and preserves selectors, file format, writers and CLI output. It does not change duplicate-member decoding. Reopen the language choice only for an identified safety invariant the current stack cannot enforce reasonably, or a measured startup/distribution budget it cannot meet.
 
-## What happens today
+## Findings at the original audit
 
 | Evidence | What to change |
 | --- | --- |
@@ -16,6 +16,12 @@ Which language and architecture best prevent chvm from confusing a version with 
 | An exact revision could become a mutable version label in interactive `open` ([#31](https://github.com/amirkabiri/chvm/issues/31), fixed in [#47](https://github.com/amirkabiri/chvm/pull/47)). [Install](../src/commands/install.ts) still has a string plus internal `exactRevision?: boolean`. | Accept a typed selector internally and preserve intent end-to-end. Lock the historical remap regression into the shared contract. Do not change selector precedence at the CLI boundary. |
 | [Which](../src/commands/which.ts) dispatches on a free-form provider string. The [platform check](../src/lib/platform-check.ts) is legacy snapshot policy, while [Chrome for Testing](../src/lib/chrome-for-testing.ts) and [Firefox](../src/lib/firefox-mozilla.ts) have separate receipt and target rules. | Decode provider once; make capabilities explicit and reject unsupported combinations before any write. Do not collapse distinct artifact, install, and runtime-host identities into a universal support boolean. |
 | Managed providers already inspect unknown JSON and match pinned receipt fields; [#28](https://github.com/amirkabiri/chvm/pull/28) distinguishes an accidentally empty catalog from an intentionally empty one. | Reuse the pattern, not an overgeneralized provider schema. A valid receipt records evidence; it cannot prove the file or host is safe now. Empty, malformed, and unavailable inputs must remain distinct. |
+
+## What shipped after that audit
+
+- [Chromium registry identity checks](https://github.com/amirkabiri/chvm/pull/94) use strict JSON and inspect original member names before resolution. Chromium `which`, `install`, `open`, and `uninstall` use that decoder. Duplicate install keys and duplicate or case-aliased `revision`/`path` fields are rejected; unrelated additive metadata remains allowed. `ls` uses separate read-only parsing and is not evidence of the same decoder contract.
+- [Cached catalog validation](https://github.com/amirkabiri/chvm/pull/112) checks the fields used by snapshot resolution while keeping compatible legacy rows and additive fields. [Receipt write recovery](https://github.com/amirkabiri/chvm/pull/103) stages replacement data so a failed write does not erase the previous registry. Neither validation proves the identity of a running browser.
+- [Production CI](https://github.com/amirkabiri/chvm/pull/132) enforces unused locals and parameters. That change preserved bundled CLI bytes. The stricter indexing and optional-field counts below were measured on the audit commit, not against current `main`; neither flag is currently required project-wide.
 
 ## Measured TypeScript baseline
 
@@ -59,7 +65,7 @@ argv, env, HTTP, disk, archive metadata (untrusted)
 
 ## Parser parity before domain comparison
 
-[The registry corpus](type-safety-fixtures/registry-parser-parity.json) carries each registry as a **string of JSON bytes**; pass the decoded string directly to each candidate, never through a generic map or a format-and-reparse step. v1 controls are a normal registry and one with an unrelated additive field. Both should resolve the same revision. The read-only candidates must reject duplicate decoded names (even when spelled with an escape), and reject case-only variants of known identity fields, even beside a correctly spelled field. Known fields are exact-case; unrelated additive fields remain accepted. This is a proposed stricter rule tested in this parser probe. It is not the behavior of the published CLI, the legacy-compatibility locator experiments, or the first `which` refactor. The available catalog and provider receipts retain their own documented compatibility policies.
+[The registry corpus](type-safety-fixtures/registry-parser-parity.json) carries each registry as a **string of JSON bytes**; pass the decoded string directly to each candidate, never through a generic map or a format-and-reparse step. v1 controls are a normal registry and one with an unrelated additive field. Both should resolve the same revision. The read-only candidates must reject duplicate decoded names (even when spelled with an escape), and reject case-only variants of known identity fields, even beside a correctly spelled field. Known fields are exact-case; unrelated additive fields remain accepted. This is a proposed stricter rule tested in this parser probe. It was not the behavior of the pinned 1.8.0 compatibility baseline or the first `which` refactor. The later shipped decoder is described above; its policy is scoped to Chromium registry identity fields. The available catalog and provider receipts retain their own documented compatibility policies.
 
 | Probe | Observed default behavior or planned handling |
 | --- | --- |
