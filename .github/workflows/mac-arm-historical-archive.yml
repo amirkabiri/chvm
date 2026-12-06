@@ -7,6 +7,8 @@ on:
       - '.github/workflows/mac-arm-historical-archive.yml'
       - 'scripts/check-mac-arm-historical-archive.mts'
       - 'scripts/stage-mac-arm-historical-archive.py'
+      - 'scripts/fixtures/historical-mac-loopback.mjs'
+      - 'tests/smoke/historical-mac-loopback.test.mjs'
 
 permissions:
   contents: read
@@ -30,6 +32,8 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
+      - name: Verify loopback fixture with synthetic reports, without a browser
+        run: node --test tests/smoke/historical-mac-loopback.test.mjs
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Inspect exact official archive bytes without launching Chromium
         shell: bash
