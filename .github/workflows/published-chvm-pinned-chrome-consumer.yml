@@ -39,6 +39,9 @@ jobs:
           dir="$(mktemp -d "${RUNNER_TEMP}/published chvm example.XXXXXXXX")"
           echo "CONSUMER_DIR=$dir" >> "$GITHUB_ENV"
           cp -R examples/e2e-pinned-chrome/. "$dir/"
+      - name: Verify download and test proxy environments without downloading browsers
+        working-directory: ${{ env.CONSUMER_DIR }}
+        run: node --test proxy-env.test.mjs
       - name: Install exact published packages with an empty npm cache
         working-directory: ${{ env.CONSUMER_DIR }}
         shell: bash

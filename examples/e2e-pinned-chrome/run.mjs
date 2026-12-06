@@ -70,19 +70,19 @@ try {
     pinned.push({ browserVersion, mode, browser });
     console.log(JSON.stringify({ phase: 'install', browserVersion, elapsedMs: Math.round(performance.now() - started) }));
   }
+  const cypressInstallEnv = { ...env, CYPRESS_CACHE_FOLDER: join(work, 'Cypress executable cache') };
   const fixtureEnv = {
-    ...env,
+    ...cypressInstallEnv,
     NO_PROXY: '127.0.0.1,localhost',
     no_proxy: '127.0.0.1,localhost',
     LAB_ORIGIN: await listen(fixture),
     LAB_DENY_PROXY: await listen(denyProxy),
-    CYPRESS_CACHE_FOLDER: join(work, 'Cypress executable cache'),
   };
   const failures = [];
   let cypressReady = true;
   if (runners.includes('cypress')) {
     try {
-      await run(cypress, ['install'], fixtureEnv, 240_000);
+      await run(cypress, ['install'], cypressInstallEnv, 240_000);
     } catch (error) {
       cypressReady = false;
       failures.push(error);
