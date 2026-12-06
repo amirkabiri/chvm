@@ -4,11 +4,12 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 
-const pins = Object.freeze({ arm92: '92.0.4506.0', intel50: '50.0.2661.0' });
+const pins = Object.freeze({ arm108: '108.0.5306.0', arm92: '92.0.4506.0', intel50: '50.0.2661.0' });
+const choices = Object.keys(pins).join('|');
 const maxBody = 4096;
 
 export async function startHistoricalMacFixture(candidate) {
-  assert.ok(Object.hasOwn(pins, candidate), 'Choose arm92 or intel50');
+  assert.ok(Object.hasOwn(pins, candidate), 'Choose ' + choices);
   const expected = pins[candidate];
   const nonce = randomBytes(18).toString('hex');
   const path = '/fixture/' + nonce;
@@ -77,7 +78,8 @@ export async function startHistoricalMacFixture(candidate) {
         return;
       }
       const version = data.agent.match(/\b(?:HeadlessChrome|Chrome)\/(\d+\.\d+\.\d+\.\d+)(?=\s|$)/)?.[1];
-      if (version !== expected) { res.writeHead(422).end(); return; }
+      // The M108 control may report only its milestone. Keep the observed version as-is.
+      if (version !== expected && !(candidate === 'arm108' && version === '108.0.0.0')) { res.writeHead(422).end(); return; }
       accepted = true;
       res.once('finish', () => resolveEvidence({ candidate, width: data.width, reportedVersion: version }));
       res.writeHead(204).end();
@@ -100,7 +102,7 @@ export async function startHistoricalMacFixture(candidate) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (!Object.hasOwn(pins, process.argv[2]) || process.argv.length !== 3) {
-    console.error('Usage: node scripts/fixtures/historical-mac-loopback.mjs arm92|intel50');
+    console.error('Usage: node scripts/fixtures/historical-mac-loopback.mjs ' + choices);
     process.exitCode = 1;
   } else {
     const fixture = await startHistoricalMacFixture(process.argv[2]);
