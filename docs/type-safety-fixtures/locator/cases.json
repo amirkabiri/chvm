@@ -1,0 +1,17 @@
+[
+  {"name":"exact_revision","query":"1465706","registry":{"138.0.7204.185":{"revision":"1465706","path":"installs/current"}},"success":["138.0.7204.185","1465706"]},
+  {"name":"exact_dotted_label","query":"138.0.7204.185","registry":{"138.0.7204.185":{"revision":"1465706","path":"installs/current"}},"success":["138.0.7204.185","1465706"]},
+  {"name":"legacy_numeric_label","query":"1465706","registry":{"1465706":{"revision":"1465706","path":"installs/current"}},"success":["1465706","1465706"]},
+  {"name":"unrelated_invalid_entry","query":"1465706","registry":{"junk":null,"138.0.7204.185":{"revision":"1465706","path":"installs/current"}},"success":["138.0.7204.185","1465706"]},
+  {"name":"missing_registry","query":"1465706","error":"not_found"},
+  {"name":"wrong_registry_shape","query":"1465706","registry":null,"error":"invalid_registry"},
+  {"name":"malformed_registry","query":"1465706","raw":"{","error":"unreadable_registry"},
+  {"name":"catalog_only_remap","query":"1465707","registry":{"138.0.7204.185":{"revision":"1465706","path":"installs/current"}},"catalogRemap":true,"error":"not_found"},
+  {"name":"duplicate_revision","query":"1465706","registry":{"138.0.7204.185":{"revision":"1465706","path":"installs/current"},"139.0.0.1":{"revision":"1465706","path":"installs/current"}},"error":"ambiguous"},
+  {"name":"partial_selector","query":"latest","registry":{},"error":"invalid_selector"},
+  {"name":"outside_install_root","query":"1465706","registry":{"138.0.7204.185":{"revision":"1465706","path":"unmanaged"}},"error":"outside_install_root"},
+  {"name":"stale_install_record","query":"1465706","registry":{"138.0.7204.185":{"revision":"1465706","path":"installs/missing"}},"error":"missing_install"},
+  {"name":"invalid_selected_revision","query":"138.0.7204.185","registry":{"138.0.7204.185":{"revision":1465706,"path":"installs/current"}},"error":"invalid_record"},
+  {"name":"posix_lexical_parent_receipt","layout":"mac","query":"1465706","registry":{"138.0.7204.185":{"revision":"1465706","path":"installs/absent/../current"}},"success":["138.0.7204.185","1465706"],"candidateErrors":{"rust":"outside_install_root"}},
+  {"name":"windows_case_alias_receipt","layout":"win","verifyCaseAlias":true,"query":"1465706","registry":{"138.0.7204.185":{"revision":"1465706","path":"INSTALLS/current"}},"success":["138.0.7204.185","1465706"],"candidateErrors":{"rust":"outside_install_root"}}
+]
