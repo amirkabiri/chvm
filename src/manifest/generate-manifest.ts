@@ -1,6 +1,6 @@
 import path from 'path';
 import fs from 'fs';
-import type { Channel, Platform, Version } from './shared/types';
+import type { Platform, Version } from './shared/types';
 import { CHANNELS } from './shared/constants';
 
 const PUBLIC_MANIFEST_PATH = path.join(__dirname, '../../public/manifest');

@@ -29,7 +29,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Type-check production code
-        run: pnpm exec tsc --noEmit
+        run: pnpm exec tsc --noEmit --noUnusedLocals --noUnusedParameters
       - name: Type-check tests
         run: pnpm exec tsc -p tsconfig.test.json --noEmit
       - run: pnpm build

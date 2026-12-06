@@ -17,7 +17,7 @@ export interface UninstallCommandOptions {
 
 export async function uninstallCommand(
   version: string,
-  options: UninstallCommandOptions
+  _options: UninstallCommandOptions
 ): Promise<void> {
   try {
     const configuredHome = getChvmHome();
