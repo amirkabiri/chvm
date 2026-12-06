@@ -15,6 +15,7 @@ function report(url, data, headers = {}) {
 }
 
 for (const [candidate, version, product] of [
+  ['arm108', '108.0.5306.0', 'Chrome'],
   ['arm92', '92.0.4506.0', 'HeadlessChrome'],
   ['intel50', '50.0.2661.0', 'Chrome'],
 ]) {
@@ -56,8 +57,26 @@ test('unrelated paths and wrong origins, versions, or layouts cannot fulfill the
   } finally { await fixture.close(); }
 });
 
-test('rejects a build outside the two explicit candidates', async () => {
-  await assert.rejects(startHistoricalMacFixture('latest'), /Choose arm92 or intel50/);
+test('only the M108 control accepts a reduced UA and does not label it as an exact version', async () => {
+  const fixture = await startHistoricalMacFixture('arm108');
+  try {
+    for (const version of ['108.0.5307.0', '109.0.0.0']) {
+      assert.equal((await report(fixture.url, observation('Chrome/' + version))).status, 422);
+    }
+    assert.equal((await report(fixture.url, observation('Chrome/108.0.0.0'))).status, 204);
+    assert.deepEqual(await fixture.evidence, { candidate: 'arm108', width: 120, reportedVersion: '108.0.0.0' });
+  } finally { await fixture.close(); }
+
+  for (const [candidate, version] of [['arm92', '92.0.0.0'], ['intel50', '50.0.0.0']]) {
+    const legacy = await startHistoricalMacFixture(candidate);
+    try {
+      assert.equal((await report(legacy.url, observation('Chrome/' + version))).status, 422);
+    } finally { await legacy.close(); }
+  }
+});
+
+test('rejects a build outside the explicit candidates', async () => {
+  await assert.rejects(startHistoricalMacFixture('latest'), /Choose arm108\|arm92\|intel50/);
 });
 
 
