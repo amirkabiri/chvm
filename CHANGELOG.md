@@ -1,3 +1,9 @@
+## [1.8.4](https://github.com/amirkabiri/chvm/compare/v1.8.3...v1.8.4) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* **install:** validate cached Chromium snapshots before reuse ([#97](https://github.com/amirkabiri/chvm/issues/97)) ([65b78c4](https://github.com/amirkabiri/chvm/commit/65b78c424e00676a196fb998eb58dee73301fe52))
+
 ## [1.8.3](https://github.com/amirkabiri/chvm/compare/v1.8.2...v1.8.3) (2026-12-06)
 
 ### 🐛 Bug Fixes
