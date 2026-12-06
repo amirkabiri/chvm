@@ -6,11 +6,10 @@ import chalk from 'chalk';
 import ora from 'ora';
 import fs from 'fs/promises';
 import { existsSync } from 'fs';
-import { join } from 'path';
+import { join, relative } from 'path';
 import { Command } from 'commander';
 import {
   getChvmHome,
-  ensureChvmDir,
   readAvailableVersions,
   readInstalledRegistry,
   addInstalledVersion,
@@ -22,16 +21,16 @@ import {
   downloadWithProgress,
 } from '../lib/downloader.js';
 import {
-  atomicInstall,
   extractZip,
   verifyAppBundle,
   calculateDirectorySize,
+  resolveWindowsAppPath,
 } from '../lib/installer.js';
 import { withLock } from '../lib/lock.js';
 import { chromeForTestingProvider, installChromeForTesting } from '../lib/chrome-for-testing.js';
 import { firefoxMozillaProvider, installFirefoxMozilla } from '../lib/firefox-mozilla.js';
 import { findSelectedSnapshotLaunch, snapshotProvider } from '../lib/installed-executable.js';
-import { isMacOSArm, isWindows } from '../lib/platform-check.js';
+import { getChromiumPlatformPrefix, isMacOSArm, isWindows } from '../lib/platform-check.js';
 
 export interface InstallCommandOptions {
   cache?: boolean;
@@ -49,6 +48,48 @@ const fullVersion = /^\d+\.\d+\.\d+\.\d+$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasCode(error: unknown, code: string): boolean {
+  return isRecord(error) && error.code === code;
+}
+
+async function prepareSnapshotRoot(path: string, label: 'installs' | 'tmp'): Promise<void> {
+  try {
+    await fs.mkdir(path);
+  } catch (error) {
+    if (!hasCode(error, 'EEXIST')) throw error;
+  }
+  const metadata = await fs.lstat(path);
+  if (!metadata.isDirectory() || relative(path, await fs.realpath(path)) !== '') {
+    throw new Error(`The Chromium snapshot ${label} directory must be a direct managed directory.`);
+  }
+}
+
+async function requireVacantSnapshotDestination(path: string): Promise<void> {
+  try {
+    await fs.lstat(path);
+  } catch (error) {
+    if (hasCode(error, 'ENOENT')) return;
+    throw error;
+  }
+  throw new Error('A Chromium snapshot destination already exists without a matching receipt. Move it aside before retrying the installation.');
+}
+
+async function withSnapshotWorkspace<T>(
+  parent: string,
+  use: (directory: string) => Promise<T>
+): Promise<T> {
+  const directory = await fs.mkdtemp(join(parent, '.chvm-stage-'));
+  try {
+    return await use(directory);
+  } finally {
+    // Cleanup must neither hide an earlier failure nor prevent recording a
+    // successfully promoted snapshot. Do not print filesystem paths here.
+    await fs.rm(directory, { recursive: true, force: true }).catch(() => {
+      console.warn(chalk.yellow('Warning: Could not remove a temporary Chromium snapshot directory.'));
+    });
+  }
 }
 
 async function findStagedApp(extractPath: string): Promise<string> {
@@ -79,12 +120,7 @@ export async function installChromium(
   options: InstallCommandOptions
 ): Promise<InstalledBrowser> {
   const chvmHome = getChvmHome();
-  await ensureChvmDir(chvmHome);
-
-  const logger = createLogger({
-    chvmHome,
-    level: options.quiet ? 'error' : 'info',
-  });
+  await fs.mkdir(chvmHome, { recursive: true });
 
   return withLock(
     chvmHome,
@@ -143,50 +179,47 @@ export async function installChromium(
         return { version: installKey, path: directory };
       }
 
-      const spinner = ora('Fetching revision metadata...').start();
+      const platform = getChromiumPlatformPrefix();
+      const home = await fs.realpath(chvmHome);
+      const installs = join(home, 'installs');
+      const tmp = join(home, 'tmp');
+      const name = isWindows() ? installKey : `${installKey}.app`;
+      const finalPath = join(chvmHome, 'installs', name);
+      const destination = join(installs, name);
 
-      const metadata = await fetchRevisionMetadata(revision);
+      // Allow an explicitly configured home alias, not a redirected managed root.
+      // Check for an existing entry even if it is not a readable directory.
+      await prepareSnapshotRoot(installs, 'installs');
+      await requireVacantSnapshotDestination(destination);
+      await prepareSnapshotRoot(tmp, 'tmp');
 
-      // Determine expected zip name based on platform
-      let expectedZipName = '';
-      if (isWindows()) {
-        // chrome-win.zip for Win_x64
-        expectedZipName = 'chrome-win.zip';
-      } else if (isMacOSArm()) {
-        expectedZipName = 'chrome-mac.zip';
-      } else {
-        throw new Error(`Unsupported platform`);
-      }
-
-      const chromeZip = metadata.items.find(item =>
-        item.name.includes(expectedZipName)
-      );
-
-      if (!chromeZip) {
-        throw new Error(`${expectedZipName} not found in revision`);
-      }
-
-      spinner.text = `Downloading Chromium ${displayVersion}...`;
-
-      const tmpZip = join(chvmHome, 'tmp', `chrome-${revision}.zip`);
-      await fs.mkdir(join(chvmHome, 'tmp'), { recursive: true });
-
-      const finalPath = join(
+      const logger = createLogger({
         chvmHome,
-        'installs',
-        isWindows() ? installKey : `${installKey}.app`
-      );
-
+        level: options.quiet ? 'error' : 'info',
+      });
+      const spinner = ora('Fetching revision metadata...').start();
       try {
-        await downloadWithProgress(chromeZip.mediaLink, tmpZip, progress => {
-          spinner.text = `Downloading: ${progress.percentage}% (${Math.round(progress.downloaded / 1024 / 1024)}MB / ${Math.round(progress.total / 1024 / 1024)}MB)`;
-        });
+        const metadata = await fetchRevisionMetadata(revision);
+        const expectedZipName = platform === 'Win_x64' ? 'chrome-win.zip' : 'chrome-mac.zip';
+        const chromeZip = metadata.items.find(item => item.name.includes(expectedZipName));
+        if (!chromeZip) {
+          throw new Error(`${expectedZipName} not found in revision`);
+        }
 
-        await atomicInstall(
-          async tmpDir => {
-            const extractPath = join(tmpDir, 'extracted');
+        spinner.text = `Downloading Chromium ${displayVersion}...`;
+        const size = await withSnapshotWorkspace(tmp, async downloadDir => {
+          const archive = join(downloadDir, 'browser.zip');
+          await downloadWithProgress(chromeZip.mediaLink, archive, progress => {
+            spinner.text = `Downloading: ${progress.percentage}% (${Math.round(progress.downloaded / 1024 / 1024)}MB / ${Math.round(progress.total / 1024 / 1024)}MB)`;
+          });
+
+          // Stage beside the final path so promotion uses a rename even when
+          // downloads and installs live on different filesystems. Do not copy
+          // into the final name as a fallback for a failed promotion.
+          return withSnapshotWorkspace(installs, async stagingDir => {
+            const extractPath = join(stagingDir, 'extracted');
             spinner.text = 'Extracting zip...';
-            await extractZip(tmpZip, extractPath, progress => {
+            await extractZip(archive, extractPath, progress => {
               spinner.text = `Extracting: ${progress.extractedFiles} files...`;
             });
 
@@ -201,28 +234,30 @@ export async function installChromium(
                 'Installation verification failed: Invalid app bundle structure'
               );
             }
-            return stagedPath;
-          },
-          finalPath,
-          chvmHome
-        );
+
+            const candidate = isWindows() ? resolveWindowsAppPath(stagedPath) : stagedPath;
+            const bytes = await calculateDirectorySize(candidate);
+            // The chvm lock covers cooperating writers. These are structural
+            // checks, not a no-race guarantee against other filesystem actors.
+            await requireVacantSnapshotDestination(destination);
+            await fs.rename(candidate, destination);
+            return bytes;
+          });
+        });
+
+        try {
+          await addInstalledVersion(chvmHome, { version: installKey, revision, path: finalPath, size });
+        } catch (cause) {
+          throw new Error(
+            `Chromium was staged at "installs/${name}", but its receipt could not be saved. Check installed.json and move the unrecorded directory aside before retrying.`,
+            { cause }
+          );
+        }
+        spinner.succeed(chalk.green(`Installed ${displayVersion} to ${finalPath}`));
+        logger.info(`Installed version ${displayVersion}`);
       } finally {
-        await fs.unlink(tmpZip).catch(() => {});
+        spinner.stop();
       }
-
-      const size = await calculateDirectorySize(finalPath);
-
-      await addInstalledVersion(chvmHome, {
-        version: installKey,
-        revision: revision,
-        path: finalPath,
-        size,
-      });
-
-      spinner.succeed(
-        chalk.green(`Installed ${displayVersion} to ${finalPath}`)
-      );
-      logger.info(`Installed version ${displayVersion}`);
       return { version: installKey, path: finalPath };
     },
     { timeout: 600000 }
