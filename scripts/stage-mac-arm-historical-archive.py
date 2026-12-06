@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import stat
@@ -135,11 +136,21 @@ if __name__ == "__main__":
                     "signature-invalid": ("invalid signature", "signature is invalid"),
                 }
                 reason = None
+                diagnostic = None
                 if check.returncode:
-                    # Report categories only, never paths or raw verifier logs.
                     reason = next((kind for kind, phrases in patterns.items()
                                    if any(message in output for message in phrases)), "other")
-                return {"verified": check.returncode == 0, "returnCode": check.returncode, "reason": reason}
+                    # Keep only one bounded diagnostic with runner paths removed.
+                    prefix = str(path) + ": "
+                    for line in check.stderr.splitlines():
+                        if line.startswith(prefix):
+                            diagnostic = line.removeprefix(prefix)
+                            diagnostic = diagnostic.replace(str(Path(work).resolve()), "<stage>")
+                            diagnostic = re.sub(r"/[^ \"\t]+", "<path>", diagnostic)
+                            diagnostic = "".join(c for c in diagnostic if " " <= c <= "~")[:180]
+                            break
+                return {"verified": check.returncode == 0, "returnCode": check.returncode,
+                        "reason": reason, "diagnostic": diagnostic}
 
             signature = {
                 "bundle": inspect_signature(app, deep=True),
