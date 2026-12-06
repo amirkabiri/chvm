@@ -6,7 +6,7 @@ import chalk from 'chalk';
 import ora from 'ora';
 import fs from 'fs/promises';
 import { existsSync } from 'fs';
-import { join, relative } from 'path';
+import { join, relative, resolve } from 'path';
 import { Command } from 'commander';
 import {
   getChvmHome,
@@ -184,7 +184,8 @@ export async function installChromium(
       const installs = join(home, 'installs');
       const tmp = join(home, 'tmp');
       const name = isWindows() ? installKey : `${installKey}.app`;
-      const finalPath = join(chvmHome, 'installs', name);
+      // Keep receipt paths independent of the caller's working directory.
+      const finalPath = resolve(chvmHome, 'installs', name);
       const destination = join(installs, name);
 
       // Allow an explicitly configured home alias, not a redirected managed root.
