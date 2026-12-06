@@ -2,7 +2,9 @@
 
 ## Install one desktop Chromium snapshot
 
-Requires Node.js 20 or newer. On Apple Silicon macOS and Windows x64, run these commands in your terminal, including PowerShell. No shell alias is needed.
+The package requires Node.js 20 or newer. For a new setup, use a [maintained Node.js LTS release](https://nodejs.org/en/about/previous-releases). The commands work in a terminal on Apple Silicon macOS or Windows x64, including PowerShell.
+
+On Apple Silicon, run `node -p process.arch` in the same terminal. It should print `arm64`. If it prints `x64` or chvm reports `Unsupported platform: darwin x64`, select a native Apple Silicon Node.js build in that terminal and retry. [Native and translated Node were checked separately](https://github.com/amirkabiri/chvm/pull/154).
 
 ```text
 npx --yes chvm@1.10.6 update
