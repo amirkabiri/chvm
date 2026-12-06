@@ -9,32 +9,55 @@ import lockfile from 'proper-lockfile';
 import { fetchHttp } from './http-transport.js';
 
 export const firefoxMozillaProvider = 'firefox-mozilla' as const;
-// Preview for one independently audited archive, not a general tar downloader.
-const pin = {
-  version: '140.0esr',
-  appVersion: '140.0',
-  buildId: '20250617121454',
-  platform: 'linux64',
-  locale: 'en-US',
-  compressedBytes: 74_826_668,
-  expandedBytes: 279_661_049,
-  files: 49,
-  sha256: '275b6a15b61553469d18cf5ec9d3571e2e82c1e661702a83a695f13b94d80543',
-} as const;
-const archiveUrl = 'https://archive.mozilla.org/pub/firefox/releases/' +
-  pin.version + '/linux-x86_64/' + pin.locale + '/firefox-' + pin.version + '.tar.xz';
+// Exact, separately audited archives; never resolve a moving version alias.
+interface FirefoxPin {
+  readonly version: string;
+  readonly appVersion: string;
+  readonly buildId: string;
+  readonly compressedBytes: number;
+  readonly expandedBytes: number;
+  readonly files: number;
+  readonly sha256: string;
+}
+
+const pins = [
+  {
+    version: '140.0esr',
+    appVersion: '140.0',
+    buildId: '20250617121454',
+    compressedBytes: 74_826_668,
+    expandedBytes: 279_661_049,
+    files: 49,
+    sha256: '275b6a15b61553469d18cf5ec9d3571e2e82c1e661702a83a695f13b94d80543',
+  },
+  {
+    version: '153.8.0esr',
+    appVersion: '153.8.0',
+    buildId: '20261117185949',
+    compressedBytes: 86_023_884,
+    expandedBytes: 325_254_276,
+    files: 53,
+    sha256: 'a252c83e79b5520d452c6d49917c4ab3482ba9f35f856477b6c545efc5c493ac',
+  },
+] as const satisfies readonly FirefoxPin[];
+const platform = 'linux64';
+const locale = 'en-US';
 const archiveRoot = 'firefox';
 const receiptName = 'verified-artifact.json';
 const runFile = promisify(execFile);
-const receipt = {
-  schemaVersion: 1,
-  provider: firefoxMozillaProvider,
-  version: pin.version,
-  buildId: pin.buildId,
-  platform: pin.platform,
-  locale: pin.locale,
-  sha256: pin.sha256,
-} as const;
+
+function receiptFor(pin: FirefoxPin) {
+  return {
+    schemaVersion: 1,
+    provider: firefoxMozillaProvider,
+    version: pin.version,
+    buildId: pin.buildId,
+    platform,
+    locale,
+    sha256: pin.sha256,
+  } as const;
+}
+
 const requiredFiles = [
   'firefox', 'firefox-bin', 'libxul.so', 'omni.ja', 'browser/omni.ja', 'application.ini', 'platform.ini',
 ] as const;
@@ -47,13 +70,15 @@ interface LocatedFirefox {
   executablePath: string;
 }
 
-function requirePin(version: string): void {
+function requirePin(version: string): FirefoxPin {
   if (process.platform !== 'linux' || process.arch !== 'x64') {
     throw new Error('The Mozilla Firefox preview only supports Linux x64.');
   }
-  if (version !== pin.version) {
-    throw new Error('The Mozilla Firefox preview requires exact version ' + pin.version + '.');
+  const pin = pins.find(candidate => candidate.version === version);
+  if (!pin) {
+    throw new Error('The Mozilla Firefox preview requires exact version ' + pins.map(item => item.version).join(' or ') + '.');
   }
+  return pin;
 }
 
 function missing(error: unknown): boolean {
@@ -78,7 +103,7 @@ async function providerDir(home: string, create = false): Promise<string> {
   const root = await plainDir(await realpath(home));
   const providers = await plainDir(join(root, 'providers'), create);
   const provider = await plainDir(join(providers, firefoxMozillaProvider), create);
-  return plainDir(join(provider, pin.platform), create);
+  return plainDir(join(provider, platform), create);
 }
 
 async function regularFile(path: string, maxSize = Number.MAX_SAFE_INTEGER) {
@@ -107,7 +132,7 @@ async function validateElf(path: string): Promise<void> {
   }
 }
 
-async function executableIn(installation: string): Promise<string> {
+async function executableIn(installation: string, pin: FirefoxPin): Promise<string> {
   const directory = await plainDir(join(installation, archiveRoot));
   await plainDir(join(directory, 'browser'));
   for (const item of requiredFiles) await regularFile(join(directory, item));
@@ -124,13 +149,13 @@ async function executableIn(installation: string): Promise<string> {
   return binary;
 }
 
-async function readLocation(installation: string): Promise<LocatedFirefox> {
+async function readLocation(installation: string, pin: FirefoxPin): Promise<LocatedFirefox> {
   await plainDir(installation);
   const marker = join(installation, receiptName);
   await regularFile(marker, 4096);
   const found: unknown = JSON.parse(await readFile(marker, 'utf8'));
   if (found === null || typeof found !== 'object' || Array.isArray(found) ||
-      Object.entries(receipt).some(([key, value]) => (found as Record<string, unknown>)[key] !== value)) {
+      Object.entries(receiptFor(pin)).some(([key, value]) => (found as Record<string, unknown>)[key] !== value)) {
     throw new Error('The Mozilla Firefox installation receipt does not match the pinned artifact.');
   }
   return {
@@ -138,21 +163,23 @@ async function readLocation(installation: string): Promise<LocatedFirefox> {
     provider: firefoxMozillaProvider,
     versionLabel: pin.version,
     buildId: pin.buildId,
-    executablePath: await executableIn(installation),
+    executablePath: await executableIn(installation, pin),
   };
 }
 
 export async function findFirefoxMozilla(version: string, home: string): Promise<LocatedFirefox> {
-  requirePin(version);
+  const pin = requirePin(version);
   try {
-    return await readLocation(join(await providerDir(home), pin.version));
+    return await readLocation(join(await providerDir(home), pin.version), pin);
   } catch (error) {
     if (missing(error)) throw new Error('Mozilla Firefox is not installed or its installation is incomplete.');
     throw error;
   }
 }
 
-async function downloadVerifiedArchive(path: string): Promise<void> {
+async function downloadVerifiedArchive(path: string, pin: FirefoxPin): Promise<void> {
+  const archiveUrl = 'https://archive.mozilla.org/pub/firefox/releases/' +
+    pin.version + '/linux-x86_64/' + locale + '/firefox-' + pin.version + '.tar.xz';
   const response = await fetchHttp(archiveUrl, {
     signal: AbortSignal.timeout(180_000), rejectRedirects: true,
   });
@@ -186,7 +213,9 @@ async function downloadVerifiedArchive(path: string): Promise<void> {
 }
 
 const listingRow = /^-(?:[r-][w-][x-])(?:[r-]-[x-]){2}\s+\d+\/\d+\s+(\d+)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+(firefox\/[A-Za-z0-9_.+/-]+)$/;
-export function parseMozillaTarListing(listing: string): Map<string, number> {
+type InventoryLimits = Pick<FirefoxPin, 'files' | 'expandedBytes'>;
+
+export function parseMozillaTarListing(listing: string, pin: InventoryLimits): Map<string, number> {
   const rows = listing.endsWith('\n') ? listing.slice(0, -1).split('\n') : listing.split('\n');
   const inventory = new Map<string, number>();
   let total = 0;
@@ -228,14 +257,14 @@ async function gnuTar(args: string[], stage: 'list' | 'extract'): Promise<string
   }
 }
 
-async function extractVerifiedArchive(archive: string, payload: string): Promise<void> {
+async function extractVerifiedArchive(archive: string, payload: string, pin: FirefoxPin): Promise<void> {
   // --absolute-names is deliberately confined to listing: inspect raw names
   // rather than allowing GNU tar to silently strip an initial slash.
   const listing = await gnuTar([
     '--list', '--xz', '--verbose', '--numeric-owner', '--full-time', '--quoting-style=escape',
     '--absolute-names', '--file=' + archive,
   ], 'list');
-  const expected = parseMozillaTarListing(listing);
+  const expected = parseMozillaTarListing(listing, pin);
   if (expected.size !== pin.files || [...expected.values()].reduce((acc, size) => acc + size, 0) !== pin.expandedBytes ||
       requiredFiles.some(item => !expected.has(archiveRoot + '/' + item))) {
     throw new Error('The Mozilla archive inventory does not match the exact reviewed artifact.');
@@ -274,7 +303,7 @@ async function extractVerifiedArchive(archive: string, payload: string): Promise
 }
 
 export async function installFirefoxMozilla(version: string, home: string): Promise<LocatedFirefox> {
-  requirePin(version);
+  const pin = requirePin(version);
   if (process.getuid?.() === 0) throw new Error('Install the Mozilla Firefox preview as a non-root user.');
   const directory = await providerDir(home, true);
   const installation = join(directory, pin.version);
@@ -286,17 +315,17 @@ export async function installFirefoxMozilla(version: string, home: string): Prom
       if (missing(error)) return false;
       throw error;
     });
-    if (exists) return await readLocation(installation);
+    if (exists) return await readLocation(installation, pin);
     const stage = await mkdtemp(join(directory, '.staging-'));
     try {
       const archive = join(stage, 'firefox.tar.xz');
       const payload = await plainDir(join(stage, 'payload'), true);
-      await downloadVerifiedArchive(archive);
-      await extractVerifiedArchive(archive, payload);
-      await executableIn(payload);
-      await writeFile(join(payload, receiptName), JSON.stringify(receipt), { flag: 'wx', mode: 0o400 });
+      await downloadVerifiedArchive(archive, pin);
+      await extractVerifiedArchive(archive, payload, pin);
+      await executableIn(payload, pin);
+      await writeFile(join(payload, receiptName), JSON.stringify(receiptFor(pin)), { flag: 'wx', mode: 0o400 });
       await rename(payload, installation);
-      return await readLocation(installation);
+      return await readLocation(installation, pin);
     } finally {
       await rm(stage, { recursive: true, force: true });
     }

@@ -97,8 +97,16 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
     expect(readdirSync(home)).toEqual([]);
   });
 
-  function createLocatorFixture(receiptBuildId = '20250617121454') {
-    const installation = join(home, 'providers', provider, 'linux64', version);
+  const historic = {
+    version, appVersion: '140.0', buildId: '20250617121454',
+    sha256: '275b6a15b61553469d18cf5ec9d3571e2e82c1e661702a83a695f13b94d80543',
+  };
+  const newer = {
+    version: '153.8.0esr', appVersion: '153.8.0', buildId: '20261117185949',
+    sha256: 'a252c83e79b5520d452c6d49917c4ab3482ba9f35f856477b6c545efc5c493ac',
+  };
+  function createLocatorFixture(target = historic, receiptBuildId = target.buildId) {
+    const installation = join(home, 'providers', provider, 'linux64', target.version);
     const payload = join(installation, 'firefox');
     mkdirSync(join(payload, 'browser'), { recursive: true, mode: 0o700 });
 
@@ -116,16 +124,16 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
     for (const file of ['libxul.so', 'omni.ja', 'browser/omni.ja', 'platform.ini']) {
       writeFileSync(join(payload, file), '');
     }
-    writeFileSync(join(payload, 'application.ini'), 'Name=Firefox\nVersion=140.0\nBuildID=20250617121454\n');
+    writeFileSync(join(payload, 'application.ini'), `Name=Firefox\nVersion=${target.appVersion}\nBuildID=${target.buildId}\n`);
     const receiptPath = join(installation, 'verified-artifact.json');
     const receiptBytes = JSON.stringify({
       schemaVersion: 1,
       provider,
-      version,
+      version: target.version,
       buildId: receiptBuildId,
       platform: 'linux64',
       locale: 'en-US',
-      sha256: '275b6a15b61553469d18cf5ec9d3571e2e82c1e661702a83a695f13b94d80543',
+      sha256: target.sha256,
     });
     writeFileSync(receiptPath, receiptBytes);
     return { executablePath: realpathSync(join(payload, 'firefox')), receiptPath, receiptBytes };
@@ -151,12 +159,36 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
   });
 
   (supported ? it : it.skip)('does not return an executable for a receipt with the wrong build ID', () => {
-    const { receiptPath, receiptBytes } = createLocatorFixture('20250617121455');
+    const { receiptPath, receiptBytes } = createLocatorFixture(historic, '20250617121455');
     const result = runBuiltCli(['which', version, '--provider', provider, '--json'], home);
     expect(result.status).toBe(1);
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('installation receipt does not match the pinned artifact');
     expect(readFileSync(receiptPath, 'utf8')).toBe(receiptBytes);
+  });
+
+  (supported ? it : it.skip)('locates both versions side by side without substituting a receipt', () => {
+    const old = createLocatorFixture(historic);
+    const added = createLocatorFixture(newer);
+    for (const [target, fixture] of [[historic, old], [newer, added]] as const) {
+      const result = runBuiltCli(['which', target.version, '--provider', provider, '--json'], home);
+      expect(result.status).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual({
+        schemaVersion: 1, provider, versionLabel: target.version, buildId: target.buildId,
+        executablePath: fixture.executablePath,
+      });
+      expect(readFileSync(fixture.receiptPath, 'utf8')).toBe(fixture.receiptBytes);
+    }
+    writeFileSync(added.receiptPath, old.receiptBytes);
+    const result = runBuiltCli(['which', newer.version, '--provider', provider], home);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('installation receipt does not match the pinned artifact');
+    expect(readFileSync(added.receiptPath, 'utf8')).toBe(old.receiptBytes);
+    expect(readFileSync(old.receiptPath, 'utf8')).toBe(old.receiptBytes);
+    const stillOld = runBuiltCli(['which', historic.version, '--provider', provider], home);
+    expect(stillOld.status).toBe(0);
+    expect(stillOld.stdout.trim()).toBe(old.executablePath);
   });
 
   it('never resolves latest or touches storage for a non-exact selector', () => {
