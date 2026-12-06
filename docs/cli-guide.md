@@ -120,6 +120,14 @@ npx --yes chvm@1.7.0 which 140.0esr --provider firefox-mozilla
 
 If chvm reports a damaged `available.json`, run `chvm update --force` to replace the local catalog after a fresh catalog downloads and passes validation. This refresh does not reinstall browsers or change their profiles.
 
+### Chromium snapshot archive errors
+
+Since chvm 1.10.4, a catalog entry can resolve to a revision even when no exact archive exists for your platform. chvm won’t substitute a different archive.
+
+Starting in chvm 1.10.5, an ordinary snapshot download must match its expected size before extraction. chvm checks CRC32C when available and reports when it could check only the length. A mismatch stops the install without recording it. These are transfer checks, not signature verification.
+
+If a download keeps failing, [report the revision, OS and architecture](https://github.com/amirkabiri/chvm/issues/new?template=browser-compatibility.yml), and include the short error message. Leave out proxy settings and private paths.
+
 ### Ambiguous snapshot registry
 
 If Chromium snapshot `which` reports an ambiguous installed registry, it did not choose an executable or change your files. Back up `installed.json` in your chvm home, then check for duplicate record labels or duplicate/miscased `revision` and `path` fields in a record. These fields are case-sensitive. This check does not change other providers or migrate the registry.
