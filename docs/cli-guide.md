@@ -5,9 +5,9 @@
 Requires Node.js 20 or newer. On Apple Silicon macOS and Windows x64, run these commands in your terminal, including PowerShell. No shell alias is needed.
 
 ```text
-npx --yes chvm@1.10.1 update
-npx --yes chvm@1.10.1 install 1465706
-npx --yes chvm@1.10.1 which 1465706
+npx --yes chvm@1.10.6 update
+npx --yes chvm@1.10.6 install 1465706
+npx --yes chvm@1.10.6 which 1465706
 ```
 
 Revision `1465706` is labeled `138.0.7204.185` in the catalog. The binary reports Chromium `138.0.7204.0`. [The published quickstart check](https://github.com/amirkabiri/chvm/actions/workflows/published-desktop-quickstart.yml) verifies the pinned npm package, runs these commands on both hosts with Node.js 20.20.2, and renders a loopback page headlessly. A [separate native GUI smoke](https://github.com/amirkabiri/chvm/actions/runs/47525217723) verified `chvm open` for this revision on both platforms. Use chvm 1.5.2 or newer for the tested launcher.
