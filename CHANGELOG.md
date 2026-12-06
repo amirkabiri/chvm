@@ -1,3 +1,9 @@
+## [1.8.7](https://github.com/amirkabiri/chvm/compare/v1.8.6...v1.8.7) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* **install:** keep snapshot receipts independent of the working directory ([#105](https://github.com/amirkabiri/chvm/issues/105)) ([7df0231](https://github.com/amirkabiri/chvm/commit/7df0231827dbf02d6ad628b396d72a7990e323d7))
+
 ## [1.8.6](https://github.com/amirkabiri/chvm/compare/v1.8.5...v1.8.6) (2026-12-06)
 
 ### 🐛 Bug Fixes
