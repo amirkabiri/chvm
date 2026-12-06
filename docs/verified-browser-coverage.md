@@ -16,4 +16,6 @@ This table records observed results, not every browser or catalog entry. An offi
 
 Chrome for Testing is limited to those two Linux x64 pins. The 158 build was investigated on [macOS ARM64](https://github.com/amirkabiri/chvm/pull/49) and [Windows x64](https://github.com/amirkabiri/chvm/pull/53), but native acceptance did not pass without changing stock security settings. Neither platform is advertised for this provider. The Chromium snapshot installs tested on those hosts are separate and remain supported for the cases above.
 
+On stock GitHub-hosted Ubuntu 26.04 x64, [the Playwright quickstart canary](https://github.com/amirkabiri/chvm/actions/runs/47586926907/job/145884020172) verified the public example ZIP and installed and located both exact builds with chvm 1.8.0. Both builds failed to launch on the runner's default security settings (`No usable sandbox!`), before the page could render. Cypress was not tested on 26.04. The verified runner remains Ubuntu 22.04 x64. GitHub [plans to retire the hosted Ubuntu 22.04 image on April 17, 2027](https://github.com/actions/runner-images/issues/14254); a hosted successor for this recipe has not been verified.
+
 Desktop tests do not establish Smart TV device support. See the [CSS fallback example](compatibility-color-mix.md) for what the two Chromium snapshots actually demonstrate.
