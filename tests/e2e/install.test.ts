@@ -98,12 +98,16 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
       };
     `);
 
+    return runWithPreload(preload, version);
+  }
+
+  function runWithPreload(preload: string, selector: string) {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
       !/^(?:https?_proxy|all_proxy|no_proxy)$/i.test(key)
     ));
     const result = spawnSync(
       process.execPath,
-      ['--require', preload, cliPath, 'install', version],
+      ['--require', preload, cliPath, 'install', selector],
       {
         encoding: 'utf8',
         env: { ...env, CHVM_HOME: home, NO_COLOR: '1' },
@@ -114,8 +118,106 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     return result;
   }
 
+  function runOfflineReuse(selector: string) {
+    const preload = join(temp, 'deny-fetch.cjs');
+    writeFileSync(preload, `
+      const { appendFileSync } = require('node:fs');
+      globalThis.fetch = async () => {
+        appendFileSync(${JSON.stringify(requests)}, 'unexpected request\\n');
+        throw new Error('Unexpected network access in install cache test');
+      };
+    `);
+    return runWithPreload(preload, selector);
+  }
+
   it('runs on the expected CI host when configured', () => {
     expect(host).toBe(process.env.CHVM_INSTALL_EXPECT_HOST ?? host);
+  });
+
+  (nativeInstall ? it : it.skip).each([version, revision])(
+    'reuses direct managed cache %s without requesting a download',
+    key => {
+      if (key === revision) {
+        writeFileSync(join(home, 'available.json'), JSON.stringify([
+          { version: '', chromium_main_branch_position: Number(revision), channel: 'Stable' },
+        ]));
+      }
+      const path = join(home, 'installs', mac ? `${key}.app` : key);
+      const executable = windows && key === revision
+        ? join(path, 'chrome-win', 'chrome.exe')
+        : join(path, ...executableParts);
+      mkdirSync(dirname(executable), { recursive: true });
+      writeFileSync(executable, marker, { mode: 0o755 });
+      const stored = JSON.stringify({ [key]: { revision, path } });
+      writeFileSync(registry, stored);
+
+      const result = runOfflineReuse(key);
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain('already installed');
+      expect(existsSync(requests)).toBe(false);
+      expect(readFileSync(registry, 'utf8')).toBe(stored);
+      expect(readFileSync(executable, 'utf8')).toBe(marker);
+    }
+  );
+
+  (nativeInstall ? it : it.skip)('refuses stale cache without downloading or changing its receipt', () => {
+    const stored = JSON.stringify({ [version]: { revision, path: finalPath } });
+    writeFileSync(registry, stored);
+    const result = runOfflineReuse(version);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('installed Chromium directory is missing or unreadable');
+    expect(result.stdout).not.toContain('already installed');
+    expect(existsSync(finalPath)).toBe(false);
+    expect(existsSync(requests)).toBe(false);
+    expect(readFileSync(registry, 'utf8')).toBe(stored);
+  });
+
+  (nativeInstall ? it : it.skip)('does not reuse a different inert installation for the selected label', () => {
+    const sibling = join(home, 'installs', mac ? '137.0.0.1.app' : '137.0.0.1');
+    const executable = join(sibling, ...executableParts);
+    mkdirSync(dirname(executable), { recursive: true });
+    writeFileSync(executable, marker, { mode: 0o755 });
+    const stored = JSON.stringify({ [version]: { revision, path: sibling } });
+    writeFileSync(registry, stored);
+    const result = runOfflineReuse(version);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('not match its selected label');
+    expect(result.stdout).not.toContain('already installed');
+    expect(existsSync(requests)).toBe(false);
+    expect(readFileSync(registry, 'utf8')).toBe(stored);
+    expect(readFileSync(executable, 'utf8')).toBe(marker);
+  });
+
+  it('keeps the different-revision error ahead of cache filesystem checks', () => {
+    const stored = JSON.stringify({ [version]: { revision: '1460000', path: finalPath } });
+    writeFileSync(registry, stored);
+    const result = runOfflineReuse(version);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('records a different revision; refusing to replace it');
+    expect(existsSync(requests)).toBe(false);
+    expect(readFileSync(registry, 'utf8')).toBe(stored);
+  });
+
+  it('refuses an ambiguous cache identity before downloading', () => {
+    const stored = '{"' + version + '":{"revision":"' + revision + '","Revision":"1460000"}}';
+    writeFileSync(registry, stored);
+    const result = runOfflineReuse(version);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Ambiguous installed Chromium registry identity');
+    expect(existsSync(requests)).toBe(false);
+    expect(readFileSync(registry, 'utf8')).toBe(stored);
+  });
+
+  it('refuses a catalog label outside the supported layout before downloading', () => {
+    writeFileSync(join(home, 'available.json'), JSON.stringify([
+      { version: 'named-label', chromium_main_branch_position: Number(revision), channel: 'Stable' },
+    ]));
+    const result = runOfflineReuse(revision);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('catalog does not name a valid snapshot installation');
+    expect(result.stdout).not.toContain('named-label');
+    expect(existsSync(requests)).toBe(false);
+    expect(existsSync(registry)).toBe(false);
   });
 
   (nativeInstall ? it : it.skip)('installs a staged full-browser layout that which can locate', () => {
