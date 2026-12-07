@@ -1,3 +1,9 @@
+## [1.11.7](https://github.com/amirkabiri/chvm/compare/v1.11.6...v1.11.7) (2026-12-07)
+
+### 🐛 Bug Fixes
+
+* bound Chromium installation registry reads and writes ([270e86a](https://github.com/amirkabiri/chvm/commit/270e86ad37fee621baa0ba6d7c7253aea14b9609))
+
 ## [1.11.6](https://github.com/amirkabiri/chvm/compare/v1.11.5...v1.11.6) (2026-12-07)
 
 ### 🐛 Bug Fixes
