@@ -303,6 +303,65 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     expect(help).not.toContain('Skip cache and download fresh');
   });
 
+  it.each(['headers', 'body'])(
+    'leaves no install or held lock when snapshot metadata times out in %s',
+    phase => {
+      const original = '{  "older": {"revision":"1048383"} }';
+      writeFileSync(registry, original);
+      const preload = join(temp, 'metadata-deadline.cjs');
+      writeFileSync(preload, `
+        const assert = require('node:assert/strict');
+        const { appendFileSync } = require('node:fs');
+        const realFetch = globalThis.fetch;
+        const deadline = new AbortController();
+        AbortSignal.timeout = ms => {
+          assert.equal(ms, 30_000);
+          return deadline.signal;
+        };
+        if (${!nativeInstall}) {
+          Object.defineProperty(process, 'platform', { value: 'darwin' });
+          Object.defineProperty(process, 'arch', { value: 'arm64' });
+        }
+        globalThis.fetch = async (input, options) => {
+          const url = new URL(input);
+          appendFileSync(${JSON.stringify(requests)}, url.origin + url.pathname + '\\n');
+          assert.equal(url.origin + url.pathname, ${JSON.stringify(metadataEndpoint)});
+          assert.equal(url.searchParams.get('prefix'), ${JSON.stringify(
+            (windows ? 'Win_x64' : 'Mac_Arm') + '/' + revision + '/'
+          )});
+          assert.equal(options.signal, deadline.signal);
+          const expire = () => deadline.abort(new DOMException('fixture deadline', 'TimeoutError'));
+          const server = require('node:http').createServer((_request, response) => {
+            if (${JSON.stringify(phase)} === 'headers') expire();
+            else {
+              response.writeHead(200, {'Content-Type': 'application/json'});
+              response.write('{"items":[');
+            }
+          });
+          await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+          server.unref();
+          try {
+            const response = await realFetch('http://127.0.0.1:' + server.address().port, options);
+            assert.equal(${JSON.stringify(phase)}, 'body');
+            setImmediate(expire);
+            return response;
+          } finally {
+            server.close();
+          }
+        };
+      `);
+      const result = runWithPreload(preload, installArgs(version, { quiet: true }));
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('Chromium snapshot metadata request timed out after 30 seconds.');
+      expect(result.stderr).not.toContain('fixture deadline');
+      expect(readFileSync(registry, 'utf8')).toBe(original);
+      expect(readFileSync(requests, 'utf8').trim().split(/\r?\n/)).toEqual([metadataEndpoint]);
+      expect(readdirSync(join(home, 'installs'))).toEqual([]);
+      expect(readdirSync(join(home, 'tmp'))).toEqual([]);
+      expect(existsSync(join(home, 'chvm.lock.lock'))).toBe(false);
+    }
+  );
+
   (nativeInstall ? it : it.skip).each([version, revision])(
     'reuses direct managed cache %s by default but refuses replacement with --no-cache',
     key => {
