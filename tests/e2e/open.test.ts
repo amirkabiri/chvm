@@ -72,12 +72,25 @@ describe('chvm open (bundled CLI, offline)', () => {
       [version]: { path: join(home, 'installs', version), revision: String(newRevision) },
     });
     const preload = join(home, 'change-second-receipt-read.cjs');
+    const readTrace = join(home, 'registry-read-count.txt');
     writeFileSync(preload, [
       "const fs = require('node:fs/promises');",
+      "const local = require('node:fs');",
       "const child = require('node:child_process');",
-      "const previous = fs.readFile; let reads = 0;",
-      "fs.readFile = (filename, ...args) => filename === " + JSON.stringify(file) + " && ++reads === 2",
-      "  ? Promise.resolve(" + JSON.stringify(changed) + ") : previous(filename, ...args);",
+      "const previous = fs.open; let reads = 0;",
+      "fs.open = async (filename, ...args) => {",
+      "  const descriptor = await previous(filename, ...args);",
+      "  if (filename !== " + JSON.stringify(file) + ") return descriptor;",
+      "  const close = descriptor.close.bind(descriptor);",
+      "  descriptor.close = async () => {",
+      "    await close();",
+      "    const read = ++reads;",
+      "    if (read === 1) local.writeFileSync(filename, " + JSON.stringify(changed) + ");",
+      "    if (read === 2) local.writeFileSync(filename, " + JSON.stringify(initial) + ");",
+      "    local.appendFileSync(" + JSON.stringify(readTrace) + ", String(read));",
+      "  };",
+      "  return descriptor;",
+      "};",
       "child.execFile = child.spawn = () => { throw new Error('unexpected launch'); };",
     ].join('\n'));
     const cli = fileURLToPath(new URL('../../dist/cli.cjs', import.meta.url));
@@ -96,6 +109,7 @@ describe('chvm open (bundled CLI, offline)', () => {
       : 'support only macOS Apple Silicon and Windows x64');
     expect(result.stdout).not.toContain('Opening Chromium');
     expect(existsSync(join(home, 'profiles', version))).toBe(false);
+    expect(readFileSync(readTrace, 'utf8')).toBe('12');
     expect(readFileSync(file, 'utf8')).toBe(initial);
   });
 
