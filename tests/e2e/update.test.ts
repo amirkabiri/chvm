@@ -231,6 +231,67 @@ Object.defineProperty(process, 'arch', {value:'${arch}'});
     expect(readdirSync(home).filter(name => name.startsWith('.manifest-'))).toEqual([]);
   });
 
+  it('rejects an oversized decoded catalog and retains its exact cache', () => {
+    const original = JSON.stringify([version], null, 1) + '\n';
+    writeFileSync(cache, original);
+    const result = runFixture(`async (_url, options) => {
+      const assert = require('node:assert/strict');
+      const payload = JSON.stringify(${JSON.stringify([updatedVersion])});
+      const decoded = payload.padEnd(4 * 1024 * 1024 + 1, ' ');
+      const body = require('node:zlib').gzipSync(decoded);
+      assert.ok(body.length < 10_000);
+      const server = require('node:http').createServer((_request, response) => {
+        response.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Content-Encoding': 'gzip',
+          'Content-Length': body.length,
+        });
+        response.end(body);
+      });
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+      server.unref();
+      try {
+        return await nativeFetch('http://127.0.0.1:' + server.address().port, options);
+      } finally {
+        server.close();
+      }
+    }`, ['update', '--force'], undefined, 'const nativeFetch = globalThis.fetch;');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Chromium catalog download exceeds 4 MiB');
+    expect(readFileSync(cache, 'utf8')).toBe(original);
+    expect(readdirSync(home).filter(name => name.startsWith('.manifest-'))).toEqual([]);
+  });
+
+  it('accepts the exact decoded byte limit and preserves UTF-8 split across chunks', () => {
+    const row = { ...updatedVersion, note: 'é' };
+    const result = runUpdate(`async () => {
+      const payload = Buffer.from(JSON.stringify(${JSON.stringify([row])}), 'utf8');
+      const bounds = 4 * 1024 * 1024;
+      const split = payload.indexOf(0xc3) + 1;
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(payload.subarray(0, split));
+          controller.enqueue(payload.subarray(split));
+          controller.enqueue(Buffer.alloc(bounds - payload.length, 32));
+          controller.close();
+        },
+      }));
+    }`, '--force');
+    expect(result.status).toBe(0);
+    expect(JSON.parse(readFileSync(cache, 'utf8'))).toEqual([row]);
+  });
+
+  it('does not echo invalid catalog response content in diagnostics', () => {
+    const result = runUpdate(
+      'async () => new Response("DO_NOT_ECHO_CATALOG_BODY")',
+      '--force'
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Invalid Chromium version manifest JSON.');
+    expect(result.stderr).not.toContain('DO_NOT_ECH');
+    expect(existsSync(cache)).toBe(false);
+  });
+
   const noFetch = 'async () => { throw new Error("unexpected fetch"); }';
   const sampleManifest = (name: string, data: unknown) => `async url => {
     if (String(url) !== 'https://raw.githubusercontent.com/amirkabiri/chvm/refs/heads/main/public/manifest/${name}.json') {

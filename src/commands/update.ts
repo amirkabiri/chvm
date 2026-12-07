@@ -14,6 +14,41 @@ import { join } from 'path';
 
 const MANIFEST_TTL_MS = 60 * 60 * 1000;
 const MANIFEST_TIMEOUT_SECONDS = 30;
+// All served catalogs are under 40 KiB. Allow room for substantially wider
+// coverage while bounding decoded data before JSON parsing.
+const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
+
+async function readManifestBody(body: Response['body']): Promise<unknown> {
+  const invalid = 'Invalid Chromium version manifest JSON.';
+  if (!body) throw new Error(invalid);
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const text: string[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      // Fetch supplies decoded bytes. Content-Length might describe gzip or
+      // be absent, so enforce the limit on the stream itself.
+      bytes += value.byteLength;
+      if (bytes > MAX_MANIFEST_BYTES) {
+        void reader.cancel().catch(() => {});
+        throw new Error('Chromium catalog download exceeds 4 MiB.');
+      }
+      text.push(decoder.decode(value, { stream: true }));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  text.push(decoder.decode());
+  try {
+    return JSON.parse(text.join(''));
+  } catch {
+    // Parser errors can echo the body of an invalid upstream response.
+    throw new Error(invalid);
+  }
+}
 
 // Validate the fields the CLI consumes without discarding upstream metadata.
 function isManifest(data: unknown): data is unknown[] {
@@ -82,7 +117,7 @@ async function fetchManifest(url: string, force: boolean | undefined): Promise<u
       await response.body?.cancel().catch(() => {});
       throw new Error(`HTTP ${response.status}`);
     }
-    const data: unknown = await response.json();
+    const data = await readManifestBody(response.body);
     signal.throwIfAborted();
     return data;
   } catch (error) {
