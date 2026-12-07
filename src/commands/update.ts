@@ -13,6 +13,7 @@ import { mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises
 import { join } from 'path';
 
 const MANIFEST_TTL_MS = 60 * 60 * 1000;
+const MANIFEST_TIMEOUT_SECONDS = 30;
 
 // Validate the fields the CLI consumes without discarding upstream metadata.
 function isManifest(data: unknown): data is unknown[] {
@@ -69,6 +70,29 @@ async function replaceManifest(
   }
 }
 
+async function fetchManifest(url: string, force: boolean | undefined): Promise<unknown> {
+  const signal = AbortSignal.timeout(MANIFEST_TIMEOUT_SECONDS * 1000);
+  try {
+    // One deadline covers redirects, response headers and the entire body.
+    const response = await fetchHttp(url, {
+      signal,
+      ...(force ? { headers: { 'Cache-Control': 'no-cache' } } : {}),
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const data: unknown = await response.json();
+    signal.throwIfAborted();
+    return data;
+  } catch (error) {
+    if (signal.aborted) {
+      throw new Error(`Chromium catalog download timed out after ${MANIFEST_TIMEOUT_SECONDS} seconds.`);
+    }
+    throw error;
+  }
+}
+
 export interface UpdateCommandOptions {
   force?: boolean;
 }
@@ -99,16 +123,10 @@ export async function updateCommand(
     const spinner = ora('Fetching available Chromium versions...').start();
 
     try {
-      const response = await fetchHttp(
+      const data = await fetchManifest(
         `https://raw.githubusercontent.com/amirkabiri/chvm/refs/heads/main/public/manifest/${manifestPlatform}.json`,
-        options.force ? { headers: { 'Cache-Control': 'no-cache' } } : undefined
+        options.force
       );
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      const data: unknown = await response.json();
       if (!isManifest(data))
         throw new Error('Invalid Chromium version manifest');
       if (requireNonEmpty && data.length === 0)
