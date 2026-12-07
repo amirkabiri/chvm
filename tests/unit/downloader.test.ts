@@ -192,7 +192,7 @@ describe(`downloader with guarded fetch and local fixtures (${host})`, () => {
     const script = `
       import assert from 'node:assert/strict';
       import { join } from 'node:path';
-      import { downloadWithProgress } from ${JSON.stringify(new URL('../../src/lib/downloader.ts', import.meta.url).href)};
+      import { downloadSnapshotArchive, downloadWithProgress } from ${JSON.stringify(new URL('../../src/lib/downloader.ts', import.meta.url).href)};
       const home = ${JSON.stringify(home)};
       const outputPath = ${JSON.stringify(outputPath)};
       const assetUrl = ${JSON.stringify(assetUrl)};
@@ -279,6 +279,68 @@ describe(`downloader with guarded fetch and local fixtures (${host})`, () => {
       ]);
     }
   );
+
+  it('cancels an archive request waiting for headers without touching an existing file', async () => {
+    await writeFile(outputPath, marker);
+    const deadline = new AbortController();
+    jest.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
+      expect(ms).toBe(1_800_000);
+      return deadline.signal;
+    });
+    fetchMock.mockImplementationOnce((_input, options) => {
+      return new Promise((_resolve, reject) => {
+        expect(options?.signal).toBe(deadline.signal);
+        deadline.signal.addEventListener('abort', () => reject(deadline.signal.reason), { once: true });
+        deadline.abort(new DOMException('private fixture reason', 'TimeoutError'));
+      });
+    });
+
+    await expect(downloadSnapshotArchive(snapshot, outputPath))
+      .rejects.toThrow('Chromium snapshot archive download timed out after 30 minutes.');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await readFile(outputPath)).toEqual(marker);
+  });
+
+  it('uses one archive deadline across redirects and a body stalled after progress', () => {
+    runChildFixture(`
+      import { createServer } from 'node:http';
+      const deadline = new AbortController();
+      AbortSignal.timeout = ms => {
+        assert.equal(ms, 1_800_000);
+        return deadline.signal;
+      };
+      const originalFetch = globalThis.fetch;
+      const seen = [];
+      const server = createServer((request, response) => {
+        if (request.url === '/first') {
+          response.writeHead(302, { Location: '/stalled' }).end();
+        } else if (request.url === '/stalled') {
+          response.writeHead(200, { 'Content-Length': '9' });
+          response.write('123');
+        } else response.writeHead(404).end();
+      });
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+      const origin = 'http://127.0.0.1:' + server.address().port;
+      globalThis.fetch = (input, options) => {
+        assert.equal(new URL(input).origin, origin);
+        assert.equal(options.signal, deadline.signal);
+        seen.push(new URL(input).pathname);
+        return originalFetch(input, options);
+      };
+      try {
+        await assert.rejects(downloadSnapshotArchive({
+          name: 'fixture.zip', mediaLink: origin + '/first', size: 9,
+        }, outputPath, progress => {
+          assert.equal(progress.downloaded, 3);
+          deadline.abort(new DOMException('private fixture reason', 'TimeoutError'));
+        }), { message: 'Chromium snapshot archive download timed out after 30 minutes.' });
+        assert.deepEqual(seen, ['/first', '/stalled']);
+      } finally {
+        server.closeAllConnections();
+        await new Promise(resolve => server.close(resolve));
+      }
+    `);
+  });
 
   it('checks actual length when the metadata omits CRC32C', async () => {
     const lengthOnly: SnapshotArchive = { name: macObject, mediaLink: macMediaLink, size: 9 };

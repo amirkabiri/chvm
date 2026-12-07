@@ -106,6 +106,7 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
       cleanup?: boolean;
       receipt?: 'partial-write' | 'rename' | 'ambiguous-input';
       downloadSink?: boolean;
+      archiveDeadline?: boolean;
       missingExactArchive?: boolean;
       checksumMismatch?: boolean;
       checksumUnavailable?: boolean;
@@ -142,6 +143,12 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
       const { basename, dirname, join } = require('node:path');
       const failures = ${JSON.stringify(failures)};
       const receiptAttempts = ${JSON.stringify(join(temp, 'receipt-attempt.txt'))};
+      let archiveDeadline;
+      if (failures.archiveDeadline) {
+        const timeout = AbortSignal.timeout.bind(AbortSignal);
+        archiveDeadline = new AbortController();
+        AbortSignal.timeout = ms => ms === 1_800_000 ? archiveDeadline.signal : timeout(ms);
+      }
       if (failures.checksumMismatch) {
         const extractAttempt = ${JSON.stringify(join(temp, 'checksum-extraction-attempt.txt'))};
         const mkdtemp = fs.mkdtemp;
@@ -210,7 +217,7 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
           return handle;
         };
       }
-      globalThis.fetch = async input => {
+      globalThis.fetch = async (input, options) => {
         const url = new URL(input);
         appendFileSync(${JSON.stringify(requests)}, url.origin + url.pathname + '\\n');
         if (url.origin + url.pathname === metadata &&
@@ -220,6 +227,19 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
         if (url.href === download) {
           const bytes = readFileSync(${JSON.stringify(archive)});
           let body = bytes;
+          if (archiveDeadline) {
+            require('node:assert/strict').equal(options.signal, archiveDeadline.signal);
+            let timer;
+            body = new ReadableStream({
+              start(controller) {
+                controller.enqueue(bytes.subarray(0, 3));
+                timer = setImmediate(() => archiveDeadline.abort(
+                  new DOMException('private fixture reason', 'TimeoutError')
+                ));
+              },
+              cancel() { clearImmediate(timer); },
+            });
+          }
           if (sinkClosed) {
             let canceled = false;
             let guard;
@@ -629,6 +649,34 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     expect(existsSync(registry)).toBe(false);
     expect(readdirSync(join(home, 'tmp'))).toEqual([]);
     expect(readdirSync(join(home, 'installs'))).toEqual([]);
+  });
+
+  (nativeInstall ? it : it.skip)('keeps existing receipts and can retry after an archive deadline', () => {
+    const priorKey = '108.0.5359.0';
+    const priorBundle = join(home, 'installs', mac ? priorKey + '.app' : priorKey);
+    const priorExecutable = join(priorBundle, ...executableParts);
+    mkdirSync(dirname(priorExecutable), { recursive: true });
+    writeFileSync(priorExecutable, marker, { mode: 0o755 });
+    const prior = { revision: '1048383', path: priorBundle };
+    const original = JSON.stringify({ [priorKey]: prior }, null, 2);
+    writeFileSync(registry, original);
+    const result = runInstall('valid', { archiveDeadline: true });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Chromium snapshot archive download timed out after 30 minutes.');
+    expect(result.stderr).not.toContain('private fixture reason');
+    expect(readFileSync(registry, 'utf8')).toBe(original);
+    expect(readdirSync(join(home, 'tmp'))).toEqual([]);
+    expect(readdirSync(join(home, 'installs'))).toEqual([basename(priorBundle)]);
+    expect(readFileSync(priorExecutable, 'utf8')).toBe(marker);
+    expect(existsSync(join(home, 'chvm.lock.lock'))).toBe(false);
+
+    const retried = runInstall('valid');
+    expect(retried.status).toBe(0);
+    expect(readFileSync(join(finalPath, ...executableParts), 'utf8')).toBe(marker);
+    expect(JSON.parse(readFileSync(registry, 'utf8'))).toMatchObject({
+      [priorKey]: prior,
+      [version]: { revision, path: finalPath },
+    });
   });
 
   (nativeInstall ? it : it.skip)('rejects a same-length CRC32C mismatch before extraction and can retry', () => {
