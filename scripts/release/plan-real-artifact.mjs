@@ -156,18 +156,29 @@ try {
     assert.throws(() => acceptPreparedCandidate({
       ...candidate, tarball: changedBytes,
     }), /archive integrity mismatch/);
-    appendFileSync(join(stagedAssets, 'README.md'), '\\nchanged');
-    const changedReadme = join(scratch, 'changed-readme.tgz');
-    const repack = spawnSync('tar', ['-czf', changedReadme, '-C', join(scratch, 'staged-assets'),
-      'package/README.md', 'package/CHANGELOG.md', 'package/package.json', 'package/dist/cli.cjs'],
-    { env, timeout: 15_000, encoding: 'utf8' });
-    assert.equal(repack.status, 0, repack.stderr);
-    const changedReadmeIntegrity = await integrityFor(changedReadme);
-    assert.throws(() => acceptPreparedCandidate({
-      ...candidate, tarball: changedReadme, expectedIntegrity: changedReadmeIntegrity,
-      descriptor: { ...descriptor, integrity: changedReadmeIntegrity },
-    }), /README.md in archive does not match/);
-    console.log('Pre-tag rehearsal accepted the prepared archive and rejected stale descriptors, changed notes, changed bytes and a different packaged README.');
+    const license = join(stagedAssets, 'LICENSE');
+    copyFileSync(join(work, 'LICENSE'), license);
+    async function expectRejectedArchive(name, members, expectedError) {
+      const tarball = join(scratch, name + '.tgz');
+      const result = spawnSync('tar', ['-czf', tarball, '-C', join(scratch, 'staged-assets'),
+        ...members.map(member => 'package/' + member)],
+      { env, timeout: 15_000, encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      const integrity = await integrityFor(tarball);
+      assert.throws(() => acceptPreparedCandidate({
+        ...candidate, tarball, expectedIntegrity: integrity,
+        descriptor: { ...descriptor, integrity },
+      }), expectedError);
+    }
+    const ordinaryMembers = ['README.md', 'CHANGELOG.md', 'package.json', 'dist/cli.cjs'];
+    await expectRejectedArchive('missing-license', ordinaryMembers, /Missing package member: LICENSE/);
+    const allMembers = [...ordinaryMembers, 'LICENSE'];
+    appendFileSync(license, '\nchanged');
+    await expectRejectedArchive('changed-license', allMembers, /LICENSE in archive does not match/);
+    copyFileSync(join(work, 'LICENSE'), license);
+    appendFileSync(join(stagedAssets, 'README.md'), '\nchanged');
+    await expectRejectedArchive('changed-readme', allMembers, /README.md in archive does not match/);
+    console.log('Pre-tag rehearsal rejected stale descriptors, changed notes and bytes, missing or changed LICENSE, and a different packaged README.');
     const refs = captureReleaseFreshness(readReleaseRefs(work, mirror, localOnly), descriptor);
     writeFileSync(join(output, 'release-freshness.json'), JSON.stringify(refs, null, 2) + '\n');
     writeFileSync(join(output, 'descriptor.json'), JSON.stringify(descriptor, null, 2) + '\n');
