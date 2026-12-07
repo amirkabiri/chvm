@@ -1,3 +1,9 @@
+## [1.11.5](https://github.com/amirkabiri/chvm/compare/v1.11.4...v1.11.5) (2026-12-07)
+
+### 🐛 Bug Fixes
+
+* cap Chromium snapshot archive transfer time ([#191](https://github.com/amirkabiri/chvm/issues/191)) ([948c814](https://github.com/amirkabiri/chvm/commit/948c814cd00366a94f40a09deeab2abad8c84d0e))
+
 ## [1.11.4](https://github.com/amirkabiri/chvm/compare/v1.11.3...v1.11.4) (2026-12-07)
 
 ### 🐛 Bug Fixes
