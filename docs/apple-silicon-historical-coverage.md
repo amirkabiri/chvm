@@ -9,6 +9,8 @@ This is research, not a new supported range. The ordinary Mac ARM64 catalog stil
 
 These are exact Chromium **snapshot revisions**, not the similarly numbered Google Chrome stable releases. [Chromium's archive notes](https://www.chromium.org/getting-involved/download-chromium/#downloading-old-builds-of-chrome--chromium) explain the distinction. [Apple documents general-purpose Rosetta through macOS 27](https://developer.apple.com/news/?id=w5ngl9k2). That does not guarantee a build will start on a particular Mac.
 
+**Where the ARM archive starts.** In the project's [December 7, 2026 listing check](https://github.com/amirkabiri/chvm/issues/142#issuecomment-7481023049), the public `Mac_Arm/` prefix had no objects from the selected M50 revision `378085` up to, but excluding, `882387`. The extended query found `882387` as its first browser ZIP. [Chrome 87 shipped native Apple M1 support](https://chromereleases.googleblog.com/2020/11/stable-channel-update-for-desktop_17.html), but that was a Google Chrome release, not evidence of an M87 Chromium snapshot in this archive.
+
 ## Native coverage test ladder
 
 The four entries below already exist in the ordinary ARM catalog. An archive-only check read the exact bundle plist and the main executable and framework headers. Each header declares ARM64 and a macOS 11.0 minimum. The plists declare older minimums, which do not describe the ARM64 binary's target. These are declarations, not evidence that any of the four launches on macOS 11 or later.
@@ -42,6 +44,8 @@ Keep the result tied to the exact host and guest OS builds, archive hash/revisio
 ## Check translation before an Intel browser trial
 
 The [inert probe](../scripts/probe-mac-translation.c) reports the architecture it was compiled for and uses [Apple's in-process translation check](https://developer.apple.com/documentation/apple-silicon/about-the-rosetta-translation-environment). The hosted job only attempts its x86_64 control when an existing Rosetta installation receipt is found. It never installs Rosetta or starts Chromium. A hosted result is evidence about that tiny process on that host; repeat the inert control in the exact offline guest before attempting the Intel browser there.
+
+[Apple says macOS 28 limits Rosetta to certain older games](https://support.apple.com/en-ae/102527). Don't present the Intel path as an option on macOS 28 without separate evidence. [Apple's Intel translation for ARM Linux guests](https://developer.apple.com/documentation/virtualization/running-intel-binaries-in-linux-vms) concerns Linux binaries, not these macOS bundles. An older macOS guest on a newer host is a separate, unverified combination.
 
 ## Local fixture (does not launch a browser)
 
