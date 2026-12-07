@@ -132,15 +132,42 @@ async function validateElf(path: string): Promise<void> {
   }
 }
 
+// Corroborate the shipped application metadata, not the live browser version.
+function matchesApplicationMetadata(metadata: string, pin: FirefoxPin): boolean {
+  const pending = new Map([
+    ['name', 'Name=Firefox'],
+    ['version', 'Version=' + pin.appVersion],
+    ['buildid', 'BuildID=' + pin.buildId],
+  ]);
+  let seenApp = false;
+  let inApp = false;
+  for (const raw of metadata.split(/\r\n|\n|\r/)) {
+    const line = raw.trim();
+    if (line.startsWith('[')) {
+      inApp = /^\[\s*App\s*\]/i.test(line);
+      if (inApp) {
+        if (seenApp || line !== '[App]') return false;
+        seenApp = true;
+      }
+      continue;
+    }
+    if (!inApp) continue;
+    const key = /^(Name|Version|BuildID)\s*=/i.exec(line)?.[1]?.toLowerCase();
+    if (key === undefined) continue;
+    if (pending.get(key) !== line) return false;
+    pending.delete(key);
+  }
+  return seenApp && pending.size === 0;
+}
+
 async function executableIn(installation: string, pin: FirefoxPin): Promise<string> {
   const directory = await plainDir(join(installation, archiveRoot));
   await plainDir(join(directory, 'browser'));
   for (const item of requiredFiles) await regularFile(join(directory, item));
   const metadataPath = join(directory, 'application.ini');
   await regularFile(metadataPath, 16_384);
-  const metadata = (await readFile(metadataPath, 'utf8')).split(/\r?\n/);
-  if (!metadata.includes('Name=Firefox') || !metadata.includes('Version=' + pin.appVersion) ||
-      !metadata.includes('BuildID=' + pin.buildId)) {
+  const metadata = await readFile(metadataPath, 'utf8');
+  if (!matchesApplicationMetadata(metadata, pin)) {
     throw new Error('The Mozilla Firefox installation does not match the pinned application build.');
   }
   const binary = join(directory, 'firefox');
