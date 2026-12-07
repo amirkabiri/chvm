@@ -1,3 +1,9 @@
+## [1.11.4](https://github.com/amirkabiri/chvm/compare/v1.11.3...v1.11.4) (2026-12-07)
+
+### 🐛 Bug Fixes
+
+* limit Chromium snapshot metadata wait ([#184](https://github.com/amirkabiri/chvm/issues/184)) ([b8f9327](https://github.com/amirkabiri/chvm/commit/b8f93277b25c6ee9fc0499d3b48a03c30a5fec5f))
+
 ## [1.11.3](https://github.com/amirkabiri/chvm/compare/v1.11.2...v1.11.3) (2026-12-07)
 
 ### 🐛 Bug Fixes
