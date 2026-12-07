@@ -14,6 +14,7 @@ const browserArchiveByPlatform = {
   Win_x64: 'chrome-win.zip',
 } as const;
 type SnapshotPlatform = keyof typeof browserArchiveByPlatform;
+const SNAPSHOT_METADATA_TIMEOUT_SECONDS = 30;
 
 export interface SnapshotArchive {
   name: string;
@@ -158,22 +159,34 @@ export async function fetchRevisionArchive(
     'items(kind,mediaLink,metadata,name,size,crc32c,contentEncoding,updated),kind,prefixes,nextPageToken'
   );
 
-  const response = await fetchHttp(url.toString());
-
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    throw new Error(
-      `Failed to fetch metadata for revision ${revision}: HTTP ${response.status}`
-    );
-  }
-
-  let payload: unknown;
+  // Install holds its lock during this lookup. Bound headers and body
+  // together without imposing the same limit on the larger archive transfer.
+  const signal = AbortSignal.timeout(SNAPSHOT_METADATA_TIMEOUT_SECONDS * 1000);
   try {
-    payload = await response.json();
-  } catch {
-    throw new Error('Invalid Chromium snapshot metadata JSON.');
+    const response = await fetchHttp(url.toString(), { signal });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error(
+        `Failed to fetch metadata for revision ${revision}: HTTP ${response.status}`
+      );
+    }
+
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new Error('Invalid Chromium snapshot metadata JSON.');
+    }
+    signal.throwIfAborted();
+    return decodeSnapshotArchive(payload, platformPrefix, revision);
+  } catch (error) {
+    if (signal.aborted) {
+      throw new Error(
+        `Chromium snapshot metadata request timed out after ${SNAPSHOT_METADATA_TIMEOUT_SECONDS} seconds.`
+      );
+    }
+    throw error;
   }
-  return decodeSnapshotArchive(payload, platformPrefix, revision);
 }
 
 export async function downloadWithProgress(
