@@ -1,0 +1,22 @@
+name: Firefox macOS static artifact check
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/firefox-mac-artifact.yml'
+      - 'scripts/check-firefox-mac-artifact.py'
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and inspect the pinned Firefox ESR disk image without launch
+        run: python3 scripts/check-firefox-mac-artifact.py
