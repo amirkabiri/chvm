@@ -22,7 +22,7 @@ npx --yes chvm@1.11.4 which 1465706
 
 ## License
 
-MIT
+[MIT](LICENSE)
 
 <details>
 <summary>Bundled Undici license notice</summary>
