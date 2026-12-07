@@ -22,19 +22,29 @@ BROWSER_SHA = "f251ed3d7feb9b6d66e8fd4993c7dc143ff393e01d5968e4b3ec7409edd335df"
 
 SIGNATURE_COMMAND = r"""
 $ErrorActionPreference = 'Stop'
-$result = Get-AuthenticodeSignature -LiteralPath $env:CHVM_STATIC_SIGNATURE_FILE
-$status = [string] $result.Status
-if ($status -ne 'Valid') {
-  if ($status -notmatch '^[A-Za-z]+$') { $status = 'Unknown' }
-  [Console]::WriteLine("NOT_VALID:" + $status)
+$ProgressPreference = 'SilentlyContinue'
+$phase = 'CMDLET'
+try {
+  $result = Get-AuthenticodeSignature -LiteralPath $env:CHVM_STATIC_SIGNATURE_FILE
+  $status = [string] $result.Status
+  if ($status -ne 'Valid') {
+    if ($status -notmatch '^[A-Za-z]+$') { $status = 'Unknown' }
+    Write-Output ('CHVM_SIG:NOT_VALID:' + $status)
+    exit 1
+  }
+  $phase = 'SIGNER'
+  if ($result.SignatureType -ne 'Authenticode' -or -not $result.SignerCertificate -or
+      $result.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Mozilla Corporation') {
+    Write-Output 'CHVM_SIG:UNEXPECTED_SIGNER_OR_TYPE'
+    exit 1
+  }
+  Write-Output 'CHVM_SIG:VALID_MOZILLA_AUTHENTICODE'
+} catch {
+  $kind = [string] $_.CategoryInfo.Category
+  if ($kind -notmatch '^[A-Za-z]+$') { $kind = 'Unknown' }
+  Write-Output ('CHVM_SIG:EXCEPTION:' + $phase + ':' + $kind)
   exit 1
 }
-if ($result.SignatureType -ne 'Authenticode' -or -not $result.SignerCertificate -or
-    $result.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Mozilla Corporation') {
-  [Console]::WriteLine('UNEXPECTED_SIGNER_OR_TYPE')
-  exit 1
-}
-[Console]::WriteLine('VALID_MOZILLA_AUTHENTICODE')
 """
 
 
@@ -85,21 +95,42 @@ def bounded_member(tar, payload):
             timer.join()
 
 
+def signature_status(output, error, exit_code):
+    # Windows PowerShell may emit auxiliary text or records. Consume only the
+    # structured marker; don't copy arbitrary subprocess output into CI logs.
+    lines = output[:8192].decode("ascii", errors="replace").splitlines()
+    tokens = [line.removeprefix("CHVM_SIG:") for line in lines if line.startswith("CHVM_SIG:")]
+    if len(tokens) == 1:
+        token = tokens[0]
+        if token == "VALID_MOZILLA_AUTHENTICODE" and exit_code == 0:
+            return True, token
+        if token in {
+            "NOT_VALID:NotSigned", "NOT_VALID:HashMismatch", "NOT_VALID:NotTrusted",
+            "NOT_VALID:UnknownError", "NOT_VALID:NotSupportedFileFormat",
+            "NOT_VALID:Incompatible", "NOT_VALID:Unknown", "UNEXPECTED_SIGNER_OR_TYPE",
+        }:
+            return False, token
+        parts = token.split(":")
+        if len(parts) == 3 and parts[0] == "EXCEPTION" and parts[1] in {"CMDLET", "SIGNER"}:
+            kind = parts[2] if parts[2] in {
+                "AuthenticationError", "InvalidArgument", "InvalidOperation", "InvalidData",
+                "ObjectNotFound", "PermissionDenied", "ResourceUnavailable", "SecurityError",
+                "NotImplemented", "NotSpecified", "OpenError", "MetadataError", "SyntaxError",
+            } else "Unknown"
+            return False, f"{parts[1]} exception ({kind})"
+    return False, f"unclassified (exit {exit_code}, {len(output)} stdout bytes, {len(error)} stderr bytes)"
+
+
 def signed(shell, path, label):
     env = {**os.environ, "CHVM_STATIC_SIGNATURE_FILE": str(path)}
     command = base64.b64encode(SIGNATURE_COMMAND.encode("utf-16-le")).decode("ascii")
     result = subprocess.run(
-        [str(shell), "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", command],
+        [str(shell), "-NoLogo", "-NoProfile", "-NonInteractive",
+         "-OutputFormat", "Text", "-EncodedCommand", command],
         stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=60, check=False,
     )
-    status = result.stdout.decode("ascii", errors="replace").strip()
-    need(result.returncode == 0 and status == "VALID_MOZILLA_AUTHENTICODE",
-         f"{label} Authenticode verification failed: " + (
-             status if status in {
-                 "NOT_VALID:NotSigned", "NOT_VALID:HashMismatch", "NOT_VALID:NotTrusted",
-                 "NOT_VALID:UnknownError", "NOT_VALID:NotSupportedFileFormat",
-                 "NOT_VALID:Incompatible", "UNEXPECTED_SIGNER_OR_TYPE",
-             } else "unclassified"))
+    ok, status = signature_status(result.stdout, result.stderr, result.returncode)
+    need(ok, f"{label} Authenticode verification failed: {status}")
     return status
 
 
