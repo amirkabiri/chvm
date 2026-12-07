@@ -50,6 +50,36 @@ def image_devices(info, image, mount):
     return roots[0], bool(mounts)
 
 
+def verify_signature(app):
+    # Keep verification identical; classify only fixed messages from stderr.
+    # Paths and arbitrary subprocess diagnostics do not belong in public CI logs.
+    result = subprocess.run(
+        ["/usr/bin/codesign", "--verify", "--strict", "--deep",
+         "--test-requirement", "anchor apple generic", str(app)],
+        check=False, timeout=60, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    if result.returncode != 0:
+        diagnostic = result.stderr[:8192].decode("utf-8", errors="replace").lower()
+        markers = {
+            "option-or-usage": ("unrecognized option", "illegal option", "usage:"),
+            "requirement": ("test-requirement:", "failed to satisfy code requirement"),
+            "resource-seal": ("sealed resource", "resource envelope", "unsealed content",
+                              "invalid resource", "no resources"),
+            "nested-code": ("in subcomponent:",),
+            "not-signed": ("not signed at all", "no signature"),
+            "signature-invalid": ("code or signature modified", "invalid signature",
+                                  "invalid or unsupported format", "bundle format"),
+            "trust": ("certificate", "trust", "cssmerr_", "errsec"),
+            "filesystem": ("permission denied", "operation not permitted",
+                           "no such file", "read-only file system"),
+        }
+        kinds = [kind for kind, phrases in markers.items()
+                 if any(phrase in diagnostic for phrase in phrases)]
+        label = ", ".join(kinds) or "unclassified"
+        raise ValueError(f"Strict static codesign verification failed ({result.returncode}): {label}.")
+
+
 def inspect(mount):
     flag = getattr(os, "ST_RDONLY", None)
     need(flag is not None and os.statvfs(mount).f_flag & flag,
@@ -75,8 +105,7 @@ def inspect(mount):
              "Expected a native Apple Silicon slice in the verified bundle.")
         slices[name] = observed
 
-    run("/usr/bin/codesign", "--verify", "--strict", "--deep",
-        "--test-requirement", "anchor apple generic", app, timeout=60)
+    verify_signature(app)
     details = run("/usr/bin/codesign", "-d", "--verbose=4", app)[1].decode("utf-8")
     team = re.findall(r"(?m)^TeamIdentifier=([A-Z0-9]{10})$", details)
     need(len(team) == 1, "Expected a signed app team identifier.")
