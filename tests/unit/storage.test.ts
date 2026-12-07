@@ -133,8 +133,8 @@ describe('Unit: storage module', () => {
       fs.writeFileSync(availablePath, bytes);
       const { readAvailableVersions } = await import('../../src/lib/storage.js');
       const error = Object.assign(new Error('simulated cache read failure'), { code: 'EACCES' });
-      const original = promises.readFile;
-      jest.spyOn(promises, 'readFile').mockImplementation((...args) =>
+      const original = promises.open;
+      jest.spyOn(promises, 'open').mockImplementation((...args) =>
         args[0] === availablePath ? Promise.reject(error) : original(...args)
       );
 

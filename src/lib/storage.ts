@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'os';
 import { join, basename } from 'path';
 import fs from 'fs/promises';
+import { CachedChromiumCatalogTooLarge, readCachedChromiumCatalog } from './cached-chromium-catalog.js';
 import { catalogPath, getManifestTarget, includesScopedCatalog } from './chromium-catalog-target.js';
 
 // The ordinary on-disk cache may predate the current upstream manifest.
@@ -73,9 +74,12 @@ function isMissingFile(error: unknown): boolean {
 
 async function readCatalogFile(path: string): Promise<string | undefined> {
   try {
-    return await fs.readFile(path, 'utf8');
+    return await readCachedChromiumCatalog(path);
   } catch (error) {
     if (isMissingFile(error)) return undefined;
+    if (error instanceof CachedChromiumCatalogTooLarge) {
+      throw new Error(`Cached Chromium catalog (${basename(path)}) exceeds 8 MiB. Run "chvm update --force" to refresh it.`);
+    }
     throw new Error(`Cannot read the cached Chromium catalog (${basename(path)}). Check permissions and run "chvm update --force".`, { cause: error });
   }
 }

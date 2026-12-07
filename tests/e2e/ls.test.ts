@@ -245,6 +245,24 @@ describe('chvm ls (bundled CLI)', () => {
     expect(readFileSync(cache, 'utf8')).toBe(bytes);
   });
 
+  it('accepts a legacy catalog of exactly 8 MiB and refuses one more byte', () => {
+    const cache = join(home, 'available.json');
+    const data = JSON.stringify([version]);
+    const atLimit = data + ' '.repeat(8 * 1024 * 1024 - Buffer.byteLength(data));
+    writeFileSync(cache, atLimit);
+    const accepted = runBuiltCli(['ls', '--json'], home);
+    expect(accepted.status).toBe(0);
+    expect(JSON.parse(accepted.stdout).available).toEqual([version]);
+
+    writeFileSync(cache, atLimit + ' ');
+    const rejected = runBuiltCli(['ls', '--json'], home);
+    expect(rejected.status).toBe(1);
+    expect(rejected.stdout).toBe('');
+    expect(rejected.stderr).toContain('Cached Chromium catalog (available.json) exceeds 8 MiB.');
+    expect(rejected.stderr).toContain('chvm update --force');
+    expect(readFileSync(cache, 'utf8')).toHaveLength(atLimit.length + 1);
+  });
+
   it('keeps reading intentionally empty and legacy revision-only catalogs', () => {
     const cache = join(home, 'available.json');
     const legacy = { version: '', chromium_main_branch_position: 882387 };
