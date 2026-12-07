@@ -81,13 +81,14 @@ export async function findInstalledExecutable(
     selector.kind === 'catalog-version' ? label === selector.value :
       isRecord(record) && record.revision === selector.value
   );
-  if (matches.length === 0) {
+  const [match] = matches;
+  if (!match) {
     throw new Error('No installed Chromium snapshot matches the requested selector.');
   }
   if (matches.length > 1) {
     throw new Error('Multiple installations record this revision. Select an exact catalog version instead.');
   }
-  const [[versionLabel, rawReceipt]] = matches;
+  const [versionLabel, rawReceipt] = match;
   const receipt = parseLocatorReceipt(versionLabel, rawReceipt);
   const { executablePath } = await locateSnapshotDirectory(receipt, home);
   return {

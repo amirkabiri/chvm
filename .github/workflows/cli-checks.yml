@@ -30,6 +30,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Type-check production code
         run: pnpm exec tsc --noEmit --noUnusedLocals --noUnusedParameters
+      - name: Type-check Chromium locator with stricter indexed and optional types
+        run: pnpm exec tsc -p tsconfig.chromium-locator.json
       - name: Type-check tests
         run: pnpm exec tsc -p tsconfig.test.json --noEmit
       - run: pnpm build
