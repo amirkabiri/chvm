@@ -156,14 +156,54 @@ describe('Unit: storage module', () => {
 
     it.each(['EACCES', 'EIO'] as const)('does not mistake a %s registry read failure for an absent file', async code => {
       const installedPath = join(testChvmDir, 'installed.json');
-      const original = promises.readFile;
+      const original = promises.open;
       const error = Object.assign(new Error('simulated registry read failure'), { code });
       const { readInstalledRegistry } = await import('../../src/lib/storage.js');
-      jest.spyOn(promises, 'readFile').mockImplementation((...args) =>
+      jest.spyOn(promises, 'open').mockImplementation((...args) =>
         args[0] === installedPath ? Promise.reject(error) : original(...args)
       );
 
       await expect(readInstalledRegistry(testChvmDir)).rejects.toBe(error);
+    });
+
+    it('accepts the exact byte limit and rejects an extra byte without decoding or writing', async () => {
+      const { MAX_CHROMIUM_REGISTRY_BYTES, ChromiumRegistryTooLarge } =
+        await import('../../src/lib/installed-registry-encoding.js');
+      const { readInstalledRegistry } = await import('../../src/lib/storage.js');
+      const path = join(testChvmDir, 'installed.json');
+      const source = '{}'.padEnd(MAX_CHROMIUM_REGISTRY_BYTES, ' ');
+      fs.writeFileSync(path, source, 'utf8');
+      await expect(readInstalledRegistry(testChvmDir)).resolves.toEqual({});
+      fs.appendFileSync(path, ' ');
+      const decode = jest.fn();
+      await expect(readInstalledRegistry(testChvmDir, decode)).rejects.toBeInstanceOf(ChromiumRegistryTooLarge);
+      expect(decode).not.toHaveBeenCalled();
+      expect(fs.readFileSync(path, 'utf8')).toBe(source + ' ');
+    });
+
+    it('stops at the byte limit if the regular registry grows after stat', async () => {
+      const { MAX_CHROMIUM_REGISTRY_BYTES, ChromiumRegistryTooLarge } =
+        await import('../../src/lib/installed-registry-encoding.js');
+      const { readInstalledRegistry } = await import('../../src/lib/storage.js');
+      const path = join(testChvmDir, 'installed.json');
+      const source = '{}'.padEnd(MAX_CHROMIUM_REGISTRY_BYTES, ' ');
+      fs.writeFileSync(path, source, 'utf8');
+      const file = await promises.open(path, 'r');
+      const originalStat = file.stat.bind(file);
+      jest.spyOn(file, 'stat').mockImplementationOnce(async () => {
+        const info = await originalStat();
+        fs.appendFileSync(path, ' ');
+        return info;
+      });
+      const close = jest.spyOn(file, 'close');
+      jest.spyOn(promises, 'open').mockResolvedValueOnce(file);
+      try {
+        await expect(readInstalledRegistry(testChvmDir)).rejects.toBeInstanceOf(ChromiumRegistryTooLarge);
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(fs.readFileSync(path, 'utf8')).toBe(source + ' ');
+      } finally {
+        if (close.mock.calls.length === 0) await file.close();
+      }
     });
 
     it('does not interpret a decoder error as a missing file', async () => {

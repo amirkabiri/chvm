@@ -7,7 +7,7 @@ import ora from 'ora';
 import fs from 'fs/promises';
 import { join } from 'path';
 import { Command } from 'commander';
-import { getChvmHome, removeInstalledVersion } from '../lib/storage.js';
+import { checkInstalledVersionRemoval, getChvmHome, removeInstalledVersion } from '../lib/storage.js';
 import { withLock } from '../lib/lock.js';
 import { planSnapshotUninstall, validateUninstallStateFile } from '../lib/uninstall-plan.js';
 
@@ -38,6 +38,8 @@ export async function uninstallCommand(
         throw new Error('Chromium installation selection changed. Retry with an exact selector.');
       }
 
+      await validateUninstallStateFile(join(home, 'installed.json'));
+      await checkInstalledVersionRemoval(home, plan.label);
       const spinner = ora(`Uninstalling ${plan.label}...`).start();
       for (const path of plan.paths) {
         await fs.rm(path, { recursive: true, force: true });

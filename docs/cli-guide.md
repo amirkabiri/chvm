@@ -134,6 +134,10 @@ Starting in chvm 1.10.5, an ordinary snapshot download must match its expected s
 
 If a download keeps failing, [report the revision, OS and architecture](https://github.com/amirkabiri/chvm/issues/new?template=browser-compatibility.yml), and include the short error message. Leave out proxy settings and private paths.
 
+### Oversized snapshot registry
+
+Ordinary Chromium snapshot commands accept up to 8 MiB of UTF-8 data in the chvm home's `installed.json`. chvm does not truncate or reset it. If a read or a planned registry change exceeds that limit, back up the file and restore or repair a verified registry before retrying. This limit does not apply to the separate Chrome for Testing or Firefox receipts.
+
 ### Ambiguous snapshot registry
 
 If Chromium snapshot `which` reports an ambiguous installed registry, it did not choose an executable or change your files. Back up `installed.json` in your chvm home, then check for duplicate record labels or duplicate/miscased `revision` and `path` fields in a record. These fields are case-sensitive. This check does not change other providers or migrate the registry.

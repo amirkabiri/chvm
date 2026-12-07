@@ -1,4 +1,5 @@
 import { Command } from 'commander';
+import { ChromiumRegistryTooLarge } from '../lib/installed-registry-encoding.js';
 import { findInstalledExecutable, snapshotProvider } from '../lib/installed-executable.js';
 import { chromeForTestingProvider, findChromeForTesting } from '../lib/chrome-for-testing.js';
 import { firefoxMozillaProvider, findFirefoxMozilla } from '../lib/firefox-mozilla.js';
@@ -34,7 +35,7 @@ export function registerWhichCommand(program: Command): void {
         const { AmbiguousChromiumRegistryError, decodeChromiumLocatorRegistry } =
           await import('../lib/chromium-locator-registry.js');
         const installed = await readInstalledRegistry(home, decodeChromiumLocatorRegistry).catch((error: unknown) => {
-          if (error instanceof AmbiguousChromiumRegistryError) throw error;
+          if (error instanceof AmbiguousChromiumRegistryError || error instanceof ChromiumRegistryTooLarge) throw error;
           throw new Error('Could not read the installed Chromium registry.');
         });
         const result = await findInstalledExecutable(version, installed, home);
