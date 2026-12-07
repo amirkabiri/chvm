@@ -32,6 +32,7 @@ function recordedRevision(receipt: unknown): string | undefined {
   if (!isRecord(receipt) || !Object.hasOwn(receipt, 'revision')) return;
   const { revision } = receipt;
   if (typeof revision === 'string' && /^[1-9]\d*$/.test(revision)) return revision;
+  return;
 }
 
 // Listing needs the registry envelope, not a claim that individual browsers

@@ -217,6 +217,7 @@ function snapshotResponseError(response: Response, size: number): Error | undefi
   if (length !== null && positiveDecimalSize(length) !== size) {
     return new Error('Chromium snapshot archive Content-Length did not match metadata.');
   }
+  return;
 }
 
 async function transferWithProgress(
