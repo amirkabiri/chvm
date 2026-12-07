@@ -64,13 +64,16 @@ export function acceptPreparedCandidate({ cwd, lastRelease, nextRelease, descrip
     assert.ok(!members.has(match[1]), 'Duplicate package member: ' + match[1]);
     members.add(match[1]);
   }
-  const assets = new Map();
-  for (const file of packageFiles) {
+  const readMember = file => {
     assert.ok(members.has(file), 'Missing package member: ' + file);
     const body = tarBuffer(bytes, ['-xOzf', '-', '--', 'package/' + file]);
     assert.ok(body.length > 0, 'Empty package member: ' + file);
-    assets.set(file, body);
-  }
+    return body;
+  };
+  const assets = new Map(packageFiles.map(file => [file, readMember(file)]));
+  // The license belongs in npm's tarball, not as a separate GitHub asset.
+  assert.ok(readMember('LICENSE').equals(readFileSync(join(cwd, 'LICENSE'))),
+    'LICENSE in archive does not match prepared contents');
   for (const [file, key] of [['package.json', 'packageHash'], ['CHANGELOG.md', 'changelogHash'], ['README.md', 'readmeHash']]) {
     assert.equal(sha256(assets.get(file)), prepared[key], file + ' in archive does not match prepared contents');
   }
