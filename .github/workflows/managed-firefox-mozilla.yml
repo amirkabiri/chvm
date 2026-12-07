@@ -24,22 +24,40 @@ jobs:
       github.repository == 'amirkabiri/chvm' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
-    name: Managed Firefox ${{ matrix.version }} via the packed CLI (Ubuntu 22.04 x64)
+    name: Managed Firefox ${{ matrix.version }} via the packed CLI (Ubuntu ${{ matrix.ubuntu }} x64)
     strategy:
       fail-fast: false
       matrix:
         include:
           - version: 140.0esr
+            ubuntu: '22.04'
+            gtk: libgtk-3-0
+            alsa: libasound2
             build-id: '20250617121454'
             sha256: '275b6a15b61553469d18cf5ec9d3571e2e82c1e661702a83a695f13b94d80543'
           - version: 153.8.0esr
+            ubuntu: '22.04'
+            gtk: libgtk-3-0
+            alsa: libasound2
+            build-id: '20261117185949'
+            sha256: 'a252c83e79b5520d452c6d49917c4ab3482ba9f35f856477b6c545efc5c493ac'
+          - version: 140.0esr
+            ubuntu: '24.04'
+            gtk: libgtk-3-0t64
+            alsa: libasound2t64
+            build-id: '20250617121454'
+            sha256: '275b6a15b61553469d18cf5ec9d3571e2e82c1e661702a83a695f13b94d80543'
+          - version: 153.8.0esr
+            ubuntu: '24.04'
+            gtk: libgtk-3-0t64
+            alsa: libasound2t64
             build-id: '20261117185949'
             sha256: 'a252c83e79b5520d452c6d49917c4ab3482ba9f35f856477b6c545efc5c493ac'
     env:
       FX_VERSION: ${{ matrix.version }}
       FX_BUILD_ID: ${{ matrix['build-id'] }}
       FX_SHA256: ${{ matrix.sha256 }}
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-${{ matrix.ubuntu }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -55,9 +73,18 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - name: Install runtime and test dependencies
+        env:
+          EXPECTED_UBUNTU: ${{ matrix.ubuntu }}
+          GTK_PKG: ${{ matrix.gtk }}
+          ALSA_PKG: ${{ matrix.alsa }}
         run: |
+          set -euo pipefail
+          . /etc/os-release
+          test "$ID" = ubuntu
+          test "$VERSION_ID" = "$EXPECTED_UBUNTU"
+          printf 'Ubuntu %s image=%s kernel=%s\n' "$VERSION_ID" "${ImageVersion:-unreported}" "$(uname -r)"
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libgtk-3-0 libdbus-glib-1-2 libasound2 python3-pil xz-utils
+          sudo apt-get install --yes --no-install-recommends "$GTK_PKG" libdbus-glib-1-2 "$ALSA_PKG" python3-pil xz-utils
       - name: Pack, install, and locate the verified Mozilla build
         shell: bash
         run: |
