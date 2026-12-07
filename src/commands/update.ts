@@ -9,7 +9,8 @@ import { getChvmHome, ensureChvmDir } from '../lib/storage.js';
 import { fetchHttp } from '../lib/http-transport.js';
 import { getPlatformInfo } from '../lib/platform-check.js';
 import { catalogPath, getManifestTarget } from '../lib/chromium-catalog-target.js';
-import { mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { CachedChromiumCatalogTooLarge, MAX_CACHED_CHROMIUM_CATALOG_BYTES, readCachedChromiumCatalog } from '../lib/cached-chromium-catalog.js';
+import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'path';
 
 const MANIFEST_TTL_MS = 60 * 60 * 1000;
@@ -76,11 +77,9 @@ async function freshManifestLength(
   requireNonEmpty: boolean
 ): Promise<number | undefined> {
   try {
-    const file = await stat(path);
-    const ageMs = Date.now() - file.mtimeMs;
-    if (!file.isFile() || ageMs < 0 || ageMs >= MANIFEST_TTL_MS) return;
-
-    const data: unknown = JSON.parse(await readFile(path, 'utf8'));
+    const content = await readCachedChromiumCatalog(path, MANIFEST_TTL_MS);
+    if (content === undefined) return;
+    const data: unknown = JSON.parse(content);
     return isManifest(data) && (!requireNonEmpty || data.length > 0)
       ? data.length
       : undefined;
@@ -95,10 +94,14 @@ async function replaceManifest(
   destination: string,
   data: unknown[]
 ): Promise<void> {
+  const content = JSON.stringify(data, null, 2);
+  if (Buffer.byteLength(content) > MAX_CACHED_CHROMIUM_CATALOG_BYTES) {
+    throw new CachedChromiumCatalogTooLarge();
+  }
   const tmpDir = await mkdtemp(join(chvmHome, '.manifest-'));
   const tmpPath = join(tmpDir, 'available.json');
   try {
-    await writeFile(tmpPath, JSON.stringify(data, null, 2), 'utf8');
+    await writeFile(tmpPath, content, 'utf8');
     await rename(tmpPath, destination);
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});

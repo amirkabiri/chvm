@@ -117,16 +117,25 @@ describe('chvm open (bundled CLI, offline)', () => {
       { version, chromium_main_branch_position: oldRevision, channel: 'Stable' },
     ]));
     const preload = join(home, 'replace-second-catalog-read.cjs');
-    // Only change the subprocess fixture, never the real catalog or network.
+    const change = JSON.stringify([
+      { version: oldRevision + '.0.0.1', chromium_main_branch_position: newRevision, channel: 'Stable' },
+    ]);
+    const observations = join(home, 'catalog-reads.txt');
+    // Change only the temporary test catalog, after its first descriptor is closed.
     writeFileSync(preload, [
       "const fs = require('node:fs/promises');",
-      "const path = require('node:path');",
-      "const previous = fs.readFile; let reads = 0;",
-      "fs.readFile = (file, ...args) => typeof file === 'string' &&",
-      "  path.basename(file) === 'available.json' && ++reads === 2",
-      "  ? Promise.resolve(" + JSON.stringify(JSON.stringify([
-        { version: oldRevision + '.0.0.1', chromium_main_branch_position: newRevision, channel: 'Stable' },
-      ])) + ") : previous(file, ...args);",
+      "const previous = fs.open; let reads = 0;",
+      "fs.open = async (file, ...args) => {",
+      "  const handle = await previous(file, ...args);",
+      "  if (file !== " + JSON.stringify(join(home, 'available.json')) + ") return handle;",
+      "  const close = handle.close.bind(handle);",
+      "  handle.close = async () => {",
+      "    await close();",
+      "    await fs.appendFile(" + JSON.stringify(observations) + ", String(++reads));",
+      "    if (reads === 1) await fs.writeFile(file, " + JSON.stringify(change) + ");",
+      "  };",
+      "  return handle;",
+      "};",
       "globalThis.fetch = async () => { throw new Error('unexpected network'); };",
     ].join('\n'));
     const cli = fileURLToPath(new URL('../../dist/cli.cjs', import.meta.url));
@@ -138,6 +147,7 @@ describe('chvm open (bundled CLI, offline)', () => {
     if (result.error) throw result.error;
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('Version "' + oldRevision + '" not found');
+    expect(readFileSync(observations, 'utf8')).toBe('12');
     expect(result.stdout).not.toContain('Opening Chromium');
     expect(existsSync(join(home, 'installed.json'))).toBe(false);
   });

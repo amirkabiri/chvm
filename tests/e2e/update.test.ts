@@ -90,6 +90,15 @@ Object.defineProperty(process, 'arch', {value:'${arch}'});
     expect(readFileSync(cache, 'utf8')).toBe(original);
   });
 
+  it('refreshes a local catalog over the cache limit even while it is fresh', () => {
+    const input = JSON.stringify([version]);
+    writeFileSync(cache, input + ' '.repeat(8 * 1024 * 1024 + 1 - Buffer.byteLength(input)));
+    const result = runUpdate(refresh);
+    expect(result.status).toBe(0);
+    expect(result.stdout).not.toContain('Using cached list');
+    expect(JSON.parse(readFileSync(cache, 'utf8'))).toEqual([updatedVersion]);
+  });
+
   it('forces a download and requests HTTP cache revalidation', () => {
     writeFileSync(cache, JSON.stringify([version]));
     const result = runUpdate(`async (_url, options) => {
