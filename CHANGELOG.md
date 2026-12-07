@@ -1,3 +1,9 @@
+## [1.11.2](https://github.com/amirkabiri/chvm/compare/v1.11.1...v1.11.2) (2026-12-07)
+
+### 🐛 Bug Fixes
+
+* time out slow Chromium catalog downloads ([#182](https://github.com/amirkabiri/chvm/issues/182)) ([7ccaf7e](https://github.com/amirkabiri/chvm/commit/7ccaf7ed7cd10c6572bbf09a1801963c5fe87107))
+
 ## [1.11.1](https://github.com/amirkabiri/chvm/compare/v1.11.0...v1.11.1) (2026-12-07)
 
 ### 🐛 Bug Fixes
