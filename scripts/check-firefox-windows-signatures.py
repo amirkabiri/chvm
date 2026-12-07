@@ -23,9 +23,16 @@ BROWSER_SHA = "f251ed3d7feb9b6d66e8fd4993c7dc143ff393e01d5968e4b3ec7409edd335df"
 SIGNATURE_COMMAND = r"""
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$phase = 'CMDLET'
+$phase = 'PATH'
 try {
-  $result = Get-AuthenticodeSignature -LiteralPath $env:CHVM_STATIC_SIGNATURE_FILE
+  if (-not (Test-Path -LiteralPath $env:CHVM_STATIC_SIGNATURE_FILE -PathType Leaf)) {
+    Write-Output 'CHVM_SIG:MISSING_INPUT_FILE'
+    exit 1
+  }
+  $phase = 'MODULE'
+  $command = Get-Command -Name 'Microsoft.PowerShell.Security\Get-AuthenticodeSignature' -ErrorAction Stop
+  $phase = 'CMDLET'
+  $result = & $command -LiteralPath $env:CHVM_STATIC_SIGNATURE_FILE
   $status = [string] $result.Status
   if ($status -ne 'Valid') {
     if ($status -notmatch '^[A-Za-z]+$') { $status = 'Unknown' }
@@ -108,10 +115,11 @@ def signature_status(output, error, exit_code):
             "NOT_VALID:NotSigned", "NOT_VALID:HashMismatch", "NOT_VALID:NotTrusted",
             "NOT_VALID:UnknownError", "NOT_VALID:NotSupportedFileFormat",
             "NOT_VALID:Incompatible", "NOT_VALID:Unknown", "UNEXPECTED_SIGNER_OR_TYPE",
+            "MISSING_INPUT_FILE",
         }:
             return False, token
         parts = token.split(":")
-        if len(parts) == 3 and parts[0] == "EXCEPTION" and parts[1] in {"CMDLET", "SIGNER"}:
+        if len(parts) == 3 and parts[0] == "EXCEPTION" and parts[1] in {"PATH", "MODULE", "CMDLET", "SIGNER"}:
             kind = parts[2] if parts[2] in {
                 "AuthenticationError", "InvalidArgument", "InvalidOperation", "InvalidData",
                 "ObjectNotFound", "PermissionDenied", "ResourceUnavailable", "SecurityError",
@@ -122,7 +130,11 @@ def signature_status(output, error, exit_code):
 
 
 def signed(shell, path, label):
-    env = {**os.environ, "CHVM_STATIC_SIGNATURE_FILE": str(path)}
+    # This child is Windows PowerShell 5.1, reached through Python from pwsh.
+    # Stop the parent's PowerShell 7 module path leaking through the intermediary.
+    env = {key: value for key, value in os.environ.items()
+           if key.upper() != "PSMODULEPATH"}
+    env["CHVM_STATIC_SIGNATURE_FILE"] = str(path)
     command = base64.b64encode(SIGNATURE_COMMAND.encode("utf-16-le")).decode("ascii")
     result = subprocess.run(
         [str(shell), "-NoLogo", "-NoProfile", "-NonInteractive",
