@@ -15,6 +15,7 @@ const browserArchiveByPlatform = {
 } as const;
 type SnapshotPlatform = keyof typeof browserArchiveByPlatform;
 const SNAPSHOT_METADATA_TIMEOUT_SECONDS = 30;
+const SNAPSHOT_TRANSFER_TIMEOUT_MINUTES = 30;
 
 export interface SnapshotArchive {
   name: string;
@@ -202,7 +203,18 @@ export async function downloadSnapshotArchive(
   outputPath: string,
   onProgress?: (progress: DownloadProgress) => void
 ): Promise<void> {
-  await transferWithProgress(archive.mediaLink, outputPath, onProgress, archive);
+  const signal = AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MINUTES * 60_000);
+  try {
+    await transferWithProgress(archive.mediaLink, outputPath, onProgress, archive, signal);
+    signal.throwIfAborted();
+  } catch (error) {
+    if (signal.aborted) {
+      throw new Error(
+        `Chromium snapshot archive download timed out after ${SNAPSHOT_TRANSFER_TIMEOUT_MINUTES} minutes.`
+      );
+    }
+    throw error;
+  }
 }
 
 function snapshotResponseError(response: Response, size: number): Error | undefined {
@@ -224,10 +236,11 @@ async function transferWithProgress(
   url: string,
   outputPath: string,
   onProgress?: (progress: DownloadProgress) => void,
-  archive?: SnapshotArchive
+  archive?: SnapshotArchive,
+  signal?: AbortSignal
 ): Promise<void> {
   const response = archive
-    ? await fetchHttp(url, { headers: { 'accept-encoding': 'identity' } })
+    ? await fetchHttp(url, { headers: { 'accept-encoding': 'identity' }, signal })
     : await fetchHttp(url);
   if (archive) {
     const responseError = snapshotResponseError(response, archive.size);
@@ -283,7 +296,7 @@ async function transferWithProgress(
 
   // The caller owns the staging directory and removes any failed output.
   // Connect all error handlers before reading, and let the sink pace the body.
-  await pipeline(Readable.fromWeb(body), progressStream, createWriteStream(outputPath));
+  await pipeline(Readable.fromWeb(body), progressStream, createWriteStream(outputPath), { signal });
 }
 
 export async function retryFetch<T>(
