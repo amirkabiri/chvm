@@ -124,7 +124,8 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
     for (const file of ['libxul.so', 'omni.ja', 'browser/omni.ja', 'platform.ini']) {
       writeFileSync(join(payload, file), '');
     }
-    writeFileSync(join(payload, 'application.ini'), `Name=Firefox\nVersion=${target.appVersion}\nBuildID=${target.buildId}\n`);
+    const metadataPath = join(payload, 'application.ini');
+    writeFileSync(metadataPath, `[App]\nName=Firefox\nVersion=${target.appVersion}\nBuildID=${target.buildId}\n`);
     const receiptPath = join(installation, 'verified-artifact.json');
     const receiptBytes = JSON.stringify({
       schemaVersion: 1,
@@ -136,7 +137,7 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
       sha256: target.sha256,
     });
     writeFileSync(receiptPath, receiptBytes);
-    return { executablePath: realpathSync(join(payload, 'firefox')), receiptPath, receiptBytes };
+    return { executablePath: realpathSync(join(payload, 'firefox')), receiptPath, receiptBytes, metadataPath };
   }
 
   (supported ? it : it.skip)('locates a pinned Firefox install as a path or schema-versioned JSON', () => {
@@ -189,6 +190,23 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
     const stillOld = runBuiltCli(['which', historic.version, '--provider', provider], home);
     expect(stillOld.status).toBe(0);
     expect(stillOld.stdout.trim()).toBe(old.executablePath);
+  });
+
+  (supported ? it : it.skip).each([
+    ['values outside App', '[Other]\nName=Firefox\nVersion=153.8.0\nBuildID=20261117185949\n'],
+    ['conflicting build IDs', '[App]\nName=Firefox\nVersion=153.8.0\nBuildID=20261117185949\nBuildID=0\n'],
+    ['duplicate App sections', '[App]\nName=Firefox\nVersion=153.8.0\nBuildID=20261117185949\n[App]\nOther=1\n'],
+  ])('refuses ambiguous application metadata (%s) without modifying it', (_case, metadata) => {
+    const fixture = createLocatorFixture(newer);
+    writeFileSync(fixture.metadataPath, metadata);
+    for (const command of ['which', 'install']) {
+      const result = runBuiltCli([command, newer.version, '--provider', provider], home);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toContain('does not match the pinned application build');
+    }
+    expect(readFileSync(fixture.metadataPath, 'utf8')).toBe(metadata);
+    expect(readFileSync(fixture.receiptPath, 'utf8')).toBe(fixture.receiptBytes);
   });
 
   it('never resolves latest or touches storage for a non-exact selector', () => {
