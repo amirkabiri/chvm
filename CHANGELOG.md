@@ -1,3 +1,9 @@
+## [1.11.3](https://github.com/amirkabiri/chvm/compare/v1.11.2...v1.11.3) (2026-12-07)
+
+### 🐛 Bug Fixes
+
+* bound decoded Chromium catalog downloads ([#183](https://github.com/amirkabiri/chvm/issues/183)) ([1b2b4f9](https://github.com/amirkabiri/chvm/commit/1b2b4f92e65f5761bb6925ac97aed0551f91bd9f))
+
 ## [1.11.2](https://github.com/amirkabiri/chvm/compare/v1.11.1...v1.11.2) (2026-12-07)
 
 ### 🐛 Bug Fixes
