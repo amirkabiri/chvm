@@ -7,9 +7,9 @@ The package requires Node.js 20 or newer. For a new setup, use a [maintained Nod
 On Apple Silicon, run `node -p process.arch` in the same terminal. It should print `arm64`. If it prints `x64` or chvm reports `Unsupported platform: darwin x64`, select a native Apple Silicon Node.js build in that terminal and retry. [Native and translated Node were checked separately](https://github.com/amirkabiri/chvm/pull/154).
 
 ```text
-npx --yes chvm@1.10.6 update
-npx --yes chvm@1.10.6 install 1465706
-npx --yes chvm@1.10.6 which 1465706
+npx --yes chvm@1.11.4 update
+npx --yes chvm@1.11.4 install 1465706
+npx --yes chvm@1.11.4 which 1465706
 ```
 
 Revision `1465706` is labeled `138.0.7204.185` in the catalog. The binary reports Chromium `138.0.7204.0`. [The published quickstart check](https://github.com/amirkabiri/chvm/actions/workflows/published-desktop-quickstart.yml) verifies the pinned npm package, runs these commands on both hosts with Node.js 20.20.2, and renders a loopback page headlessly. A [separate native GUI smoke](https://github.com/amirkabiri/chvm/actions/runs/47525217723) verified `chvm open` for this revision on both platforms. Use chvm 1.5.2 or newer for the tested launcher.
