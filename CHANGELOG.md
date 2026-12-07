@@ -1,3 +1,9 @@
+## [1.11.1](https://github.com/amirkabiri/chvm/compare/v1.11.0...v1.11.1) (2026-12-07)
+
+### 🐛 Bug Fixes
+
+* reject ambiguous Firefox application metadata ([#180](https://github.com/amirkabiri/chvm/issues/180)) ([b3204eb](https://github.com/amirkabiri/chvm/commit/b3204eb8140996636881e180135e4ae4e936df0f))
+
 ## [1.11.0](https://github.com/amirkabiri/chvm/compare/v1.10.13...v1.11.0) (2026-12-06)
 
 ### ✨ Features
