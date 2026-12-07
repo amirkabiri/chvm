@@ -1,0 +1,22 @@
+name: Firefox Windows static signature check
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/firefox-windows-signatures.yml'
+      - 'scripts/check-firefox-windows-signatures.py'
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-2025
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the pinned installer and browser signatures without launch
+        run: python scripts/check-firefox-windows-signatures.py
