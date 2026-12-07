@@ -7,6 +7,7 @@ import { homedir } from 'os';
 import { join, basename } from 'path';
 import fs from 'fs/promises';
 import { CachedChromiumCatalogTooLarge, readCachedChromiumCatalog } from './cached-chromium-catalog.js';
+import { encodeInstalledRegistry, readInstalledRegistryBytes } from './installed-registry-encoding.js';
 import { catalogPath, getManifestTarget, includesScopedCatalog } from './chromium-catalog-target.js';
 
 // The ordinary on-disk cache may predate the current upstream manifest.
@@ -126,7 +127,7 @@ export async function readInstalledRegistry(
 
   let content: string;
   try {
-    content = await fs.readFile(installedPath, 'utf8');
+    content = await readInstalledRegistryBytes(installedPath);
   } catch (error) {
     if (isMissingFile(error)) return {};
     throw error;
@@ -162,7 +163,7 @@ export async function writeInstalledVersions(
     throw new Error('The installed.json registry must be a direct, unshared file.');
   }
 
-  const serialized = JSON.stringify(data, null, 2);
+  const serialized = encodeInstalledRegistry(data);
   const temporary = join(chvmHome, '.installed.json-' + randomUUID() + '.tmp');
   const stage = await fs.open(temporary, 'wx', 0o600);
   try {
@@ -177,10 +178,10 @@ export async function writeInstalledVersions(
   }
 }
 
-export async function addInstalledVersion(
+async function withAddedReceipt(
   chvmHome: string,
   versionInfo: VersionInfo
-): Promise<void> {
+): Promise<InstalledRegistry> {
   const installed = await readRegistryForWrite(chvmHome);
 
   const receipt: InstalledVersion = {
@@ -190,17 +191,29 @@ export async function addInstalledVersion(
     size: versionInfo.size,
   };
   installed[versionInfo.version] = receipt;
-
-  await writeInstalledVersions(chvmHome, installed);
+  return installed;
 }
 
-export async function removeInstalledVersion(
-  chvmHome: string,
-  version: string
-): Promise<void> {
+async function withoutReceipt(chvmHome: string, version: string): Promise<InstalledRegistry> {
   const installed = await readRegistryForWrite(chvmHome);
-
   delete installed[version];
+  return installed;
+}
 
-  await writeInstalledVersions(chvmHome, installed);
+// Called under the same chvm lock, before changing the browser directories.
+// Keep the final writer's re-read: external changes are not covered by that lock.
+export async function checkInstalledVersionAddition(chvmHome: string, version: VersionInfo): Promise<void> {
+  encodeInstalledRegistry(await withAddedReceipt(chvmHome, version));
+}
+
+export async function checkInstalledVersionRemoval(chvmHome: string, version: string): Promise<void> {
+  encodeInstalledRegistry(await withoutReceipt(chvmHome, version));
+}
+
+export async function addInstalledVersion(chvmHome: string, version: VersionInfo): Promise<void> {
+  await writeInstalledVersions(chvmHome, await withAddedReceipt(chvmHome, version));
+}
+
+export async function removeInstalledVersion(chvmHome: string, version: string): Promise<void> {
+  await writeInstalledVersions(chvmHome, await withoutReceipt(chvmHome, version));
 }

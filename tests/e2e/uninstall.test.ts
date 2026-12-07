@@ -55,6 +55,24 @@ describe('chvm uninstall (bundled CLI)', () => {
     expect(JSON.parse(readFileSync(registry, 'utf8'))).toEqual({ [other]: untouched.entry });
   });
 
+  it('preserves all selected paths if remaining records would exceed the byte limit after encoding', () => {
+    const selected = fixture(target);
+    const numbers = Array.from({ length: 256 }, () => '1e9').join(',');
+    const prefix = `{${JSON.stringify(target)}:${JSON.stringify(selected.entry)},"legacy":{"values":[${numbers}],"padding":"`;
+    const suffix = '"}}';
+    const padding = 8 * 1024 * 1024 - Buffer.byteLength(prefix + suffix, 'utf8');
+    const original = prefix + 'x'.repeat(padding) + suffix;
+    writeFileSync(registry, original);
+    const result = runBuiltCli(['uninstall', target], home);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/installed\.json.*exceeds 8 MiB/);
+    expect(readFileSync(registry, 'utf8')).toBe(original);
+    expect(existsSync(join(home, 'chvm.lock.lock'))).toBe(false);
+    for (const path of selected.dirs) {
+      expect(readFileSync(join(path, 'fixture.txt'), 'utf8')).toBe(target);
+    }
+  });
+
   it('leaves the installed snapshot intact when a shorter milestone is not in the catalog', () => {
     const candidate = fixture(target);
     const original = JSON.stringify({ [target]: candidate.entry });

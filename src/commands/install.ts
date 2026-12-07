@@ -13,6 +13,7 @@ import {
   readAvailableVersions,
   readInstalledRegistry,
   addInstalledVersion,
+  checkInstalledVersionAddition,
 } from '../lib/storage.js';
 import { createLogger } from '../lib/logger.js';
 import { resolveVersion } from '../lib/mapping.js';
@@ -240,6 +241,7 @@ export async function installChromium(
             // The chvm lock covers cooperating writers. These are structural
             // checks, not a no-race guarantee against other filesystem actors.
             await requireVacantSnapshotDestination(destination);
+            await checkInstalledVersionAddition(chvmHome, { version: installKey, revision, path: finalPath, size: bytes });
             await fs.rename(candidate, destination);
             return bytes;
           });

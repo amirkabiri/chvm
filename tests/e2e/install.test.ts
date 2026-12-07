@@ -480,6 +480,40 @@ describe(`chvm install (bundled CLI, offline, host ${host})`, () => {
     expect(existsSync(registry)).toBe(false);
   });
 
+  it('refuses an oversized installed registry across ordinary commands without changing it', () => {
+    const original = '{}'.padEnd(8 * 1024 * 1024 + 1, ' ');
+    writeFileSync(registry, original);
+    for (const args of [['install', version, '--quiet'], ['which', version], ['open', version], ['ls', '--json'], ['uninstall', version]]) {
+      const result = runBuiltCli(args, home);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toMatch(/installed\.json.*exceeds 8 MiB/);
+      expect(existsSync(finalPath)).toBe(false);
+      const profiles = join(home, 'profiles');
+      expect(existsSync(profiles) ? readdirSync(profiles) : []).toEqual([]);
+      expect(existsSync(join(home, 'chvm.lock.lock'))).toBe(false);
+    }
+    expect(readFileSync(registry, 'utf8')).toBe(original);
+  });
+
+  (nativeInstall ? it : it.skip)('does not promote a staged install when its new receipt would exceed the byte limit', () => {
+    const overhead = Buffer.byteLength(JSON.stringify({ legacy: '' }), 'utf8');
+    const original = JSON.stringify({ legacy: 'x'.repeat(8 * 1024 * 1024 - overhead) });
+    writeFileSync(registry, original);
+    const result = runInstall('valid', {}, { quiet: true });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/installed\.json.*exceeds 8 MiB/);
+    expect(readFileSync(requests, 'utf8').trim().split('\n')).toEqual([
+      metadataEndpoint,
+      mediaEndpoint + encodeURIComponent(exactSnapshotObject),
+    ]);
+    expect(existsSync(finalPath)).toBe(false);
+    expect(existsSync(join(home, 'chvm.lock.lock'))).toBe(false);
+    expect(readdirSync(join(home, 'installs'))).toEqual([]);
+    expect(readdirSync(join(home, 'tmp'))).toEqual([]);
+    expect(readFileSync(registry, 'utf8')).toBe(original);
+  });
+
   (nativeInstall ? it : it.skip)('installs a staged full-browser layout that which can locate', () => {
     const oldArchive = join(home, 'tmp', `chrome-${revision}.zip`);
     mkdirSync(dirname(oldArchive));

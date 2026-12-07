@@ -1,3 +1,4 @@
+import { ChromiumRegistryTooLarge } from '../lib/installed-registry-encoding.js';
 /**
  * ls command - List available and installed Chromium versions
  */
@@ -43,6 +44,7 @@ async function readListRegistry(home: string): Promise<Record<string, unknown>> 
   try {
     registry = await readInstalledRegistry(home);
   } catch (error) {
+    if (error instanceof ChromiumRegistryTooLarge) throw error;
     if (error instanceof SyntaxError) throw new Error(invalid);
     if (isRecord(error) && error.code === 'ENOENT') return {};
     throw new Error('Cannot read the installed Chromium registry (installed.json). Check file access and permissions.');
