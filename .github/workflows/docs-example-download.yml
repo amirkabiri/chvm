@@ -6,8 +6,7 @@ on:
     paths:
       - 'docs/index.html'
       - 'docs/assets/chvm-example-1.8.0.zip'
-      - 'examples/e2e-pinned-chrome/run.mjs'
-      - 'examples/e2e-pinned-chrome/proxy-env.test.mjs'
+      - 'examples/e2e-pinned-chrome/**'
       - '.github/workflows/docs-example-download.yml'
 
 permissions:
@@ -28,14 +27,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.22.0'
-      - name: Verify the website ZIP uses the tested launcher and proxy settings
+      - name: Verify the website ZIP uses the tested runtime files and proxy settings
         shell: bash
         run: |
           set -euo pipefail
           dir="$(mktemp -d "$RUNNER_TEMP/chvm archive check.XXXXXXXX")"
           trap 'rm -rf -- "$dir"' EXIT
           unzip -q docs/assets/chvm-example-1.8.0.zip -d "$dir"
-          cmp examples/e2e-pinned-chrome/run.mjs "$dir/chvm-example/run.mjs"
+          # The ZIP has its own README; compare every shared runtime file.
+          for file in cypress.config.cjs fixture.html interaction.cy.js package-lock.json package.json playwright.config.cjs playwright.spec.cjs run.mjs; do
+            cmp "examples/e2e-pinned-chrome/$file" "$dir/chvm-example/$file"
+          done
           CHVM_EXAMPLE_UNDER_TEST="$dir/chvm-example" node --test examples/e2e-pinned-chrome/proxy-env.test.mjs
       - name: Unpack the same ZIP linked from the website and run its Playwright example
         shell: bash
