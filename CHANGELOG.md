@@ -1,3 +1,9 @@
+## [1.11.6](https://github.com/amirkabiri/chvm/compare/v1.11.5...v1.11.6) (2026-12-07)
+
+### 🐛 Bug Fixes
+
+* bound reads of cached Chromium catalogs ([#193](https://github.com/amirkabiri/chvm/issues/193)) ([c7c1d31](https://github.com/amirkabiri/chvm/commit/c7c1d315c03998e4e0065672f6546e400b85376d))
+
 ## [1.11.5](https://github.com/amirkabiri/chvm/compare/v1.11.4...v1.11.5) (2026-12-07)
 
 ### 🐛 Bug Fixes
