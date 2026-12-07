@@ -192,6 +192,45 @@ Object.defineProperty(process, 'arch', {value:'${arch}'});
     expect(JSON.parse(readFileSync(cache, 'utf8'))).toEqual([version]);
   });
 
+  it.each(['headers', 'body'])('preserves exact cache bytes when the manifest deadline expires during %s', phase => {
+    const original = JSON.stringify([version], null, 1) + '\n';
+    writeFileSync(cache, original);
+    const result = runFixture(`async (url, options) => {
+      assert.ok(String(url).startsWith('https://raw.githubusercontent.com/amirkabiri/chvm/'));
+      assert.equal(options.signal, deadline.signal);
+      const server = require('node:http').createServer((_request, response) => {
+        if (${JSON.stringify(phase)} === 'headers') {
+          deadline.abort(new DOMException('fixture deadline', 'TimeoutError'));
+        } else {
+          response.writeHead(200, { 'Content-Type': 'application/json' });
+          response.write('[');
+        }
+      });
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+      server.unref();
+      try {
+        const response = await nativeFetch('http://127.0.0.1:' + server.address().port, options);
+        assert.equal(${JSON.stringify(phase)}, 'body');
+        setImmediate(() => deadline.abort(new DOMException('fixture deadline', 'TimeoutError')));
+        return response;
+      } finally {
+        server.close();
+      }
+    }`, ['update', '--force'], undefined, `
+      const assert = require('node:assert/strict');
+      const nativeFetch = globalThis.fetch;
+      const deadline = new AbortController();
+      AbortSignal.timeout = milliseconds => {
+        assert.equal(milliseconds, 30_000);
+        return deadline.signal;
+      };
+    `);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Chromium catalog download timed out after 30 seconds');
+    expect(readFileSync(cache, 'utf8')).toBe(original);
+    expect(readdirSync(home).filter(name => name.startsWith('.manifest-'))).toEqual([]);
+  });
+
   const noFetch = 'async () => { throw new Error("unexpected fetch"); }';
   const sampleManifest = (name: string, data: unknown) => `async url => {
     if (String(url) !== 'https://raw.githubusercontent.com/amirkabiri/chvm/refs/heads/main/public/manifest/${name}.json') {
