@@ -30,7 +30,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $commands = @('npx --yes chvm@1.11.4 update', 'npx --yes chvm@1.11.4 install 1465706', 'npx --yes chvm@1.11.4 which 1465706')
+          $commands = @('npx --yes chvm@1.11.6 update', 'npx --yes chvm@1.11.6 install 1465706', 'npx --yes chvm@1.11.6 which 1465706')
           foreach ($path in @('README.md', 'docs/index.html', 'docs/cli-guide.md')) {
             $document = Get-Content -LiteralPath $path -Raw
             foreach ($command in $commands) {
@@ -46,18 +46,18 @@ jobs:
           $env:npm_config_ignore_scripts = 'true'
           $env:NO_COLOR = '1'
           $env:CHVM_HOME = Join-Path $root 'browser home with spaces'
-          $expectedSRI = 'sha512-CV4HCP/baTzJ/TIc1vWoPTJNn4xvJ2WetVT14d8wkJxZR9+bJa5vp0qRy1hjbtDCKtcgJjuGkfd4DL0fBIQGEA=='
+          $expectedSRI = 'sha512-cSs74fFiI0LUFlbYh+zPLS3aIRdYDuZTssbtOLikyHrZ35tk0lPayei0w5VSY5EQzmwc1x0px8M1tDKsztw8TA=='
           Set-Content -LiteralPath (Join-Path $consumer 'package.json') -Value '{"private":true}'
           try {
             Push-Location $consumer
             try {
-              $packJson = npm pack chvm@1.11.4 --ignore-scripts --json --pack-destination $root
+              $packJson = npm pack chvm@1.11.6 --ignore-scripts --json --pack-destination $root
               if ($LASTEXITCODE -ne 0) { throw 'Published npm pack failed' }
               $packs = @(($packJson -join [Environment]::NewLine) | ConvertFrom-Json)
-              if ($packs.Count -ne 1 -or $packs[0].name -ne 'chvm' -or $packs[0].version -ne '1.11.4' -or $packs[0].filename -ne 'chvm-1.11.4.tgz') {
+              if ($packs.Count -ne 1 -or $packs[0].name -ne 'chvm' -or $packs[0].version -ne '1.11.6' -or $packs[0].filename -ne 'chvm-1.11.6.tgz') {
                 throw 'Unexpected public package'
               }
-              $tarball = Join-Path $root 'chvm-1.11.4.tgz'
+              $tarball = Join-Path $root 'chvm-1.11.6.tgz'
               $tarHash = (Get-FileHash -LiteralPath $tarball -Algorithm SHA512).Hash
               $actualSRI = 'sha512-' + [Convert]::ToBase64String([Convert]::FromHexString($tarHash))
               if ($actualSRI -cne $expectedSRI) { throw 'Published tarball did not match the release integrity' }
@@ -66,7 +66,7 @@ jobs:
 
               # Populate npm exec's packument and install with lifecycle scripts disabled.
               # Run only Node here, not the staged executable, until its bytes are verified.
-              npm exec --yes --package=chvm@1.11.4 -- node --version
+              npm exec --yes --package=chvm@1.11.6 -- node --version
               if ($LASTEXITCODE -ne 0) { throw 'Could not stage the verified version in the npm exec cache' }
               $expected = Join-Path $verified 'package'
               $npxCache = Join-Path $env:npm_config_cache '_npx'
@@ -84,11 +84,11 @@ jobs:
               if (Test-Path -LiteralPath $env:CHVM_HOME) { throw 'Quickstart must use a fresh browser home' }
               # Public commands consume the byte-verified package without another npm fetch.
               $env:npm_config_offline = 'true'
-              npx --yes chvm@1.11.4 update
+              npx --yes chvm@1.11.6 update
               if ($LASTEXITCODE -ne 0) { throw 'Published quickstart update failed' }
-              npx --yes chvm@1.11.4 install 1465706
+              npx --yes chvm@1.11.6 install 1465706
               if ($LASTEXITCODE -ne 0) { throw 'Published quickstart install failed' }
-              $which = @(npx --yes chvm@1.11.4 which 1465706)
+              $which = @(npx --yes chvm@1.11.6 which 1465706)
               if ($LASTEXITCODE -ne 0 -or $which.Count -ne 1 -or -not (Test-Path -LiteralPath $which[0] -PathType Leaf)) {
                 throw 'Published quickstart locator did not return one existing executable'
               }
