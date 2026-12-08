@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer as createProxy } from 'node:http';
 import { createServer as createOrigin } from 'node:https';
@@ -11,6 +12,10 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const project = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const args = process.argv.slice(2);
+assert.ok(args.length === 0 || args.length === 3,
+  'Usage: node scripts/check-packed-proxy.mjs [<tarball> <expected version> <sha512 integrity>]');
+const supplied = args.length === 3 ? args : undefined;
 const work = await mkdtemp(join(tmpdir(), 'chvm-packed-proxy-'));
 const servers = [];
 const sockets = new Set();
@@ -34,14 +39,33 @@ async function listen(server) {
 }
 
 try {
-  const [pack] = JSON.parse(execFileSync('npm', [
-    'pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', work,
-  ], { cwd: project, encoding: 'utf8' }));
+  const npmEnv = { ...process.env, npm_config_cache: join(work, 'npm-cache') };
+  let tarball;
+  let expectedVersion;
+  if (supplied) {
+    const [path, version, integrity] = supplied;
+    const bytes = await readFile(resolve(path));
+    const digest = createHash('sha512').update(bytes).digest('base64');
+    assert.equal(`sha512-${digest}`, integrity, 'Candidate SHA-512 does not match the expected release artifact');
+    tarball = join(work, 'release candidate.tgz');
+    await writeFile(tarball, bytes, { flag: 'wx' });
+    expectedVersion = version;
+  } else {
+    const [pack] = JSON.parse(execFileSync('npm', [
+      'pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', work,
+    ], { cwd: project, encoding: 'utf8', env: npmEnv }));
+    tarball = join(work, pack.filename);
+  }
   await writeFile(join(work, 'package.json'), JSON.stringify({ private: true }));
   execFileSync('npm', [
     'install', '--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--no-save', '--no-package-lock', '--prefix', work,
-    join(work, pack.filename),
-  ], { cwd: work, stdio: 'pipe' });
+    tarball,
+  ], { cwd: work, stdio: 'pipe', env: npmEnv });
+  if (supplied) {
+    const manifest = JSON.parse(await readFile(join(work, 'node_modules', 'chvm', 'package.json'), 'utf8'));
+    assert.equal(manifest.name, 'chvm');
+    assert.equal(manifest.version, expectedVersion, 'Installed candidate has an unexpected version');
+  }
 
   const cert = join(work, 'fixture.pem');
   const key = join(work, 'fixture.key');
