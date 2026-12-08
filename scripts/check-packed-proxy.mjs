@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { gzipSync } from 'node:zlib';
 
 const project = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -98,6 +99,7 @@ try {
   const home = join(work, 'home');
   const requested = [];
   let redirectLocation;
+  let compressedCatalog;
   const received = [];
   const auth = 'Basic ' + Buffer.from('fixture-user:fixture-pass').toString('base64');
   const originPort = await listen(createOrigin({ cert: await readFile(cert), key: await readFile(key) },
@@ -105,6 +107,14 @@ try {
       received.push({ url: req.url, cache: req.headers['cache-control'], auth: req.headers['proxy-authorization'] });
       if (redirectLocation) {
         res.writeHead(302, { Location: redirectLocation }).end();
+        return;
+      }
+      if (compressedCatalog) {
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Content-Encoding': 'gzip',
+          'Content-Length': compressedCatalog.length,
+        }).end(compressedCatalog);
         return;
       }
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(version));
@@ -172,6 +182,31 @@ try {
   assert.equal(received.length, 2);
 
   const priorCatalog = await readFile(catalog);
+  // Use a real response stream; no fetch mock or production fixture switch.
+  const httpProxyEnv = { NODE_EXTRA_CA_CERTS: cert };
+  const expectedRequest = received[0];
+  const receivedBeforeGzip = received.length;
+  const requestedBeforeGzip = requested.length;
+  const expectedTunnel = { scheme: 'http', authority: `${targetHost}:443`, auth };
+  compressedCatalog = gzipSync('{"inert-catalog-marker":');
+  await assert.rejects(run(httpProxyEnv), error =>
+    error.code === 1 && /Invalid Chromium version manifest JSON/.test(error.stderr) &&
+    !/inert-catalog-marker/.test(error.stderr)
+  );
+  assert.deepEqual(received.slice(receivedBeforeGzip), [expectedRequest]);
+  assert.deepEqual(requested.slice(requestedBeforeGzip), [expectedTunnel]);
+  assert.deepEqual(await readFile(catalog), priorCatalog);
+
+  const recovered = [{ version: '123.0.0.2', channel: 'Stable', chromium_main_branch_position: 124 }];
+  compressedCatalog = gzipSync(JSON.stringify(recovered));
+  await run(httpProxyEnv);
+  assert.deepEqual(received.slice(receivedBeforeGzip), [expectedRequest, expectedRequest]);
+  assert.deepEqual(requested.slice(requestedBeforeGzip), [expectedTunnel, expectedTunnel]);
+  const recoveredCatalog = await readFile(catalog);
+  assert.deepEqual(JSON.parse(recoveredCatalog.toString('utf8')), recovered);
+  compressedCatalog = undefined;
+  console.log('Packed chvm preserved its catalog after malformed gzip-compressed JSON and recovered on retry.');
+
   let insecureHits = 0;
   const insecurePort = await listen(createProxy((_req, res) => {
     insecureHits++;
@@ -182,7 +217,7 @@ try {
     error.code === 1 && /Refusing an HTTPS-to-HTTP redirect/.test(error.stderr)
   );
   assert.equal(insecureHits, 0);
-  assert.deepEqual(await readFile(catalog), priorCatalog);
+  assert.deepEqual(await readFile(catalog), recoveredCatalog);
   console.log(`Packed chvm used HTTP and HTTPS proxies with normal TLS validation (Node ${process.version}).`);
 } finally {
   for (const socket of sockets) socket.destroy();
