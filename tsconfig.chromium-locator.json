@@ -5,5 +5,11 @@
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true
   },
-  "include": ["src/lib/installed-executable.ts", "src/lib/chromium-locator-registry.ts"]
+  "include": [
+    "src/lib/cached-chromium-catalog.ts",
+    "src/lib/chromium-catalog-target.ts",
+    "src/lib/chromium-locator-registry.ts",
+    "src/lib/installed-executable.ts",
+    "src/lib/installed-registry-encoding.ts"
+  ]
 }
