@@ -9,7 +9,10 @@
     "src/lib/cached-chromium-catalog.ts",
     "src/lib/chromium-catalog-target.ts",
     "src/lib/chromium-locator-registry.ts",
+    "src/lib/chromium-selector.ts",
     "src/lib/installed-executable.ts",
-    "src/lib/installed-registry-encoding.ts"
+    "src/lib/installed-registry-encoding.ts",
+    "src/lib/prepare-open.ts",
+    "src/lib/uninstall-plan.ts"
   ]
 }

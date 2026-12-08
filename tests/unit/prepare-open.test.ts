@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { join } from 'node:path';
-import { resolveVersion } from '../../src/lib/mapping.js';
+import { resolveVersion } from '../../src/lib/chromium-selector.js';
 import { prepareVersionToOpen } from '../../src/lib/prepare-open.js';
 import type { Version } from '../../src/manifest/shared/types.js';
 

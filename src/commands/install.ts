@@ -16,7 +16,7 @@ import {
   checkInstalledVersionAddition,
 } from '../lib/storage.js';
 import { createLogger } from '../lib/logger.js';
-import { resolveVersion } from '../lib/mapping.js';
+import { resolveVersion } from '../lib/chromium-selector.js';
 import {
   fetchRevisionArchive,
   downloadSnapshotArchive,

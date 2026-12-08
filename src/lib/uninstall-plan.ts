@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
-import { resolveVersion } from './mapping.js';
+import { resolveVersion } from './chromium-selector.js';
 import { readAvailableVersions, readInstalledRegistry } from './storage.js';
 
 const revisionNumber = /^[1-9]\d*$/;
@@ -73,7 +73,8 @@ async function chooseLabel(home: string, installed: Record<string, unknown>, que
     if (labels.length > 1) {
       throw new Error('Multiple installations record this revision. Select an exact catalog version instead.');
     }
-    if (labels.length === 1) return labels[0][0];
+    const [first] = labels;
+    if (first) return first[0];
   } else if (Object.hasOwn(installed, query)) {
     return query;
   }
@@ -107,7 +108,7 @@ export async function planSnapshotUninstall(configuredHome: string, home: string
   if (!installName) unsafePath();
 
   const paths: string[] = [];
-  for (const [rootName, name] of [['installs', installName], ['profiles', label], ['tmp', label]]) {
+  for (const [rootName, name] of [['installs', installName], ['profiles', label], ['tmp', label]] as const) {
     const root = await existingManagedDirectory(home, rootName);
     if (!root) continue;
     const target = await existingManagedDirectory(root, name);

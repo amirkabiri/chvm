@@ -1,4 +1,4 @@
-import { resolveVersion } from './mapping.js';
+import { resolveVersion } from './chromium-selector.js';
 import { parseLocatorReceipt } from './installed-executable.js';
 import type { CachedChromiumVersion } from './storage.js';
 
@@ -40,8 +40,8 @@ export async function prepareVersionToOpen(
     if (matches.length > 1) {
       throw new Error('Multiple installations record this revision. Select an exact catalog version instead.');
     }
-    if (matches.length === 1) {
-      const [label] = matches;
+    const [label] = matches;
+    if (label !== undefined) {
       if (label !== query && !fullVersionPattern.test(label)) {
         throw new Error('The installed Chromium record has an invalid version label.');
       }
