@@ -134,7 +134,9 @@ describe('chvm HTTP transport against loopback', () => {
       res.end('redirected');
     });
     let proxyHits = 0;
-    const proxy = await listen((_req, res) => {
+    let proxyAuth: string | undefined;
+    const proxy = await listen((req, res) => {
+      proxyAuth = req.headers['proxy-authorization'];
       proxyHits++;
       res.writeHead(302, { Location: new URL('/second', endpoint).href }).end('redirect');
     });
@@ -147,9 +149,27 @@ describe('chvm HTTP transport against loopback', () => {
     });
     expect(await result.text()).toBe('redirected');
     expect(proxyHits).toBe(1);
+    expect(proxyAuth).toBeUndefined();
     expect(endpointHits).toBe(1);
     expect(originAuth).toBeUndefined();
     expect(forceHeader).toBe('no-cache');
+  });
+
+  it('accepts omitted and null signals but does not send a request on a cancelled signal', async () => {
+    let hits = 0;
+    const endpoint = await listen((_req, res) => {
+      hits++;
+      res.end('ok');
+    });
+    expect(await (await fetchHttp(endpoint.href)).text()).toBe('ok');
+    expect(await (await fetchHttp(endpoint.href, { signal: null })).text()).toBe('ok');
+
+    const controller = new AbortController();
+    controller.abort('not part of the public error');
+    await expect(fetchHttp(endpoint.href, { signal: controller.signal })).rejects.toThrow(
+      /^HTTP request failed\.$/
+    );
+    expect(hits).toBe(2);
   });
 
   it('does not fall back after a proxy socket failure; diagnostics contain no credentials', async () => {
