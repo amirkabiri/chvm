@@ -105,6 +105,10 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
     version: '153.8.0esr', appVersion: '153.8.0', buildId: '20261117185949',
     sha256: 'a252c83e79b5520d452c6d49917c4ab3482ba9f35f856477b6c545efc5c493ac',
   };
+  const latest = {
+    version: '153.9.0esr', appVersion: '153.9.0', buildId: '20261202012535',
+    sha256: '59d3245692ab4522bac50a8fe06d55e5783f95fe0bae9416bc93b113d3d8bc99',
+  };
   function createLocatorFixture(target = historic, receiptBuildId = target.buildId) {
     const installation = join(home, 'providers', provider, 'linux64', target.version);
     const payload = join(installation, 'firefox');
@@ -168,10 +172,12 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
     expect(readFileSync(receiptPath, 'utf8')).toBe(receiptBytes);
   });
 
-  (supported ? it : it.skip)('locates both versions side by side without substituting a receipt', () => {
+  (supported ? it : it.skip)('locates each pinned version side by side without substituting a receipt', () => {
     const old = createLocatorFixture(historic);
-    const added = createLocatorFixture(newer);
-    for (const [target, fixture] of [[historic, old], [newer, added]] as const) {
+    const previous = createLocatorFixture(newer);
+    const added = createLocatorFixture(latest);
+    const earlier = [[historic, old], [newer, previous]] as const;
+    for (const [target, fixture] of [...earlier, [latest, added]] as const) {
       const result = runBuiltCli(['which', target.version, '--provider', provider, '--json'], home);
       expect(result.status).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual({
@@ -180,16 +186,18 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
       });
       expect(readFileSync(fixture.receiptPath, 'utf8')).toBe(fixture.receiptBytes);
     }
-    writeFileSync(added.receiptPath, old.receiptBytes);
-    const result = runBuiltCli(['which', newer.version, '--provider', provider], home);
+    writeFileSync(added.receiptPath, previous.receiptBytes);
+    const result = runBuiltCli(['which', latest.version, '--provider', provider], home);
     expect(result.status).toBe(1);
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('installation receipt does not match the pinned artifact');
-    expect(readFileSync(added.receiptPath, 'utf8')).toBe(old.receiptBytes);
-    expect(readFileSync(old.receiptPath, 'utf8')).toBe(old.receiptBytes);
-    const stillOld = runBuiltCli(['which', historic.version, '--provider', provider], home);
-    expect(stillOld.status).toBe(0);
-    expect(stillOld.stdout.trim()).toBe(old.executablePath);
+    expect(readFileSync(added.receiptPath, 'utf8')).toBe(previous.receiptBytes);
+    for (const [target, fixture] of earlier) {
+      const unchanged = runBuiltCli(['which', target.version, '--provider', provider], home);
+      expect(unchanged.status).toBe(0);
+      expect(unchanged.stdout.trim()).toBe(fixture.executablePath);
+      expect(readFileSync(fixture.receiptPath, 'utf8')).toBe(fixture.receiptBytes);
+    }
   });
 
   (supported ? it : it.skip).each([
