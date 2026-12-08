@@ -53,20 +53,4 @@ jobs:
           npm_config_engine_strict: 'true'
       - name: Check packed proxy routing without external networking on Node.js 20.0.0
         if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(node --version)" = v20.0.0
-          test "$(id -u)" -ne 0
-          # Only the packed test runs inside the new namespace. Do not pass
-          # the runner environment or change host networking.
-          sudo unshare --net -- /bin/bash -s -- "$(id -un)" "$HOME" "$(command -v node)" <<'BASH'
-          set -euo pipefail
-          ip link set lo up
-          test "$(ip -o link show | cut -d: -f2 | xargs)" = lo
-          test -z "$(ip -4 route show default)"
-          test -z "$(ip -6 route show default)"
-          printf '%s\n' 'Verified isolated network namespace: loopback only, no IPv4 or IPv6 default route.'
-          exec runuser -u "$1" -- env -i HOME="$2" PATH="$(dirname "$3"):/usr/local/bin:/usr/bin:/bin" LANG=C.UTF-8 \
-            "$3" scripts/check-packed-proxy.mjs
-          BASH
+        run: bash scripts/run-packed-proxy-isolated-linux.sh

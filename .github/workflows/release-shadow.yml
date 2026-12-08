@@ -138,6 +138,20 @@ jobs:
           npm run test:pack -- $tarball $env:VERSION $env:INTEGRITY
           if ($LASTEXITCODE -ne 0) { throw 'Exact candidate smoke failed' }
 
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Linux'
+        with:
+          node-version: '20.0.0'
+      - name: Verify proxy routing on the exact staged archive without external networking
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          INTEGRITY: ${{ needs.plan.outputs.integrity }}
+        run: |
+          bash scripts/run-packed-proxy-isolated-linux.sh \
+            "$RUNNER_TEMP/release-shadow/release-candidate.tgz" "$VERSION" "$INTEGRITY"
+
       - name: Verify the Windows x64 install-only historical pilot in the same candidate
         if: matrix.os == 'windows-2025' || runner.os == 'Windows'
         shell: pwsh
