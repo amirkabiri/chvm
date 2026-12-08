@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { parseMozillaTarListing } from '../../src/lib/firefox-mozilla.js';
+import { parseMozillaTarListing } from '../../src/lib/firefox-tar-inventory.js';
 
 const parse = (listing: string) => parseMozillaTarListing(listing, { files: 49, expandedBytes: 279_661_049 });
 const header = '-rwxr-xr-x 0/0       20 2025-06-17 15:14:44 ';
