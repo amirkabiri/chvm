@@ -11,6 +11,8 @@ on:
       - '.github/workflows/release-shadow.yml'
       - '.releaserc.json'
       - 'scripts/release/**'
+      - 'scripts/check-packed-proxy.mjs'
+      - 'scripts/run-packed-proxy-isolated-linux.sh'
 
 permissions: {}
 
