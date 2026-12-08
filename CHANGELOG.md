@@ -1,3 +1,9 @@
+## [1.11.8](https://github.com/amirkabiri/chvm/compare/v1.11.7...v1.11.8) (2026-12-08)
+
+### 📚 Documentation
+
+* clarify historical Mac bundle staging requirements ([#208](https://github.com/amirkabiri/chvm/issues/208)) ([22121df](https://github.com/amirkabiri/chvm/commit/22121df98978b48bc6aae29ab88b09e046413424))
+
 ## [1.11.7](https://github.com/amirkabiri/chvm/compare/v1.11.6...v1.11.7) (2026-12-07)
 
 ### 🐛 Bug Fixes
