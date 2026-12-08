@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  decodeSnapshotArchive,
   downloadSnapshotArchive,
   downloadWithProgress,
   fetchRevisionArchive,
@@ -14,8 +13,8 @@ import {
   streamDownload,
   validateDownload,
   type DownloadProgress,
-  type SnapshotArchive,
 } from '../../src/lib/downloader.js';
+import { decodeSnapshotArchive, type SnapshotArchive } from '../../src/lib/snapshot-archive-metadata.js';
 
 const host = `${process.platform}/${process.arch}`;
 const target = host === 'darwin/arm64'
@@ -160,6 +159,10 @@ describe('selected Chromium archive metadata', () => {
     ['missing media mode', macMediaLink.replace('&alt=media', '')],
     ['multiple media modes', `${macMediaLink}&alt=json`],
     ['non-decimal generation', macMediaLink.replace('1748311592304084', 'fixture')],
+    ['empty generation', macMediaLink.replace('1748311592304084', '')],
+    ['zero generation', macMediaLink.replace('1748311592304084', '0')],
+    ['leading zero generation', macMediaLink.replace('1748311592304084', '01748311592304084')],
+    ['multiple generations', `${macMediaLink}&generation=1`],
   ])('rejects %s on an exact row without exposing the URL', (_label, mediaLink) => {
     expect(() => decodeSnapshotArchive({ items: [{ name: macObject, mediaLink }] }, 'Mac_Arm', revision))
       .toThrow(/^Invalid Chromium snapshot archive download URL\.$/);
