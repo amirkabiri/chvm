@@ -15,8 +15,19 @@ permissions:
 jobs:
   first-result:
     if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    name: ${{ matrix.job }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: playwright
+            job: first-result
+            timeout: 10
+          - runner: cypress
+            job: cypress-result
+            timeout: 15
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: ${{ matrix.timeout }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,8 +50,10 @@ jobs:
             cmp "examples/e2e-pinned-chrome/$file" "$dir/chvm-example/$file"
           done
           CHVM_EXAMPLE_UNDER_TEST="$dir/chvm-example" node --test examples/e2e-pinned-chrome/proxy-env.test.mjs
-      - name: Unpack the same ZIP linked from the website and run its Playwright example
+      - name: Run ${{ matrix.runner }} from the same ZIP linked on the website
         shell: bash
+        env:
+          EXAMPLE_RUNNER: ${{ matrix.runner }}
         run: |
           set -euo pipefail
           test "$(uname -m)" = x86_64
@@ -53,10 +66,10 @@ jobs:
           unzip -q docs/assets/chvm-example-1.8.0.zip -d "$dir"
           cd "$dir/chvm-example"
           npm ci --ignore-scripts --no-audit --no-fund --cache "$dir/npm-cache"
-          npm run e2e:playwright | while IFS= read -r line; do
+          npm run "e2e:$EXAMPLE_RUNNER" | while IFS= read -r line; do
             printf '%s\n' "$line"
-            if [[ "$line" == '{"phase":"first","runner":"playwright","chvmVersion":"1.8.0","browserVersion":"156.0.8078.80",'* ]]; then
-              echo "First verified result since ZIP extraction started: $(( $(date +%s%3N) - start_ms )) ms"
+            if [[ "$line" == '{"phase":"first","runner":"'"$EXAMPLE_RUNNER"'","chvmVersion":"1.8.0","browserVersion":"156.0.8078.80",'* ]]; then
+              echo "First verified $EXAMPLE_RUNNER result since ZIP extraction started: $(( $(date +%s%3N) - start_ms )) ms"
               touch "$dir/first-result"
             fi
           done
