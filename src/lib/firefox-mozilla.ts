@@ -39,6 +39,15 @@ const pins = [
     files: 53,
     sha256: 'a252c83e79b5520d452c6d49917c4ab3482ba9f35f856477b6c545efc5c493ac',
   },
+  {
+    version: '153.9.0esr',
+    appVersion: '153.9.0',
+    buildId: '20261202012535',
+    compressedBytes: 85_495_448,
+    expandedBytes: 323_228_943,
+    files: 53,
+    sha256: '59d3245692ab4522bac50a8fe06d55e5783f95fe0bae9416bc93b113d3d8bc99',
+  },
 ] as const satisfies readonly FirefoxPin[];
 const platform = 'linux64';
 const locale = 'en-US';
