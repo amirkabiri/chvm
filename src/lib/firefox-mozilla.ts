@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import lockfile from 'proper-lockfile';
 import { fetchHttp } from './http-transport.js';
+import { parseMozillaTarListing } from './firefox-tar-inventory.js';
 
 export const firefoxMozillaProvider = 'firefox-mozilla' as const;
 // Exact, separately audited archives; never resolve a moving version alias.
@@ -246,35 +247,6 @@ async function downloadVerifiedArchive(path: string, pin: FirefoxPin): Promise<v
   if (bytes !== pin.compressedBytes || hash.digest('hex') !== pin.sha256) {
     throw new Error('Mozilla Firefox archive failed pinned size or SHA-256 verification.');
   }
-}
-
-const listingRow = /^-(?:[r-][w-][x-])(?:[r-]-[x-]){2}\s+\d+\/\d+\s+(\d+)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+(firefox\/[A-Za-z0-9_.+/-]+)$/;
-type InventoryLimits = Pick<FirefoxPin, 'files' | 'expandedBytes'>;
-
-export function parseMozillaTarListing(listing: string, pin: InventoryLimits): Map<string, number> {
-  const rows = listing.endsWith('\n') ? listing.slice(0, -1).split('\n') : listing.split('\n');
-  const inventory = new Map<string, number>();
-  let total = 0;
-  for (const row of rows) {
-    const hit = listingRow.exec(row);
-    if (!hit) throw new Error('Unexpected file type, mode, or name in the pinned Mozilla archive.');
-    const [, encodedSize, name] = hit;
-    const parts = name.split('/');
-    const size = Number(encodedSize);
-    if (parts.some(item => !item || item === '.' || item === '..') ||
-        inventory.has(name) || !Number.isSafeInteger(size) || size < 0 ||
-        size > pin.expandedBytes || (total += size) > pin.expandedBytes ||
-        inventory.size >= pin.files) {
-      throw new Error('Unexpected path, duplicate entry, or size in the pinned Mozilla archive.');
-    }
-    inventory.set(name, size);
-  }
-  for (const path of inventory.keys()) {
-    for (let parent = dirname(path); parent !== '.'; parent = dirname(parent)) {
-      if (inventory.has(parent)) throw new Error('Conflicting file and directory in the pinned Mozilla archive.');
-    }
-  }
-  return inventory;
 }
 
 async function gnuTar(args: string[], stage: 'list' | 'extract'): Promise<string> {
