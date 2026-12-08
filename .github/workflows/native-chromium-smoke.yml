@@ -9,8 +9,10 @@ on:
       - 'scripts/fixtures/native-color-mix.mjs'
       - 'src/commands/install.ts'
       - 'src/lib/downloader.ts'
+      - 'src/lib/http-transport.ts'
       - 'src/lib/installer.ts'
       - 'src/lib/mapping.ts'
+      - 'src/lib/proxy-routing.ts'
       - 'src/lib/storage.ts'
 
 permissions:
