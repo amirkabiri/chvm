@@ -13,6 +13,7 @@ on:
       - 'src/lib/installer.ts'
       - 'src/lib/mapping.ts'
       - 'src/lib/proxy-routing.ts'
+      - 'src/lib/snapshot-archive-metadata.ts'
       - 'src/lib/storage.ts'
 
 permissions:
