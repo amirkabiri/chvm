@@ -360,6 +360,35 @@ Object.defineProperty(process, 'arch', {value:'${arch}'});
     expect(readFileSync(legacy, 'utf8')).toBe(prior);
   });
 
+  it('reads legacy revisions offline but rejects the same rows as a fresh download', () => {
+    const scoped = join(home, 'available.mac_arm.json');
+    const legacy = { version: '93.0.4548.0', revision: '894099', channel: null };
+    const original = JSON.stringify([legacy], null, 1) + '\n';
+    const list = ['ls', '--json'];
+    writeFileSync(scoped, original);
+    const before = runFixture(noFetch, list, 'arm64');
+    expect(before.status).toBe(0);
+    expect(JSON.parse(before.stdout)).toEqual({ available: [legacy], installed: {} });
+
+    const invalid = runFixture(sampleManifest('mac_arm', [legacy]), ['update', '--force'], 'arm64');
+    expect(invalid.status).toBe(1);
+    expect(invalid.stderr).toContain('Invalid Chromium version manifest');
+    expect(readFileSync(scoped, 'utf8')).toBe(original);
+    expect(readdirSync(home).some(name => name.startsWith('.manifest-'))).toBe(false);
+
+    const replacement = {
+      version: '93.0.4548.0',
+      channel: 'Canary',
+      chromium_main_branch_position: 894099,
+      upstreamMetadata: { marker: 'preserve me' },
+    };
+    const updated = runFixture(sampleManifest('mac_arm', [replacement]), ['update', '--force'], 'arm64');
+    expect(updated.status).toBe(0);
+    const after = runFixture(noFetch, list, 'arm64');
+    expect(after.status).toBe(0);
+    expect(JSON.parse(after.stdout)).toEqual({ available: [replacement], installed: {} });
+  });
+
   it('does not substitute legacy rows for an empty or corrupt scoped catalog', () => {
     const legacy = join(home, 'available.json');
     const scoped = join(home, 'available.mac.json');
