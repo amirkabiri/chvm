@@ -1,3 +1,9 @@
+## [1.12.0](https://github.com/amirkabiri/chvm/compare/v1.11.8...v1.12.0) (2026-12-08)
+
+### ✨ Features
+
+* add Firefox ESR 153.9.0 for Linux x64 ([f1883d4](https://github.com/amirkabiri/chvm/commit/f1883d4a998759f297a7b6b36734b31c9443b36b))
+
 ## [1.11.8](https://github.com/amirkabiri/chvm/compare/v1.11.7...v1.11.8) (2026-12-08)
 
 ### 📚 Documentation
