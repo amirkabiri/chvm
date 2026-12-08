@@ -93,14 +93,14 @@ The [isolated research guide](historical-snapshot-access.md) covers exact revisi
 
 ## Firefox ESR preview on Linux x64
 
-Use a non-root account with GNU tar and xz. The preview supports exact en-US Mozilla ESR builds `140.0esr` (historical) and `153.8.0esr`. With a chvm build that includes the newer pin:
+Use a non-root account with GNU tar and xz. Use chvm 1.12.0 or newer for the exact en-US Mozilla ESR build `153.9.0esr`:
 
 ```sh
-chvm install 153.8.0esr --provider firefox-mozilla
-chvm which 153.8.0esr --provider firefox-mozilla
+chvm install 153.9.0esr --provider firefox-mozilla
+chvm which 153.9.0esr --provider firefox-mozilla
 ```
 
-[Ubuntu 22.04 x64 CI](https://github.com/amirkabiri/chvm/actions/runs/47709119407/job/146270416796) used the returned executable to render a local page with Firefox's content-process sandbox active. See the [Firefox preview notes](firefox-linux-x64-preview.md) for both pins and the test scope. This preview does not manage `open`, `uninstall`, or Firefox updates.
+[Ubuntu 22.04 x64 CI](https://github.com/amirkabiri/chvm/actions/runs/48079659224/job/147523915956) verified offline reuse and rendered a local page with Firefox's content-process sandbox active. The `140.0esr` and `153.8.0esr` selectors still work. See the [Firefox preview notes](firefox-linux-x64-preview.md) for details. This preview does not manage `open`, `uninstall`, or Firefox updates.
 
 ## Detect Edge or Safari already installed on this machine
 
