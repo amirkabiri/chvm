@@ -6,6 +6,7 @@ on:
       - '.github/workflows/managed-firefox-mozilla.yml'
       - 'src/lib/firefox-mozilla.ts'
       - 'src/lib/http-transport.ts'
+      - 'src/lib/proxy-routing.ts'
       - 'src/commands/install.ts'
       - 'src/commands/which.ts'
       - 'tests/smoke/firefox_linux_loopback.py'

@@ -3,7 +3,8 @@ import { createServer, request, type RequestListener, type Server } from 'node:h
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fetchHttp, selectProxy } from '../../src/lib/http-transport.js';
+import { fetchHttp } from '../../src/lib/http-transport.js';
+import { selectProxy } from '../../src/lib/proxy-routing.js';
 import { downloadWithProgress } from '../../src/lib/downloader.js';
 
 describe('chvm proxy selection', () => {

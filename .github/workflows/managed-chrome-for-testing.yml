@@ -8,6 +8,7 @@ on:
       - 'scripts/managed-cft-lab/**'
       - 'src/lib/chrome-for-testing.ts'
       - 'src/lib/http-transport.ts'
+      - 'src/lib/proxy-routing.ts'
       - 'src/commands/install.ts'
       - 'src/commands/which.ts'
 

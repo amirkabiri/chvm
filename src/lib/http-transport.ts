@@ -1,43 +1,10 @@
 import { Agent, ProxyAgent, type Dispatcher } from 'undici';
+import { selectProxy } from './proxy-routing.js';
 
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 10;
 const proxyAgents = new Map<string, ProxyAgent>();
 const directAgent = new Agent();
-
-function envValue(env: NodeJS.ProcessEnv, key: string): string | undefined {
-  return env[key.toLowerCase()]?.trim() || env[key]?.trim() || undefined;
-}
-
-function normalizeHost(host: string): string {
-  return host.toLowerCase().replace(/\.$/, '');
-}
-
-function matchesNoProxy(url: URL, list: string): boolean {
-  const hostname = normalizeHost(url.hostname);
-  const port = url.port || (url.protocol === 'https:' ? '443' : '80');
-  return list.split(/[\s,]+/).some(part => {
-    if (part === '*') return true;
-    const match = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(part);
-    if (!match || (match[2] && match[2] !== port)) return false;
-    const pattern = normalizeHost(match[1]);
-    if (pattern.startsWith('*.') || pattern.startsWith('.')) {
-      const suffix = pattern.replace(/^\*?\./, '');
-      return Boolean(suffix) &&
-        (hostname === suffix || hostname.endsWith(`.${suffix}`));
-    }
-    return hostname === pattern;
-  });
-}
-
-export function selectProxy(
-  url: URL,
-  env: NodeJS.ProcessEnv = process.env
-): string | undefined {
-  if (matchesNoProxy(url, envValue(env, 'NO_PROXY') ?? '')) return;
-  const key = url.protocol === 'https:' ? 'HTTPS_PROXY' : 'HTTP_PROXY';
-  return envValue(env, key) ?? envValue(env, 'ALL_PROXY');
-}
 
 function proxyDispatcher(value: string): Dispatcher {
   const cached = proxyAgents.get(value);
@@ -89,7 +56,7 @@ export async function fetchHttp(
   const headers = new Headers(init?.headers);
   headers.delete('proxy-authorization');
   for (let hops = 0; ; hops++) {
-    const proxy = selectProxy(url);
+    const proxy = selectProxy(url, process.env);
     // Pass an explicit dispatcher even for bypasses so runtime-wide Node
     // proxy settings cannot override chvm's selection.
     const dispatcher = proxy ? proxyDispatcher(proxy) : directAgent;
