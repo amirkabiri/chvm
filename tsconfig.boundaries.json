@@ -11,6 +11,7 @@
     "src/lib/chromium-locator-registry.ts",
     "src/lib/chromium-selector.ts",
     "src/lib/crc32c.ts",
+    "src/lib/firefox-tar-inventory.ts",
     "src/lib/installed-executable.ts",
     "src/lib/installed-registry-encoding.ts",
     "src/lib/prepare-open.ts",
