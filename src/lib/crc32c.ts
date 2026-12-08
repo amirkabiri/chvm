@@ -19,7 +19,8 @@ export function createCrc32c(): {
     update(bytes) {
       let current = state;
       for (let index = 0; index < bytes.length; index++) {
-        current = (current >>> 8) ^ table[(current ^ bytes[index]) & 0xff];
+        // The loop bounds the byte index; the mask bounds the 256-entry table.
+        current = (current >>> 8) ^ table[(current ^ bytes[index]!) & 0xff]!;
       }
       state = current;
     },

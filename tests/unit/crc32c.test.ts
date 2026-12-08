@@ -13,6 +13,20 @@ describe('streaming CRC32C', () => {
     expect(crc32c.digestBase64()).toBe(expected);
   });
 
+  it('matches a bitwise reference for all single-byte values', () => {
+    for (let byte = 0; byte < 256; byte++) {
+      // Bit-at-a-time reference, independent of the production lookup table.
+      let expected = (0xffffffff ^ byte) >>> 0;
+      for (let bit = 0; bit < 8; bit++) {
+        expected = (expected >>> 1) ^ (expected & 1 ? 0x82f63b78 : 0);
+      }
+      const crc32c = createCrc32c();
+      crc32c.update(Uint8Array.of(byte));
+      const actual = Buffer.from(crc32c.digestBase64(), 'base64').readUInt32BE();
+      expect({ byte, crc: actual }).toEqual({ byte, crc: (expected ^ 0xffffffff) >>> 0 });
+    }
+  });
+
   it('uses only the supplied byte ranges and preserves state across empty chunks', () => {
     const bytes = Buffer.from('!123456789?');
     const crc32c = createCrc32c();
