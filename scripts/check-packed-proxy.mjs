@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer as createProxy } from 'node:http';
 import { createServer as createOrigin } from 'node:https';
 import { connect } from 'node:net';
@@ -197,15 +197,28 @@ try {
   assert.deepEqual(requested.slice(requestedBeforeGzip), [expectedTunnel]);
   assert.deepEqual(await readFile(catalog), priorCatalog);
 
-  const recovered = [{ version: '123.0.0.2', channel: 'Stable', chromium_main_branch_position: 124 }];
-  compressedCatalog = gzipSync(JSON.stringify(recovered));
-  await run(httpProxyEnv);
+  const recovered = [{ version: '123.0.0.2', channel: 'Stable', chromium_main_branch_position: 124, note: 'café' }];
+  const decodedLimit = 4 * 1024 * 1024;
+  const payload = Buffer.from(JSON.stringify(recovered));
+  const exactDecoded = Buffer.concat([payload, Buffer.alloc(decodedLimit - payload.length, 0x20)]);
+  compressedCatalog = gzipSync(Buffer.concat([exactDecoded, Buffer.from(' ')]));
+  assert.ok(compressedCatalog.byteLength < 10_000, 'Encoded payload must be well below the decoded limit');
+  await assert.rejects(run(httpProxyEnv), error =>
+    error.code === 1 && /Chromium catalog download exceeds 4 MiB/.test(error.stderr)
+  );
   assert.deepEqual(received.slice(receivedBeforeGzip), [expectedRequest, expectedRequest]);
   assert.deepEqual(requested.slice(requestedBeforeGzip), [expectedTunnel, expectedTunnel]);
+  assert.deepEqual(await readFile(catalog), priorCatalog);
+  assert.deepEqual((await readdir(home)).filter(name => name.startsWith('.manifest-')), []);
+
+  compressedCatalog = gzipSync(exactDecoded);
+  await run(httpProxyEnv);
+  assert.deepEqual(received.slice(receivedBeforeGzip), [expectedRequest, expectedRequest, expectedRequest]);
+  assert.deepEqual(requested.slice(requestedBeforeGzip), [expectedTunnel, expectedTunnel, expectedTunnel]);
   const recoveredCatalog = await readFile(catalog);
   assert.deepEqual(JSON.parse(recoveredCatalog.toString('utf8')), recovered);
   compressedCatalog = undefined;
-  console.log('Packed chvm preserved its catalog after malformed gzip-compressed JSON and recovered on retry.');
+  console.log('Packed chvm preserved its catalog after malformed JSON and oversized decoded gzip, then accepted exactly 4 MiB.');
 
   let insecureHits = 0;
   const insecurePort = await listen(createProxy((_req, res) => {
