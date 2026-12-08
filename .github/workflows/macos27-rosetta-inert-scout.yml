@@ -1,0 +1,40 @@
+name: macOS 27 inert Rosetta scout
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/macos27-rosetta-inert-scout.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'research-macos27-rosetta-inert'
+    runs-on: xcode-27
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Observe the native control and existing Rosetta receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(id -u)" -ne 0
+          /usr/bin/sw_vers
+          [[ "$(/usr/bin/sw_vers -productVersion)" = 27.* ]]
+          printf 'Runner image %s\n' "${ImageVersion:-unreported}"
+          work="$(mktemp -d "$RUNNER_TEMP/chvm-rosetta-scout.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          /usr/bin/clang -std=c11 -Wall -Wextra -Werror -arch arm64 scripts/probe-mac-translation.c -o "$work/native"
+          "$work/native"
+          if /usr/sbin/pkgutil --pkg-info com.apple.pkg.RosettaUpdateAuto >/dev/null 2>&1; then
+            printf '%s\n' '{"rosettaReceiptFound":true,"intelProbeExecuted":false,"browserExecuted":false}'
+          else
+            printf '%s\n' '{"rosettaReceiptFound":false,"intelProbeExecuted":false,"browserExecuted":false}'
+          fi
