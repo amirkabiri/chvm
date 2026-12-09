@@ -19,6 +19,10 @@ import { registerDetectCommand } from './commands/detect.js';
 import { registerUpgradeCommand } from './commands/upgrade.js';
 import { registerResearchCommand } from './commands/research.js';
 
+import { setupReleaseNotice } from './lib/release-notice-cli.js';
+
+const checkReleaseNotice = setupReleaseNotice(__filename, packageJson.version);
+
 const program = new Command();
 
 program
@@ -53,4 +57,9 @@ if (process.argv.length === 2) {
   process.exit(0);
 }
 
-program.parse();
+if (checkReleaseNotice) {
+  program.hook('preAction', (_program, command) => {
+    checkReleaseNotice(command.name());
+  });
+  program.parse();
+}
