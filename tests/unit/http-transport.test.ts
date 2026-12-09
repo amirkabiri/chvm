@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { once } from 'node:events';
 import { createServer, request, type RequestListener, type Server } from 'node:http';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -170,6 +171,38 @@ describe('chvm HTTP transport against loopback', () => {
     await expect(fetchHttp(endpoint.href, { signal: controller.signal })).rejects.toThrow(
       /^HTTP request failed\.$/
     );
+    expect(hits).toBe(2);
+  });
+
+  it('aborts a stalled response body and allows a fresh request to the same origin', async () => {
+    let responseClosed: Promise<unknown> | undefined;
+    let hits = 0;
+    const endpoint = await listen((_req, res) => {
+      if (++hits > 1) {
+        res.end('retry');
+        return;
+      }
+      responseClosed = once(res, 'close');
+      res.writeHead(200, { 'Content-Length': '2' });
+      res.write('x');
+    });
+
+    const controller = new AbortController();
+    const response = await fetchHttp(endpoint.href, { signal: controller.signal });
+    if (!response.body || !responseClosed) throw new Error('Expected a live response body');
+    const reader = response.body.getReader();
+    try {
+      const first = await reader.read();
+      expect(first.done).toBe(false);
+      expect(Buffer.from(first.value ?? []).toString()).toBe('x');
+      const stalled = expect(reader.read()).rejects.toMatchObject({ name: 'AbortError' });
+      controller.abort();
+      await stalled;
+      await responseClosed;
+    } finally {
+      reader.releaseLock();
+    }
+    expect(await (await fetchHttp(endpoint.href)).text()).toBe('retry');
     expect(hits).toBe(2);
   });
 
