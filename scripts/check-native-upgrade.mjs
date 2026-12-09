@@ -345,12 +345,15 @@ for (const [manager, scope] of [
   const old = await exec(cli, ['--version'], outsider, env);
   const trace = path.join(dir, 'origin-trace');
   const preload = path.join(dir, 'origin-trace.cjs');
-  if (win) {
+  const result = await exec(cli, ['upgrade'], outsider, env);
+  if (
+    win &&
+    result.status !== 0 &&
+    result.err.includes('Cannot prove which package manager')
+  ) {
     // Test-only proof. Record only fixture-relative paths or redacted values,
     // never manager environment/config values or process diagnostics.
-    await fs.writeFile(
-      preload,
-      `
+    const source = `
 const cp = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -363,7 +366,7 @@ const fixturePath = value => {
   const rel = path.relative(root, value);
   return rel.startsWith('..') || path.isAbsolute(rel) ? '<outside fixture>' : rel;
 };
-const report = value => fs.appendFileSync(trace, JSON.stringify(value) + '\n');
+const report = value => fs.appendFileSync(trace, JSON.stringify(value) + String.fromCharCode(10));
 if (entry && path.basename(entry) === 'cli.cjs') {
   report({ entry: fixturePath(entry), realEntry: fixturePath(fs.realpathSync(entry)) });
   cp.spawnSync = (file, args, options) => {
@@ -376,21 +379,14 @@ if (entry && path.basename(entry) === 'cli.cjs') {
     return out;
   };
 }
-`
-    );
-  }
-  const result = await exec(
-    cli,
-    ['upgrade'],
-    outsider,
-    win
-      ? {
-          ...env,
-          NODE_OPTIONS: '--require "' + preload.replaceAll('\\', '/') + '"',
-        }
-      : env
-  );
-  if (result.status !== 0 && win) {
+`;
+    // Validate the generated module before asking a native child to load it.
+    new Function(source);
+    await fs.writeFile(preload, source);
+    await exec(cli, ['upgrade'], outsider, {
+      ...env,
+      NODE_OPTIONS: '--require "' + preload.replaceAll('\\', '/') + '"',
+    });
     const record = await fs
       .readFile(trace, 'utf8')
       .catch(() => '<no origin trace>');
