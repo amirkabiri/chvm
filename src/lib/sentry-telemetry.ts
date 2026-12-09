@@ -3,8 +3,10 @@ import { request } from 'node:https';
 import { pathToFileURL } from 'node:url';
 import type { Event, StackFrame } from '@sentry/node-core/light';
 import packageJson from '../../package.json';
+import { selectProxy } from './proxy-routing.js';
 
 const dsn = 'https://00d480f1be6266cabd12a69889f212ae@o4504731452833792.ingest.us.sentry.io/4512573981065216';
+const ingress = new URL(dsn);
 const bundle = 'app:///dist/cli.cjs';
 const release = 'chvm@' + packageJson.version;
 const errorTimeout = 700;
@@ -17,7 +19,7 @@ export type CliOperation =
   | 'arguments' | 'fatal' | 'browser-startup';
 
 export function errorReportingEnabled(): boolean {
-  return process.env.CHVM_ERROR_REPORTING === '1';
+  return process.env.CHVM_ERROR_REPORTING === '1' && !sentryProxySelected();
 }
 
 // A frame is useful only when its stack location resolves to this exact bundled
@@ -56,14 +58,19 @@ function bundledDebugId(): string | undefined {
   }
 }
 
+// The SDK sender is deliberately direct and never bypasses chvm's proxy
+// policy. Skip this optional request if an HTTPS proxy was selected.
+export function sentryProxySelected(): boolean {
+  return selectProxy(ingress, process.env) !== undefined;
+}
+
 type RequestBody = string | Uint8Array;
 type EventRequest = (url: string, body: RequestBody, signal: AbortSignal) => Promise<number>;
 
 const sendHttps: EventRequest = async (target, body, signal) => {
   const url = new URL(target);
-  const api = new URL(dsn);
-  if (url.protocol !== 'https:' || url.host !== api.host || url.username || url.password ||
-      url.pathname !== '/api/4512573981065216/envelope/') return 0;
+  if (url.protocol !== 'https:' || url.host !== ingress.host || url.username || url.password ||
+      url.pathname !== '/api/4512573981065216/envelope/' || sentryProxySelected()) return 0;
   return new Promise((resolve, reject) => {
     const req = request(url, {
       method: 'POST',

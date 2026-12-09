@@ -1,9 +1,10 @@
 import { createInterface } from 'node:readline';
 import type { Command } from 'commander';
-import { sendFeedback } from '../lib/sentry-telemetry.js';
+import { sendFeedback, sentryProxySelected } from '../lib/sentry-telemetry.js';
 
 interface FeedbackIO {
   interactive: boolean;
+  proxySelected?: boolean;
   ask: (prompt: string) => Promise<string | undefined>;
   write: (line: string) => void;
   send: (message: string) => Promise<boolean>;
@@ -12,6 +13,10 @@ interface FeedbackIO {
 export async function collectFeedback(io: FeedbackIO): Promise<boolean> {
   if (!io.interactive) {
     io.write('Feedback needs an interactive terminal. Nothing was sent.');
+    return false;
+  }
+  if (io.proxySelected) {
+    io.write('This chvm version cannot send feedback through the configured HTTPS proxy. Nothing was sent.');
     return false;
   }
   io.write('Feedback goes to Sentry and the chvm maintainer. Do not include secrets or personal details.');
@@ -53,6 +58,7 @@ export function registerFeedbackCommand(program: Command): void {
       try {
         const ok = await collectFeedback({
           interactive,
+          proxySelected: sentryProxySelected(),
           write: line => process.stdout.write(line + '\n'),
           send: sendFeedback,
           ask: prompt => new Promise(resolve => {

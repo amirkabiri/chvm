@@ -38,24 +38,38 @@ function fixture() {
       throw new Error('credential-that-must-not-leave');
     });
   `);
-  const run = (opt: string, fatal: boolean, ...args: string[]) => {
+  const execute = (proxy: boolean, opt: string, fatal: boolean, ...args: string[]) => {
     if (fatal) rmSync(join(home, 'installed.json'));
     return spawnSync(
     process.execPath, ['--require', preload, cli, ...args], {
       env: {
         ...process.env, CHVM_HOME: home, CHVM_ERROR_REPORTING: opt, CHVM_FAKE_SENTRY_LOG: eventFile,
         CHVM_FAKE_FATAL: fatal ? '1' : '0',
+        no_proxy: proxy ? '' : 'o4504731452833792.ingest.us.sentry.io',
+        NO_PROXY: proxy ? '' : 'o4504731452833792.ingest.us.sentry.io',
+        HTTPS_PROXY: proxy ? 'http://127.0.0.1:9' : '',
+        https_proxy: proxy ? 'http://127.0.0.1:9' : '',
       },
       encoding: 'utf8', timeout: 5000,
     });
   };
-  return { run, eventFile, marker };
+  const run = (opt: string, fatal: boolean, ...args: string[]) => execute(false, opt, fatal, ...args);
+  const requireProxy = (...args: string[]) => execute(true, '1', false, ...args);
+  return { run, requireProxy, eventFile, marker };
 }
 
 describe('built CLI Sentry transport', () => {
   it('preserves local failures and makes no request when disabled', () => {
     const { run, eventFile } = fixture();
     const result = run('0', false, 'which', '1465706');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/Error:/);
+    expect(existsSync(eventFile)).toBe(false);
+  });
+
+  it('does not attempt direct HTTPS when chvm selects a configured proxy', () => {
+    const { requireProxy, eventFile } = fixture();
+    const result = requireProxy('which', '1465706');
     expect(result.status).toBe(1);
     expect(result.stderr).toMatch(/Error:/);
     expect(existsSync(eventFile)).toBe(false);
@@ -93,6 +107,19 @@ describe('built CLI Sentry transport', () => {
     expect(bytes.trim().split('\n')).toHaveLength(3);
     expect(JSON.parse(bytes.trim().split('\n')[2]).tags).toEqual({ operation: 'arguments' });
     expect(bytes).not.toContain(marker);
+  });
+
+  it('captures a usage error in a registered subcommand but not its help', () => {
+    const { run, eventFile } = fixture();
+    const help = run('1', false, 'which', '--help');
+    expect(help.status).toBe(0);
+    expect(existsSync(eventFile)).toBe(false);
+    const result = run('1', false, 'which');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/missing required argument/);
+    const bytes = readFileSync(eventFile, 'utf8');
+    expect(bytes.trim().split('\n')).toHaveLength(3);
+    expect(JSON.parse(bytes.trim().split('\n')[2]).tags).toEqual({ operation: 'arguments' });
   });
 
   it('attempts one report for an asynchronous fatal exception without hiding local output', () => {

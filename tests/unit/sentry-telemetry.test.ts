@@ -90,6 +90,13 @@ describe('interactive feedback', () => {
     expect(io.ask).not.toHaveBeenCalled();
     expect(io.send).not.toHaveBeenCalled();
   });
+  it('does not attempt feedback when a configured proxy must be used', async () => {
+    const io = { ...fake(['never prompt', 'send']), proxySelected: true };
+    expect(await collectFeedback(io)).toBe(false);
+    expect(io.write).toHaveBeenCalledWith(expect.stringContaining('configured HTTPS proxy'));
+    expect(io.ask).not.toHaveBeenCalled();
+    expect(io.send).not.toHaveBeenCalled();
+  });
   it('does not submit without affirmative consent', async () => {
     const io = fake(['  hello   ', '']);
     expect(await collectFeedback(io)).toBe(true);
