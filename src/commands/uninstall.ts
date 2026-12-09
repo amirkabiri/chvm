@@ -1,3 +1,4 @@
+import { reportCliError } from '../lib/sentry-telemetry.js';
 /**
  * uninstall command - Uninstall a specific Chromium version
  */
@@ -50,6 +51,8 @@ export async function uninstallCommand(
     });
   } catch (error) {
     console.error(chalk.red(`Error: ${(error as Error).message}`));
+    const report = reportCliError(error, 'uninstall');
+    if (report) await report;
     process.exit(1);
   }
 }

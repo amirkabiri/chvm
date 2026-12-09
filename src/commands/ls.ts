@@ -1,3 +1,4 @@
+import { reportCliError } from '../lib/sentry-telemetry.js';
 import { ChromiumRegistryTooLarge } from '../lib/installed-registry-encoding.js';
 /**
  * ls command - List available and installed Chromium versions
@@ -107,6 +108,8 @@ export async function lsCommand(options: LsCommandOptions): Promise<void> {
     }
   } catch (error) {
     console.error(chalk.red(`Error: ${(error as Error).message}`));
+    const report = reportCliError(error, 'list');
+    if (report) await report;
     process.exit(1);
   }
 }

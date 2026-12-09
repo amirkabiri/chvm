@@ -1,3 +1,4 @@
+import { reportCliError } from '../lib/sentry-telemetry.js';
 import type { Command } from 'commander';
 import { discoverSystemBrowsers } from '../lib/system-browser-discovery.js';
 
@@ -39,8 +40,10 @@ export async function detectCommand(options: DetectOptions): Promise<void> {
         console.log(`${provider}  ${state === 'not-found' ? 'not found' : 'could not verify'}`);
       }
     }
-  } catch {
+  } catch (error) {
     console.error('Error: System browser detection failed.');
+    const report = reportCliError(error, 'detect');
+    if (report) await report;
     process.exitCode = 1;
   }
 }

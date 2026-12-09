@@ -128,9 +128,74 @@ jobs:
           npm version 0.0.0-rehearsal --no-git-tag-version --ignore-scripts
           node scripts/release/rehearse-npm-artifact.mjs
 
+  sentry-source-maps:
+    name: Upload source maps from the verified release build
+    needs: [cli-checks, stage, handoff-rehearsal]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'amirkabiri/chvm' && needs.stage.outputs.outcome == 'candidate'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ENABLE_UPLOAD: ${{ vars.CHVM_SENTRY_UPLOAD }}
+    steps:
+      - name: Record disabled source-map upload
+        if: env.ENABLE_UPLOAD != 'true'
+        run: echo 'Sentry upload is disabled; no source maps were sent.'
+      - uses: actions/checkout@v4
+        if: env.ENABLE_UPLOAD == 'true'
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        if: env.ENABLE_UPLOAD == 'true'
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        if: env.ENABLE_UPLOAD == 'true'
+        with:
+          node-version: '22.24.0'
+          cache: pnpm
+      - if: env.ENABLE_UPLOAD == 'true'
+        run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        if: env.ENABLE_UPLOAD == 'true'
+        with:
+          artifact-ids: ${{ needs.stage.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/sentry-staged-candidate
+      - name: Rebuild private source maps and verify exact bundle bytes
+        if: env.ENABLE_UPLOAD == 'true'
+        env:
+          CANDIDATE_VERSION: ${{ needs.stage.outputs.version }}
+          CANDIDATE_INTEGRITY: ${{ needs.stage.outputs.integrity }}
+          CANDIDATE_SOURCE: ${{ github.sha }}
+        run: >-
+          node scripts/release/rebuild-sentry-artifact.mjs
+          "$RUNNER_TEMP/sentry-staged-candidate/release-candidate.tgz"
+          "$RUNNER_TEMP/sentry-source-maps"
+      - name: Upload only the matching executable and source map
+        if: env.ENABLE_UPLOAD == 'true'
+        shell: bash
+        env:
+          SENTRY_URL: https://sentry.io/
+          SENTRY_CLI_NO_TELEMETRY: 1
+          SENTRY_DISABLE_UPDATE_CHECK: 1
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          CANDIDATE_VERSION: ${{ needs.stage.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "${SENTRY_ORG:-}" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]
+          [[ "${SENTRY_PROJECT:-}" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]
+          test -n "${SENTRY_AUTH_TOKEN:-}"
+          pnpm exec sentry-cli sourcemaps upload --no-rewrite --wait=180 --release "chvm@$CANDIDATE_VERSION" "$RUNNER_TEMP/sentry-source-maps"
+
   release:
     name: Release
-    needs: [cli-checks, stage, handoff-rehearsal]
+    needs: [cli-checks, stage, handoff-rehearsal, sentry-source-maps]
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.stage.outputs.outcome == 'candidate'
