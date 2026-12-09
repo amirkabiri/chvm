@@ -16,6 +16,7 @@ import {
 } from './commands/index.js';
 import packageJson from '../package.json';
 import { registerDetectCommand } from './commands/detect.js';
+import { registerUpgradeCommand } from './commands/upgrade.js';
 import { registerResearchCommand } from './commands/research.js';
 import { registerFeedbackCommand } from './commands/feedback.js';
 import { errorReportingEnabled, reportCliError } from './lib/sentry-telemetry.js';
@@ -49,6 +50,7 @@ registerUninstallCommand(program);
 registerWhichCommand(program);
 registerDetectCommand(program);
 registerResearchCommand(program);
+registerUpgradeCommand(program);
 registerFeedbackCommand(program);
 
 // Show help if no command provided
