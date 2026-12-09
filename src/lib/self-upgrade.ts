@@ -178,7 +178,16 @@ function localOwner(copy: RunningCopy): LocalOwner | undefined {
   for (const cwd of possible) {
     if (!ownsCopy(cwd, copy) || !inside(cwd, copy.invoked)) continue;
     const manifest = readJson(join(cwd, 'package.json'));
-    if (!manifest || manifest.name === 'chvm') continue;
+    // Package-manager-owned global manifests may declare chvm but are not
+    // named application projects. Never reinterpret them as local when a
+    // global probe is unavailable.
+    if (
+      !manifest ||
+      typeof manifest.name !== 'string' ||
+      !manifest.name ||
+      manifest.name === 'chvm'
+    )
+      continue;
     const prod = object(manifest.dependencies)?.chvm;
     const dev = object(manifest.devDependencies)?.chvm;
     if (prod === undefined && dev === undefined) continue;
@@ -238,13 +247,23 @@ function localOwner(copy: RunningCopy): LocalOwner | undefined {
       );
     }
     const pnpmHome = process.env.PNPM_HOME;
+    const container = dirname(cwd);
+    const conventionalPnpmGlobal =
+      (basename(container) === 'global' && /^\d+$/.test(basename(cwd))) ||
+      (/^v\d+$/.test(basename(container)) &&
+        basename(dirname(container)) === 'global');
+    const conventionalYarnGlobal =
+      basename(cwd) === 'global' && basename(container) === 'yarn';
     if (
-      manager === 'pnpm' &&
-      pnpmHome &&
-      isAbsolute(pnpmHome) &&
-      inside(join(pnpmHome, 'global'), cwd)
-    )
+      (manager === 'yarn' && conventionalYarnGlobal) ||
+      (manager === 'pnpm' &&
+        (conventionalPnpmGlobal ||
+          (pnpmHome &&
+            isAbsolute(pnpmHome) &&
+            inside(join(pnpmHome, 'global'), cwd))))
+    ) {
       throw new Error(refusal);
+    }
 
     const npmHiddenLock = readJson(join(nodeModules, '.package-lock.json'));
     const npmNode = object(
@@ -393,6 +412,18 @@ function managerRunner(
         YARN_ENABLE_TELEMETRY: '0',
       },
     });
+    if (
+      name === 'pnpm' &&
+      args[0] === 'add' &&
+      result.status !== 0 &&
+      /\b(?:ERR_PNPM_NO_MATURE_MATCHING_VERSION|ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION)\b/.test(
+        (result.stderr ?? '') + '\n' + (result.stdout ?? '')
+      )
+    ) {
+      throw new Error(
+        'pnpm’s minimum release-age policy blocks the latest chvm. Try again when the release is eligible.'
+      );
+    }
     // Do not echo package-manager authentication or proxy diagnostics.
     return result.status === 0 && !result.error ? result.stdout : undefined;
   };
@@ -552,15 +583,68 @@ function latest(target: Target): string | undefined {
     : undefined;
 }
 
+function checkPnpmReleaseAge(target: Target, expected: string): void {
+  if (target.manager !== 'pnpm') return;
+  const modern = Number(target.managerVersion.split('.')[0]) >= 11;
+  // pnpm 11+ defaults to one day. An exact native add can accept a newer
+  // fallback on non-strict configurations; don't turn a normal latest upgrade
+  // into an implicit exception to the user's age policy.
+  const readSetting = (key: string) => {
+    const value = target.run(['config', 'get', key], target.cwd)?.trim();
+    if (value === undefined) {
+      throw new Error(
+        'Could not verify pnpm release-age settings. The chvm installation was not changed.'
+      );
+    }
+    return /^(?:undefined|null)?$/.test(value) ? undefined : value;
+  };
+  const rawAge = readSetting(
+    modern ? 'minimumReleaseAge' : 'minimum-release-age'
+  );
+  const minimum = rawAge === undefined ? (modern ? 1440 : 0) : Number(rawAge);
+  if (
+    !Number.isSafeInteger(minimum) ||
+    minimum < 0 ||
+    (rawAge !== undefined && !/^\d+$/.test(rawAge))
+  ) {
+    throw new Error(
+      'Could not verify pnpm release-age settings. The chvm installation was not changed.'
+    );
+  }
+  if (minimum === 0) return;
+  const times = object(
+    json(target.run(['view', 'chvm', 'time', '--json'], target.cwd))
+  );
+  const published = times?.[expected];
+  const stamp = typeof published === 'string' ? Date.parse(published) : NaN;
+  const wallTime = Date.now();
+  const rawReference = modern ? readSetting('referenceTime') : undefined;
+  const reference =
+    rawReference === undefined
+      ? wallTime
+      : Math.min(wallTime, Date.parse(rawReference));
+  if (!Number.isFinite(stamp) || !Number.isFinite(reference)) {
+    throw new Error(
+      'Could not verify that the latest chvm meets pnpm’s release-age policy. The installation was not changed.'
+    );
+  }
+  if (stamp > reference - minimum * 60_000) {
+    throw new Error(
+      'pnpm’s minimum release-age policy blocks the latest chvm. Try again when the release is eligible.'
+    );
+  }
+}
+
 function argsFor(target: Target, expected: string): string[] {
   const { manager, managerVersion, global, owner } = target;
   // Changing the version is the only requested manifest edit. Match the
   // original dependency group and simple semver prefix instead of moving it.
   const dev = owner?.group === 'devDependencies';
   const range = owner?.range;
+  const exact = 'chvm@' + expected;
   if (manager === 'npm') {
     return global
-      ? ['install', '--global', '--ignore-scripts', '--no-audit', 'chvm@latest']
+      ? ['install', '--global', '--ignore-scripts', '--no-audit', exact]
       : [
           'install',
           '--global=false',
@@ -569,7 +653,7 @@ function argsFor(target: Target, expected: string): string[] {
           '--no-audit',
           dev ? '--save-dev' : '--save-prod',
           range ? '--save-prefix=' + range : '--save-exact',
-          'chvm@latest',
+          exact,
         ];
   }
   if (manager === 'pnpm') {
@@ -583,6 +667,7 @@ function argsFor(target: Target, expected: string): string[] {
           '--global=false',
           '--ignore-scripts',
           dev ? '--save-dev' : '--save-prod',
+          ...(range ? [] : ['--save-exact']),
           pkg,
         ];
   }
@@ -590,30 +675,23 @@ function argsFor(target: Target, expected: string): string[] {
     const prefix =
       range === '^' ? '--caret' : range === '~' ? '--tilde' : '--exact';
     return global
-      ? [
-          'global',
-          'add',
-          '--ignore-scripts',
-          '--non-interactive',
-          'chvm@latest',
-        ]
+      ? ['global', 'add', '--ignore-scripts', '--non-interactive', exact]
       : [
           'add',
           '--ignore-scripts',
           '--non-interactive',
           ...(dev ? ['--dev'] : []),
           prefix,
-          'chvm@latest',
+          exact,
         ];
   }
-  const prefix =
-    range === '^' ? '--caret' : range === '~' ? '--tilde' : '--exact';
+  // Modern Yarn ignores prefix switches for explicitly versioned requests.
+  // Use the preflighted anchored range, or the exact stable version.
   return [
     'add',
     '--mode=skip-build',
     ...(dev ? ['--dev'] : []),
-    prefix,
-    'chvm@latest',
+    'chvm@' + (range ?? '') + expected,
   ];
 }
 
@@ -647,15 +725,29 @@ export function upgradeRunningChvm(argv: string | undefined): {
       );
     }
   }
-  if (target.manager === 'pnpm' && target.owner?.range) {
-    const selector = 'chvm@' + target.owner.range + expected;
-    const matches = json(
-      target.run(['view', selector, 'version', '--json'], target.cwd)
-    );
-    const versions = Array.isArray(matches) ? matches : [matches];
+  checkPnpmReleaseAge(target, expected);
+  const range = target.owner?.range;
+  if (
+    range &&
+    (target.manager === 'pnpm' ||
+      (target.manager === 'yarn' && !target.managerVersion.startsWith('1.')))
+  ) {
+    const selector = 'chvm@' + range + expected;
+    const result =
+      target.manager === 'pnpm'
+        ? json(target.run(['view', selector, 'version', '--json'], target.cwd))
+        : object(
+            json(
+              target.run(
+                ['npm', 'info', selector, '--fields', 'version', '--json'],
+                target.cwd
+              )
+            )
+          )?.version;
+    const versions = Array.isArray(result) ? result : [result];
     if (versions.length === 0 || !versions.every(value => value === expected)) {
       throw new Error(
-        'The pnpm range does not resolve uniquely to the stable latest chvm. Upgrade it manually.'
+        'The saved range does not resolve uniquely to the stable latest chvm. Upgrade it manually.'
       );
     }
   }

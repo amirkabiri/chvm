@@ -120,19 +120,35 @@ cp.spawnSync = (command, args, opts) => {
   const ok = stdout => ({ status: 0, stdout: stdout + '\\n', stderr: '' });
   const result = v => ok(JSON.stringify(v));
   if (args[0] === '--version') return ok(spec.managerVersion);
-  if (args[0] === 'root') return ok(spec.sandboxGlobal + require('node:path').sep + 'node_modules');
+  if (args[0] === 'root') {
+    if (opts.env.FAIL_GLOBAL_PROBE) return { status: 1, stdout: '', stderr: 'unavailable' };
+    return ok(spec.sandboxGlobal + require('node:path').sep + 'node_modules');
+  }
   if (args[0] === 'list') return result([{ dependencies: { chvm: { from: 'chvm', path: spec.packageRoot } } }]);
-  if (args[0] === 'global' && args[1] === 'dir') return ok(spec.sandboxGlobal);
+  if (args[0] === 'global' && args[1] === 'dir') {
+    if (opts.env.FAIL_GLOBAL_PROBE) return { status: 1, stdout: '', stderr: 'unavailable' };
+    return ok(spec.sandboxGlobal);
+  }
+  if (args[0] === 'config') return ok(args[2] === 'minimumReleaseAge'
+    ? opts.env.TEST_PNPM_MINIMUM_AGE || 'undefined' : 'undefined');
+  if (args[0] === 'view' && args[2] === 'time') return result({
+    [spec.registryLatest]: opts.env.TEST_PNPM_FRESH === '1' ? new Date().toISOString() : '2025-01-01T00:00:00Z',
+  });
   if (args[0] === 'view') return result(spec.registryLatest);
   if (args[0] === 'info') return result({ type: 'inspect', data: spec.registryLatest });
-  if (args[0] === 'npm' && args[1] === 'info') return result({ 'dist-tags': { latest: spec.registryLatest } });
+  if (args[0] === 'npm' && args[1] === 'info') {
+    return result(args.includes('version') ? { version: spec.registryLatest } :
+      { 'dist-tags': { latest: spec.registryLatest } });
+  }
   if (['add','install'].includes(args[0]) || (args[0]==='global' && args[1]==='add')) {
     if (opts.env.FAIL_TEST_UPGRADE) return { status: 2, stdout: '', stderr: 'secret auth header' };
     const pkg = JSON.parse(fs.readFileSync(spec.receipt, 'utf8'));
-    fs.writeFileSync(spec.receipt, JSON.stringify({ ...pkg, version: spec.registryLatest }));
+    const next = args.includes('chvm@latest') && opts.env.RACE_TEST_LATEST
+      ? '9.8.8' : spec.registryLatest;
+    fs.writeFileSync(spec.receipt, JSON.stringify({ ...pkg, version: next }));
     if (spec.scope === 'local') {
       const current = JSON.parse(fs.readFileSync(spec.project, 'utf8'));
-      current.devDependencies.chvm = '~' + spec.registryLatest;
+      current.devDependencies.chvm = '~' + next;
       fs.writeFileSync(spec.project, JSON.stringify(current));
     }
     return ok('simulated install');
@@ -201,7 +217,7 @@ cp.spawnSync = (command, args, opts) => {
           call.args[1] === 'add'
       );
     expect(calls).toHaveLength(1);
-    if (manager === 'pnpm')
+    if (manager === 'pnpm' || version === '4.12.0')
       expect(calls[0]?.args).toContain(
         scope === 'local' ? 'chvm@~9.8.7' : 'chvm@9.8.7'
       );
@@ -218,6 +234,51 @@ cp.spawnSync = (command, args, opts) => {
       ).toEqual({ chvm: '~9.8.7', other: '1.0.0' });
     }
   });
+
+  it.each<['npm' | 'yarn', string]>([
+    ['npm', '11.21.3'],
+    ['yarn', '1.22.22'],
+  ])(
+    'does not follow a moved dist-tag after verifying %s',
+    (manager, version) => {
+      const f = fixture(manager, 'local', version);
+      const response = f.run({ RACE_TEST_LATEST: '1' });
+      expect(response.status).toBe(0);
+      expect(f.calls().flatMap(c => c.args)).toContain('chvm@9.8.7');
+      expect(f.calls().flatMap(c => c.args)).not.toContain('chvm@latest');
+      expect(JSON.parse(readFileSync(f.receipt, 'utf8')).version).toBe('9.8.7');
+    }
+  );
+
+  it('does not reinterpret a Yarn deployment as a local project when its global probe fails', () => {
+    const f = fixture('yarn', 'global', '1.22.22');
+    const global = dirname(dirname(dirname(f.receipt)));
+    const manifest = join(global, 'package.json');
+    const original = '{"dependencies":{"chvm":"1.12.1"}}';
+    writeFileSync(manifest, original);
+    writeFileSync(join(global, 'yarn.lock'), '');
+    writeFileSync(join(global, 'node_modules', '.yarn-integrity'), '');
+    expect(f.run({ FAIL_GLOBAL_PROBE: '1' }).status).toBe(1);
+    expect(f.calls().flatMap(c => c.args)).not.toContain('add');
+    expect(readFileSync(manifest, 'utf8')).toBe(original);
+  });
+
+  it.each(['1440', 'undefined'])(
+    'does not make a pnpm exception for release-age %s',
+    minimumAge => {
+      const f = fixture('pnpm', 'global', '12.21.0');
+      const response = f.run({
+        TEST_PNPM_MINIMUM_AGE: minimumAge,
+        TEST_PNPM_FRESH: '1',
+      });
+      expect(response.status).toBe(1);
+      expect(response.stderr).toContain('minimum release-age policy blocks');
+      expect(f.calls().flatMap(c => c.args)).not.toContain('add');
+      expect(JSON.parse(readFileSync(f.receipt, 'utf8')).version).toBe(
+        original
+      );
+    }
+  );
 
   it('refuses conflicting lockfiles without querying or updating a registry', () => {
     const f = fixture('npm', 'local', '11.21.3');
