@@ -77,7 +77,12 @@ export async function startHistoricalMacFixture(candidate) {
         res.writeHead(422).end();
         return;
       }
-      const version = data.agent.match(/\b(?:HeadlessChrome|Chrome)\/(\d+\.\d+\.\d+\.\d+)(?=\s|$)/)?.[1];
+      const products = [...data.agent.matchAll(/(?:^|\s)(HeadlessChrome|Chrome)\/(\d+\.\d+\.\d+\.\d+)(?=\s|$)/g)];
+      if (products.length !== 1 || (candidate === 'intel50' && products[0][1] !== 'Chrome')) {
+        res.writeHead(422).end();
+        return;
+      }
+      const version = products[0][2];
       // The M108 control may report only its milestone. Keep the observed version as-is.
       if (version !== expected && !(candidate === 'arm108' && version === '108.0.0.0')) { res.writeHead(422).end(); return; }
       accepted = true;
