@@ -37,7 +37,13 @@ jobs:
       - run: pnpm build
       - run: npm run test:pack
       # The configured Jest discovery covers the offline suite, not browser runtime.
+      - name: Run offline Jest suites on Linux with loopback only
+        if: runner.os == 'Linux'
+        run: bash scripts/run-jest-isolated-linux.sh
+        env:
+          CHVM_INSTALL_EXPECT_HOST: linux/x64
       - name: Run offline Jest suites
+        if: runner.os != 'Linux'
         run: pnpm test --runInBand
         env:
           CHVM_INSTALL_EXPECT_HOST: ${{ matrix.os == 'macos-latest' && 'darwin/arm64' || matrix.os == 'windows-latest' && 'win32/x64' || 'linux/x64' }}
