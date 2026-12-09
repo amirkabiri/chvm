@@ -87,11 +87,20 @@ export async function withLock<T>(
 ): Promise<T> {
   const release = await acquireLock(chvmHome, options);
 
+  let operationFailed = false;
   try {
-    const result = await fn();
-    return result;
+    return await fn();
+  } catch (error) {
+    operationFailed = true;
+    throw error;
   } finally {
-    await releaseLock(release);
+    try {
+      await releaseLock(release);
+    } catch (error) {
+      if (!operationFailed) throw error;
+      // Preserve the command failure and report cleanup trouble separately.
+      console.warn('Warning: Could not release the chvm lock after the operation failed.');
+    }
   }
 }
 

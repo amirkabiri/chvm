@@ -135,6 +135,34 @@ describe('installer filesystem lock in an isolated home', () => {
     await expect(isLocked(home)).resolves.toBe(false);
   });
 
+  it('keeps the operation error when releasing the lock also fails', async () => {
+    const failure = new Error('fixture operation failed');
+    const release = jest.fn<() => Promise<void>>().mockRejectedValue(new Error('fixture release failed'));
+    const acquire = jest.spyOn(lockfile, 'lock').mockResolvedValue(release);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(withLock(home, async () => { throw failure; })).rejects.toBe(failure);
+      expect(release).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith('Warning: Could not release the chvm lock after the operation failed.');
+    } finally {
+      warn.mockRestore();
+      acquire.mockRestore();
+    }
+  });
+
+  it('reports a lock release error when the operation succeeds', async () => {
+    const failure = new Error('fixture release failed');
+    const release = jest.fn<() => Promise<void>>().mockRejectedValue(failure);
+    const acquire = jest.spyOn(lockfile, 'lock').mockResolvedValue(release);
+    try {
+      await expect(withLock(home, async () => 'done')).rejects.toBe(failure);
+      expect(release).toHaveBeenCalledTimes(1);
+    } finally {
+      acquire.mockRestore();
+    }
+  });
+
   it('propagates the callback error and releases the same lock for subsequent work', async () => {
     const failure = new Error('fixture callback failed');
     await expect(withLock(home, async () => {
