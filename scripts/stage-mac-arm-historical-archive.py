@@ -1,30 +1,68 @@
 """Stage a single pinned research ZIP in disposable storage. Never launch it."""
+from dataclasses import dataclass
 import hashlib
 import json
 import os
+import plistlib
 import re
 from pathlib import Path
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
 from zipfile import ZipFile
 
-PIN = "f0f2d79c2dc6ae7957ee4ffff2b4ffc3dccdcfef7e3df0cedef12755167d9ef1"
-SIZE = 116_242_173
 APP = "chrome-mac/Chromium.app"
 FW = APP + "/Contents/Frameworks/Chromium Framework.framework"
-LINKS = {
+ARM92_LINKS = {
     FW + "/Versions/Current": "92.0.4506.0",
     **{FW + "/" + name: "Versions/Current/" + name for name in
        ("Resources", "Libraries", "Chromium Framework", "XPCServices", "Helpers")},
 }
+CONTENTS = APP + "/Contents"
+MAIN = CONTENTS + "/MacOS/Chromium"
+INTEL50_FRAMEWORK = CONTENTS + "/Versions/50.0.2661.0/Chromium Framework.framework"
+
+@dataclass(frozen=True)
+class Archive:
+    identifier: str
+    sha256: str
+    size: int
+    entries: int
+    expanded: int
+    max_member: int
+    files: int
+    version: str
+    architecture: str
+    framework: str
+    links: dict[str, str]
+    archived_writable_files: frozenset[str] = frozenset()
+
+ARM92 = Archive(
+    "Mac_Arm/882387", "f0f2d79c2dc6ae7957ee4ffff2b4ffc3dccdcfef7e3df0cedef12755167d9ef1",
+    116_242_173, 311, 258_755_978, 170 * 1024 * 1024, 157, "92.0.4506.0", "arm64",
+    FW + "/Versions/92.0.4506.0/Chromium Framework", ARM92_LINKS,
+)
+INTEL50 = Archive(
+    "Mac/378085", "d5c13c6a4da0c66eeb970db4769dcf277e14c74d57e4231046f5bfe9dc6b8ec5",
+    87_036_631, 368, 269_092_117, 214_324_048, 186, "50.0.2661.0", "x86_64",
+    INTEL50_FRAMEWORK + "/Chromium Framework", {},
+    frozenset({
+        MAIN, INTEL50_FRAMEWORK + "/Chromium Framework",
+        INTEL50_FRAMEWORK + "/Helpers/crashpad_handler",
+        INTEL50_FRAMEWORK + "/Libraries/exif.so",
+        INTEL50_FRAMEWORK + "/Resources/app_mode_loader.app/Contents/MacOS/app_mode_loader",
+        CONTENTS + "/Versions/50.0.2661.0/Chromium Helper.app/Contents/MacOS/Chromium Helper",
+    }),
+)
+
 def need(condition, message):
     if not condition:
         raise ValueError(message)
 
-def stage(archive, output):
+def stage(archive, output, pin):
     # macOS may report a /var temporary path that resolves under /private/var.
     # Use that same canonical root for writes and the inward-link check.
     output = output.resolve(strict=True)
@@ -33,16 +71,16 @@ def stage(archive, output):
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     with os.fdopen(os.open(archive, flags), "rb") as f:
         observed = os.fstat(f.fileno())
-        need(stat.S_ISREG(observed.st_mode) and observed.st_size == SIZE
+        need(stat.S_ISREG(observed.st_mode) and observed.st_size == pin.size
              and observed.st_uid == os.getuid() and observed.st_nlink == 1,
              "Expected an owned, direct archive of the pinned length")
-        need(hashlib.file_digest(f, "sha256").hexdigest() == PIN, "Pinned archive digest mismatch")
+        need(hashlib.file_digest(f, "sha256").hexdigest() == pin.sha256, "Pinned archive digest mismatch")
         f.seek(0)
         with ZipFile(f) as z:
             entries = z.infolist()
-            need(len(entries) == 311 and sum(x.file_size for x in entries) == 258_755_978,
+            need(len(entries) == pin.entries and sum(x.file_size for x in entries) == pin.expanded,
                  "Pinned archive inventory mismatch")
-            index, folded, links = {}, set(), {}
+            index, folded, links, archived_writable = {}, set(), {}, set()
             for entry in entries:
                 need(entry.orig_filename == entry.filename, "Archive member name was normalized")
                 name = entry.filename.removesuffix("/")
@@ -58,16 +96,24 @@ def stage(archive, output):
                 folded.add(name.casefold())
                 need(kind in (stat.S_IFDIR, stat.S_IFREG, stat.S_IFLNK) and not mode & 0o7000,
                      "Unexpected member type or special mode")
-                need(entry.file_size <= 170 * 1024 * 1024, "Unexpected member size")
+                need(entry.file_size <= pin.max_member, "Unexpected member size")
                 need(entry.is_dir() == (kind == stat.S_IFDIR), "Member type and name disagree")
                 if kind == stat.S_IFREG:
+                    if name in pin.archived_writable_files and (mode & 0o777) == 0o777:
+                        archived_writable.add(name)
+                        # The historical ZIP uses 0777 for these exact files.
+                        # Preserve execution bits but do not grant group/other write access.
+                        mode &= ~0o022
                     need((mode & 0o777) in (0o644, 0o755), "Unexpected regular file permissions")
                 if kind == stat.S_IFLNK:
-                    need(name in LINKS and entry.file_size <= 128, "Unapproved symbolic link")
-                    need(z.read(entry) == LINKS[name].encode("ascii"), "Unexpected symbolic link target")
-                    links[name] = LINKS[name]
+                    need(name in pin.links and entry.file_size <= 128, "Unapproved symbolic link")
+                    need(z.read(entry) == pin.links[name].encode("ascii"), "Unexpected symbolic link target")
+                    links[name] = pin.links[name]
                 index[name] = (entry, kind, mode)
-            need(links == LINKS, "Missing an expected symbolic link")
+            need(links == pin.links, "Missing an expected symbolic link")
+            need(archived_writable == pin.archived_writable_files, "Unexpected writable-member inventory")
+            need(sum(v[1] == stat.S_IFREG for v in index.values()) == pin.files,
+                 "Unexpected regular file count")
             for name in index:
                 parent = Path(name).parent
                 while parent != Path("."):
@@ -94,21 +140,31 @@ def stage(archive, output):
                 need(output.joinpath(*name.split("/")).resolve(strict=True).is_relative_to(app),
                      "Link resolves outside staged bundle")
             files = sum(v[1] == stat.S_IFREG for v in index.values())
-            need(files == 157, "Unexpected regular file count")
+            if pin == INTEL50:
+                with (app / "Contents/Info.plist").open("rb") as info:
+                    need(plistlib.load(info)["CFBundleShortVersionString"] == pin.version,
+                         "Unexpected Chrome bundle version")
+                for name in (MAIN, pin.framework):
+                    with (output / name).open("rb") as binary:
+                        need(struct.unpack("<II", binary.read(8)) == (0xFEEDFACF, 0x01000007),
+                             "Expected a thin x86_64 Mach-O header")
             return app, files, len(links), sum(name.endswith("/_CodeSignature/CodeResources") for name in index)
 
 if __name__ == "__main__":
-    need(len(sys.argv) == 2, "Pass only the local exact ZIP")
-    with tempfile.TemporaryDirectory(prefix="chvm-arm-882387-owned-") as work:
-        app, files, links, resource_seals = stage(Path(sys.argv[1]), Path(work))
+    args = sys.argv[1:]
+    pin = ARM92
+    if args[:1] == ["--intel-m50"]:
+        pin = INTEL50
+        args = args[1:]
+    need(len(args) == 1 and not args[0].startswith("-"), "Pass [--intel-m50] and the local exact ZIP")
+    with tempfile.TemporaryDirectory(prefix="chvm-mac-historical-owned-") as work:
+        app, files, links, resource_seals = stage(Path(args[0]), Path(work), pin)
         signature = None
         architectures = None
         if sys.platform == "darwin":
             # Also check the direct framework binary, not a framework alias.
-            paths = [
-                app / "Contents/MacOS/Chromium",
-                app / "Contents/Frameworks/Chromium Framework.framework/Versions/92.0.4506.0/Chromium Framework",
-            ]
+            root = Path(work).resolve()
+            paths = [root / MAIN, root / pin.framework]
             architectures = []
             for binary in paths:
                 result = subprocess.run(
@@ -117,7 +173,7 @@ if __name__ == "__main__":
                     env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
                 )
                 archs = result.stdout.split()
-                need(archs == ["arm64"], "Unexpected staged Mach-O architecture")
+                need(archs == [pin.architecture], "Unexpected staged Mach-O architecture")
                 architectures.append(archs)
             # Static macOS signature verification only; never re-sign, change
             # quarantine, or execute a binary from the staged application.
@@ -158,7 +214,7 @@ if __name__ == "__main__":
                 "framework": inspect_signature(paths[1]),
             }
         print(json.dumps({
-            "archive": "Mac_Arm/882387",
+            "archive": pin.identifier,
             "files": files,
             "links": links,
             "bundleStaged": True,
@@ -167,3 +223,4 @@ if __name__ == "__main__":
             "staticSignature": signature,
             "browserExecuted": False,
         }))
+
