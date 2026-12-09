@@ -5,7 +5,7 @@ on:
   pull_request:
     paths:
       - 'docs/index.html'
-      - 'docs/assets/chvm-example-1.8.0.zip'
+      - 'docs/assets/chvm-example-1.8.0-node22.24.0.zip'
       - 'examples/e2e-pinned-chrome/**'
       - '.github/workflows/docs-example-download.yml'
 
@@ -37,14 +37,14 @@ jobs:
             examples/e2e-pinned-chrome
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.22.0'
+          node-version: '22.24.0'
       - name: Verify the website ZIP uses the tested runtime files and proxy settings
         shell: bash
         run: |
           set -euo pipefail
           dir="$(mktemp -d "$RUNNER_TEMP/chvm archive check.XXXXXXXX")"
           trap 'rm -rf -- "$dir"' EXIT
-          unzip -q docs/assets/chvm-example-1.8.0.zip -d "$dir"
+          unzip -q docs/assets/chvm-example-1.8.0-node22.24.0.zip -d "$dir"
           # The ZIP has its own README; compare every shared runtime file.
           for file in cypress.config.cjs fixture.html interaction.cy.js package-lock.json package.json playwright.config.cjs playwright.spec.cjs run.mjs; do
             cmp "examples/e2e-pinned-chrome/$file" "$dir/chvm-example/$file"
@@ -58,12 +58,12 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = x86_64
           test "$(id -u)" -ne 0
-          grep -Fq 'href="./assets/chvm-example-1.8.0.zip"' docs/index.html
+          grep -Fq 'href="./assets/chvm-example-1.8.0-node22.24.0.zip"' docs/index.html
           node -e 'const html = require("node:fs").readFileSync("docs/index.html", "utf8"); const command = html.match(/<code id="ci-code">([^<]*)<\/code>/)?.[1].replace(/\r\n/g, "\n"); if (command !== "npm ci --ignore-scripts\nnpm run e2e:playwright") throw new Error("Website quickstart drifted from the tested commands");'
           dir="$(mktemp -d "$RUNNER_TEMP/chvm example first run.XXXXXXXX")"
           trap 'rm -rf -- "$dir"' EXIT
           start_ms="$(date +%s%3N)"
-          unzip -q docs/assets/chvm-example-1.8.0.zip -d "$dir"
+          unzip -q docs/assets/chvm-example-1.8.0-node22.24.0.zip -d "$dir"
           cd "$dir/chvm-example"
           npm ci --ignore-scripts --no-audit --no-fund --cache "$dir/npm-cache"
           npm run "e2e:$EXAMPLE_RUNNER" | while IFS= read -r line; do
