@@ -65,3 +65,4 @@ jobs:
             'https://storage.googleapis.com/download/storage/v1/b/chromium-browser-snapshots/o/Mac%2F378085%2Fchrome-mac.zip?alt=media&generation=1456541813557000'
           tr -d '\r' < "$work/headers" | grep -iq '^x-goog-generation: 1456541813557000$'
           node --import tsx scripts/check-mac-arm-historical-archive.mts "$work/snapshot.zip" intel50
+          python3 scripts/stage-mac-arm-historical-archive.py --intel-m50 "$work/snapshot.zip"
