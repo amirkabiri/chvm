@@ -175,6 +175,9 @@ cp.spawnSync = (command, args, opts) => {
   }
   if (['add','install'].includes(args[0]) || (args[0]==='global' && args[1]==='add')) {
     if (opts.env.FAIL_TEST_UPGRADE) return { status: 2, stdout: '', stderr: 'secret auth header' };
+    if (opts.env.FAIL_TEST_PNPM_STORE) return {
+      status: 1, stdout: 'ERR_PNPM_UNEXPECTED_VIRTUAL_STORE fixture-private store path', stderr: '',
+    };
     const pkg = JSON.parse(fs.readFileSync(spec.receipt, 'utf8'));
     const next = args.includes('chvm@latest') && opts.env.RACE_TEST_LATEST
       ? '9.8.8' : spec.registryLatest;
@@ -348,6 +351,19 @@ cp.spawnSync = (command, args, opts) => {
       expect(readFileSync(f.project, 'utf8')).toBe(f.source);
     }
   );
+
+  it('reports pnpm global virtual-store refusal without revealing the manager path', () => {
+    const f = fixture('pnpm', 'global', '10.14.0');
+    const response = f.run({ FAIL_TEST_PNPM_STORE: '1' });
+    expect(response.status).toBe(1);
+    expect(response.stderr).toContain(
+      'pnpm refused to reuse its global virtual store'
+    );
+    expect(response.stderr).not.toContain('fixture-private store path');
+    expect(f.calls().filter(call => call.args[0] === 'add')).toHaveLength(1);
+    expect(JSON.parse(readFileSync(f.receipt, 'utf8')).version).toBe(original);
+    expect(readFileSync(f.registry, 'utf8')).toBe('keep');
+  });
 
   it('reports manager failure without echoing private diagnostics or changing a browser receipt', () => {
     const f = fixture('npm', 'local', '11.21.3');

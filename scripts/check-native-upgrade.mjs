@@ -14,7 +14,12 @@ if (!tools || !path.isAbsolute(tools))
   throw new Error('Provide an absolute UPGRADE_TOOLING_DIR');
 const win = process.platform === 'win32';
 const extension = win ? '.cmd' : '';
-const root = await fs.mkdtemp(path.join(os.tmpdir(), 'chvm-upgrade-matrix-'));
+// pnpm 10 itself can refuse an existing global virtual store if setup gives
+// it a directory alias. Use the real directory for manager configuration;
+// below, an npm shim still tests actual invocation through a directory alias.
+const root = await fs.mkdtemp(
+  path.join(await fs.realpath(os.tmpdir()), 'chvm-upgrade-matrix-')
+);
 const cliBundle = fileURLToPath(new URL('../dist/cli.cjs', import.meta.url));
 const compiled = await fs.readFile(cliBundle);
 const outsider = path.join(root, 'outside');
@@ -342,6 +347,13 @@ for (const [manager, scope] of [
     }
   }
 
+  const aliasedInvocation = manager === 'npm' && scope === 'local' && !win;
+  if (aliasedInvocation) {
+    const alias = path.join(dir, 'project-alias');
+    await fs.symlink(project, alias, 'dir');
+    cli = path.join(alias, 'node_modules', '.bin', 'chvm');
+  }
+
   const old = await exec(cli, ['--version'], outsider, env);
   const trace = path.join(dir, 'origin-trace');
   const preload = path.join(dir, 'origin-trace.cjs');
@@ -429,7 +441,10 @@ if (entry && ['cli.cjs', 'chvm'].includes(path.basename(entry))) {
     scope,
     managerInfo.out.trim(),
     process.platform,
-    'and lifecycle marker absent.'
+    aliasedInvocation
+      ? 'through an aliased directory;'
+      : 'through the installed shim;',
+    'lifecycle marker absent.'
   );
 }
 await assert.rejects(fs.access(marker));

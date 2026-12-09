@@ -443,6 +443,19 @@ function managerRunner(
         'pnpm’s minimum release-age policy blocks the latest chvm. Try again when the release is eligible.'
       );
     }
+    if (
+      name === 'pnpm' &&
+      args[0] === 'add' &&
+      args.includes('--global') &&
+      result.status !== 0 &&
+      /\bERR_PNPM_UNEXPECTED_VIRTUAL_STORE\b/.test(
+        (result.stderr ?? '') + '\n' + (result.stdout ?? '')
+      )
+    ) {
+      throw new Error(
+        'pnpm refused to reuse its global virtual store. Resolve the store path with pnpm, then try again.'
+      );
+    }
     // Do not echo package-manager authentication or proxy diagnostics.
     return result.status === 0 && !result.error ? result.stdout : undefined;
   };
