@@ -1,10 +1,17 @@
-import { Agent, ProxyAgent, type Dispatcher } from 'undici';
+import { isIP } from 'node:net';
+import { Agent, Client, ProxyAgent, buildConnector, fetch as bundledFetch, type Dispatcher } from 'undici';
 import { selectProxy } from './proxy-routing.js';
 
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 10;
 const proxyAgents = new Map<string, ProxyAgent>();
 const directAgent = new Agent();
+const useBundledFetch = Number(process.versions.undici?.split('.')[0]) >= 7;
+// Undici 7+ uses a different dispatch-handler API from our Undici 6 agents.
+// Keep fetch and the explicit direct/proxy dispatcher on the same API.
+function dispatchFetch(url: string, options: RequestInit & { dispatcher: Dispatcher }) {
+  return useBundledFetch ? bundledFetch(url, options) : fetch(url, options);
+}
 
 function proxyDispatcher(value: string): Dispatcher {
   const cached = proxyAgents.get(value);
@@ -26,7 +33,21 @@ function proxyDispatcher(value: string): Dispatcher {
         ).toString('base64')}`
       : undefined;
     // Keep credentials out of the agent URL and the origin request.
-    const agent = new ProxyAgent({ uri: proxy.origin, token, proxyTunnel: false });
+    const proxyHostname = proxy.hostname.replace(/^\[|\]$/g, '');
+    const connect = proxy.protocol === 'https:' && isIP(proxyHostname) ? buildConnector({}) : undefined;
+    const agent = new ProxyAgent({
+      uri: proxy.origin,
+      ...(token ? { token } : {}),
+      proxyTunnel: false,
+      // RFC 6066 forbids IP literals in SNI. Keep the original IP for
+      // dialing and certificate identity checks; omit only the SNI name.
+      ...(connect ? {
+        clientFactory: (origin: URL, options: object) => new Client(origin, {
+          ...options,
+          connect: (options, callback) => connect({ ...options, servername: '' }, callback),
+        }),
+      } : {}),
+    });
     proxyAgents.set(value, agent);
     return agent;
   } catch {
@@ -63,7 +84,7 @@ export async function fetchHttp(
     const options = { headers, redirect: 'manual' as const, dispatcher, signal: init?.signal };
     let response: Response;
     try {
-      response = await fetch(url.href, options);
+      response = await dispatchFetch(url.href, options);
     } catch {
       throw new Error(proxy
         ? 'HTTP request through the configured proxy failed.'

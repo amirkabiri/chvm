@@ -38,6 +38,24 @@ for (const [candidate, version, product] of [
   });
 }
 
+test('the M50 GUI fixture rejects headless and ambiguous observations', async () => {
+  const fixture = await startHistoricalMacFixture('intel50');
+  try {
+    const version = '50.0.2661.0';
+    const realForm = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_3) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' + version + ' Safari/537.36';
+    for (const agent of [
+      'HeadlessChrome/' + version,
+      'Chrome/' + version + ' HeadlessChrome/' + version,
+      'Chrome/' + version + ' Chrome/51.0.2704.0',
+      'Non-Chrome/' + version,
+    ]) {
+      assert.equal((await report(fixture.url, observation(agent))).status, 422);
+    }
+    assert.equal((await report(fixture.url, observation(realForm))).status, 204);
+    assert.deepEqual(await fixture.evidence, { candidate: 'intel50', width: 120, reportedVersion: version });
+  } finally { await fixture.close(); }
+});
+
 test('unrelated paths and wrong origins, versions, or layouts cannot fulfill the fixture', async () => {
   const fixture = await startHistoricalMacFixture('arm92');
   const correct = observation('Chrome/92.0.4506.0');

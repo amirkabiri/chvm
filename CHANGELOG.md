@@ -1,3 +1,15 @@
+## [1.13.0](https://github.com/amirkabiri/chvm/compare/v1.12.2...v1.13.0) (2026-12-09)
+
+### ✨ Features
+
+* **cli:** add installer-aware chvm upgrade ([#241](https://github.com/amirkabiri/chvm/issues/241)) ([0ffcda2](https://github.com/amirkabiri/chvm/commit/0ffcda2d7c39c4c3aba63e81bc42327f92421da3))
+
+## [1.12.2](https://github.com/amirkabiri/chvm/compare/v1.12.1...v1.12.2) (2026-12-09)
+
+### 🐛 Bug Fixes
+
+* restore catalog requests on newer Node runtimes ([#251](https://github.com/amirkabiri/chvm/issues/251)) ([0fdf24a](https://github.com/amirkabiri/chvm/commit/0fdf24a58f719c152e0ec58c94b8bfca77807dca)), closes [#242](https://github.com/amirkabiri/chvm/issues/242)
+
 ## [1.12.1](https://github.com/amirkabiri/chvm/compare/v1.12.0...v1.12.1) (2026-12-09)
 
 ### 🐛 Bug Fixes

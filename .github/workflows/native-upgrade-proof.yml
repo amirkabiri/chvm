@@ -1,0 +1,59 @@
+name: Native package-manager upgrade proof
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-upgrade-proof.yml'
+      - 'scripts/check-native-upgrade.mjs'
+      - 'src/cli.ts'
+      - 'src/commands/upgrade.ts'
+      - 'src/lib/self-upgrade.ts'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-upgrade-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    # Only the project’s own branches can schedule the extra native matrix.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    name: Upgrade through installed shims (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Prepare pinned Yarn fixture tools
+        shell: bash
+        env:
+          FIXTURE_TOOLS: ${{ runner.temp }}/chvm-upgrade-tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$FIXTURE_TOOLS"
+          cd "$FIXTURE_TOOLS"
+          npm pack --ignore-scripts --registry=https://registry.npmjs.org yarn@1.22.22 @yarnpkg/cli-dist@4.12.0
+          mkdir yarn1 yarn4
+          tar -xzf yarn-1.22.22.tgz --strip-components=1 -C yarn1
+          tar -xzf yarnpkg-cli-dist-4.12.0.tgz --strip-components=1 -C yarn4
+          chmod +x yarn1/bin/yarn.js yarn4/bin/yarn.js
+      - name: Exercise local and global installs with a fixture-only registry
+        env:
+          UPGRADE_TOOLING_DIR: ${{ runner.temp }}/chvm-upgrade-tools
+        run: node scripts/check-native-upgrade.mjs

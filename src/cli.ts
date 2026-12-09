@@ -16,6 +16,7 @@ import {
 } from './commands/index.js';
 import packageJson from '../package.json';
 import { registerDetectCommand } from './commands/detect.js';
+import { registerUpgradeCommand } from './commands/upgrade.js';
 import { registerResearchCommand } from './commands/research.js';
 
 const program = new Command();
@@ -44,6 +45,7 @@ registerUninstallCommand(program);
 registerWhichCommand(program);
 registerDetectCommand(program);
 registerResearchCommand(program);
+registerUpgradeCommand(program);
 
 // Show help if no command provided
 if (process.argv.length === 2) {

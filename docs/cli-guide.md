@@ -1,5 +1,13 @@
 # chvm CLI guide
 
+## Upgrading chvm
+
+Run `chvm upgrade` to update the copy you invoked to the configured registry’s stable `latest` version for `chvm`. It uses the installation's package manager and does not update installed browsers or profiles. Unlike `chvm update`, which refreshes only the browser catalog, `upgrade` updates the CLI itself.
+
+The command recognizes npm, pnpm and Yarn Classic global installs, and eligible local installs with one matching lockfile. Yarn 2+ must use the `node-modules` linker. A local upgrade can update its project's manifest and lockfile using the original manager; the command suppresses lifecycle scripts and keeps ordinary dependency and development-dependency pins in their group. Use your package manager directly for workspaces, Yarn Plug'n'Play, aliases, links, or ambiguous layouts. For a one-off invocation such as `npx chvm`, request `chvm@latest` in your original invocation instead. The command never chooses a different installation to work around an error. If pnpm’s release-age policy blocks the latest version, retry after the release is eligible.
+
+Older pnpm versions can reject global upgrades if their virtual store is reached through a symlinked directory. If pnpm reports a global virtual-store mismatch, resolve it with pnpm before retrying. chvm does not rewrite or relocate the pnpm store.
+
 ## Install one desktop Chromium snapshot
 
 The package requires Node.js 20 or newer. For a new setup, use a [maintained Node.js LTS release](https://nodejs.org/en/about/previous-releases). The commands work in a terminal on Apple Silicon macOS or Windows x64, including PowerShell.

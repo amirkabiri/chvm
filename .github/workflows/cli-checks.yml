@@ -50,6 +50,13 @@ jobs:
       - uses: actions/setup-node@v4
         if: runner.os == 'Linux'
         with:
+          node-version: '26.14.0'
+      - name: Check packed proxy routing on Node.js 26.14.0
+        if: runner.os == 'Linux'
+        run: bash scripts/run-packed-proxy-isolated-linux.sh
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Linux'
+        with:
           # Match package.json engines.node; the build and Jest still use .node-version.
           node-version: '20.0.0'
       - name: Check packed CLI on the minimum supported Node.js version
