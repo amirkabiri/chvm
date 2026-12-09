@@ -18,6 +18,8 @@ permissions: {}
 
 jobs:
   cli-checks:
+    # PRs already run the standalone unprivileged CLI checks on the merge SHA.
+    if: github.event_name == 'push'
     permissions:
       contents: read
     uses: ./.github/workflows/cli-checks.yml
