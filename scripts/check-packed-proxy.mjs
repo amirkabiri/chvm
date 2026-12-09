@@ -100,6 +100,7 @@ try {
   const requested = [];
   let redirectLocation;
   let compressedCatalog;
+  let catalogLengthOverstatement = 0;
   const received = [];
   const auth = 'Basic ' + Buffer.from('fixture-user:fixture-pass').toString('base64');
   const originPort = await listen(createOrigin({ cert: await readFile(cert), key: await readFile(key) },
@@ -113,7 +114,8 @@ try {
         res.writeHead(200, {
           'Content-Type': 'application/json',
           'Content-Encoding': 'gzip',
-          'Content-Length': compressedCatalog.length,
+          'Content-Length': compressedCatalog.length + catalogLengthOverstatement,
+          ...(catalogLengthOverstatement ? { Connection: 'close' } : {}),
         }).end(compressedCatalog);
         return;
       }
@@ -220,6 +222,31 @@ try {
   compressedCatalog = undefined;
   console.log('Packed chvm preserved its catalog after malformed JSON and oversized decoded gzip, then accepted exactly 4 MiB.');
 
+  // The gzip bytes are complete, but the HTTP response ends one byte before
+  // its declared length. A complete-looking JSON document is not enough.
+  const afterTruncation = [{ version: '123.0.0.3', channel: 'Stable', chromium_main_branch_position: 125 }];
+  const receivedBeforeTruncation = received.length;
+  const requestedBeforeTruncation = requested.length;
+  compressedCatalog = gzipSync(JSON.stringify(afterTruncation));
+  catalogLengthOverstatement = 1;
+  await assert.rejects(run(httpProxyEnv), error =>
+    error.code === 1 && /Failed to update:/.test(error.stderr) &&
+    !/fixture-user|fixture-pass/.test(error.stderr)
+  );
+  assert.deepEqual(received.slice(receivedBeforeTruncation), [expectedRequest]);
+  assert.deepEqual(requested.slice(requestedBeforeTruncation), [expectedTunnel]);
+  assert.deepEqual(await readFile(catalog), recoveredCatalog);
+  assert.deepEqual((await readdir(home)).filter(name => name.startsWith('.manifest-')), []);
+
+  catalogLengthOverstatement = 0;
+  await run(httpProxyEnv);
+  assert.deepEqual(received.slice(receivedBeforeTruncation), [expectedRequest, expectedRequest]);
+  assert.deepEqual(requested.slice(requestedBeforeTruncation), [expectedTunnel, expectedTunnel]);
+  const completeCatalog = await readFile(catalog);
+  assert.deepEqual(JSON.parse(completeCatalog.toString('utf8')), afterTruncation);
+  compressedCatalog = undefined;
+  console.log('Packed chvm preserved its cache after a short HTTP response, then accepted the same gzip bytes with complete framing.');
+
   let insecureHits = 0;
   const insecurePort = await listen(createProxy((_req, res) => {
     insecureHits++;
@@ -230,7 +257,7 @@ try {
     error.code === 1 && /Refusing an HTTPS-to-HTTP redirect/.test(error.stderr)
   );
   assert.equal(insecureHits, 0);
-  assert.deepEqual(await readFile(catalog), recoveredCatalog);
+  assert.deepEqual(await readFile(catalog), completeCatalog);
   console.log(`Packed chvm used HTTP and HTTPS proxies with normal TLS validation (Node ${process.version}).`);
 } finally {
   for (const socket of sockets) socket.destroy();
