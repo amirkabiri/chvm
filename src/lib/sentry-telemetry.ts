@@ -16,7 +16,7 @@ const uuidPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
 export type CliOperation =
   | 'install' | 'open' | 'update' | 'list' | 'uninstall' | 'which' | 'detect' | 'research'
-  | 'arguments' | 'fatal' | 'browser-startup';
+  | 'arguments' | 'fatal' | 'browser-startup' | 'upgrade';
 
 export function errorReportingEnabled(): boolean {
   return process.env.CHVM_ERROR_REPORTING === '1' && !sentryProxySelected();

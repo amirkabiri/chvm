@@ -64,6 +64,7 @@ describe('chvm upgrade (bundled CLI, no actual package-manager process or networ
       aliasedParent ? join(alias, relative(aliasedScope, path)) : path;
     const receipt = join(packageRoot, 'package.json');
     const trace = join(tmp, 'trace.jsonl');
+    const eventFile = join(tmp, 'events.jsonl');
     const project = join(owner, 'package.json');
     const source =
       '{ "name": "fixture", "devDependencies": { "chvm": "~1.12.1", "other": "1.0.0" } }\n';
@@ -133,6 +134,21 @@ describe('chvm upgrade (bundled CLI, no actual package-manager process or networ
       `
 const cp = require('node:child_process');
 const fs = require('node:fs');
+const { EventEmitter } = require('node:events');
+require('node:https').request = (address, _options, done) => {
+  const url = new URL(String(address));
+  if (url.origin !== 'https://o4504731452833792.ingest.us.sentry.io' ||
+      url.pathname !== '/api/4512573981065216/envelope/') throw new Error('Fixture refuses unexpected HTTPS');
+  const req = new EventEmitter();
+  req.end = body => {
+    fs.appendFileSync(process.env.CHVM_UPGRADE_TEST_EVENTS, Buffer.from(body).toString() + '\\n');
+    const response = new EventEmitter();
+    response.statusCode = 200;
+    response.resume = () => process.nextTick(() => response.emit('end'));
+    done(response);
+  };
+  return req;
+};
 const spec = ${JSON.stringify({
         command,
         owner,
@@ -203,6 +219,11 @@ cp.spawnSync = (command, args, opts) => {
             ...process.env,
             PATH: bin,
             CHVM_HOME: home,
+            CHVM_ERROR_REPORTING: '0',
+            CHVM_UPGRADE_TEST_EVENTS: eventFile,
+            NODE_USE_ENV_PROXY: '0',
+            no_proxy: 'o4504731452833792.ingest.us.sentry.io',
+            NO_PROXY: 'o4504731452833792.ingest.us.sentry.io',
             // A package-manager hint from random shell state must be ignored.
             npm_config_user_agent: 'unrelated/99.0.0',
             ...env,
@@ -227,7 +248,9 @@ cp.spawnSync = (command, args, opts) => {
                 }
             )
         : [];
-    return { run, calls, entry, owner, receipt, project, registry, source };
+    return {
+      run, calls, entry, owner, receipt, project, registry, source, eventFile,
+    };
   }
 
   it.each<[Manager, Scope, string]>([
@@ -371,6 +394,31 @@ cp.spawnSync = (command, args, opts) => {
     expect(response.status).toBe(1);
     expect(response.stderr).toContain('did not verify a successful upgrade');
     expect(response.stderr).not.toContain('secret auth header');
+    expect(readFileSync(f.project, 'utf8')).toBe(f.source);
+    expect(readFileSync(f.registry, 'utf8')).toBe('keep');
+    expect(existsSync(f.eventFile)).toBe(false);
+
+    const optedIn = f.run({ FAIL_TEST_UPGRADE: '1', CHVM_ERROR_REPORTING: '1' });
+    expect(optedIn.status).toBe(response.status);
+    expect(optedIn.stdout).toBe(response.stdout);
+    expect(optedIn.stderr).toBe(response.stderr);
+    const envelope = readFileSync(f.eventFile, 'utf8');
+    const rows = envelope.trim().split('\n');
+    expect(rows).toHaveLength(3);
+    expect(JSON.parse(rows[1]!).type).toBe('event');
+    const payload = JSON.parse(rows[2]!);
+    expect(payload.tags).toEqual({ operation: 'upgrade' });
+    expect(payload.exception.values[0].value).toBe('chvm command failed');
+    expect(envelope).not.toContain('secret auth header');
+    expect(envelope).not.toContain('did not verify a successful upgrade');
+    expect(envelope).not.toContain(JSON.stringify(f.owner).slice(1, -1));
+    expect(envelope).not.toContain(f.owner.replaceAll('\\', '/'));
+    expect(envelope).not.toContain('chvm@9.8.7');
+    const installs = f.calls().filter(call => call.args[0] === 'install');
+    expect(installs).toHaveLength(2); // One native invocation in each run, no retry.
+    expect(
+      installs.every(call => call.args.includes('--ignore-scripts') && call.cwd === f.owner)
+    ).toBe(true);
     expect(readFileSync(f.project, 'utf8')).toBe(f.source);
     expect(readFileSync(f.registry, 'utf8')).toBe('keep');
   });
