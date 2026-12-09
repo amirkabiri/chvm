@@ -343,7 +343,54 @@ for (const [manager, scope] of [
   }
 
   const old = await exec(cli, ['--version'], outsider, env);
-  const result = await exec(cli, ['upgrade'], outsider, env);
+  const trace = path.join(dir, 'origin-trace');
+  const preload = path.join(dir, 'origin-trace.cjs');
+  if (win) {
+    // Test-only proof. Record only fixture-relative paths or redacted values,
+    // never manager environment/config values or process diagnostics.
+    await fs.writeFile(
+      preload,
+      `
+const cp = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const root = ${JSON.stringify(root)};
+const trace = ${JSON.stringify(trace)};
+const entry = process.argv[1];
+const spawn = cp.spawnSync;
+const fixturePath = value => {
+  if (typeof value !== 'string' || !path.isAbsolute(value)) return '<not a path>';
+  const rel = path.relative(root, value);
+  return rel.startsWith('..') || path.isAbsolute(rel) ? '<outside fixture>' : rel;
+};
+const report = value => fs.appendFileSync(trace, JSON.stringify(value) + '\n');
+if (entry && path.basename(entry) === 'cli.cjs') {
+  report({ entry: fixturePath(entry), realEntry: fixturePath(fs.realpathSync(entry)) });
+  cp.spawnSync = (file, args, options) => {
+    const out = spawn(file, args, options);
+    const version = args.includes('--version');
+    const location = args.includes('root') || args.includes('dir');
+    report({ bin: path.basename(file), entry: path.basename(args[0] || ''),
+      version, location, status: out.status, error: out.error?.code,
+      ...(location ? { reported: fixturePath(out.stdout?.trim()) } : {}) });
+    return out;
+  };
+}
+`
+    );
+  }
+  const result = await exec(
+    cli,
+    ['upgrade'],
+    outsider,
+    win ? { ...env, NODE_OPTIONS: '--require "' + preload + '"' } : env
+  );
+  if (result.status !== 0 && win) {
+    const record = await fs
+      .readFile(trace, 'utf8')
+      .catch(() => '<no origin trace>');
+    console.log('Native fixture origin:', manager, scope, record);
+  }
   const now = await exec(cli, ['--version'], outsider, env);
   const manifest =
     scope === 'local'
@@ -375,6 +422,7 @@ for (const [manager, scope] of [
     'Verified',
     manager,
     scope,
+    managerInfo.out.trim(),
     process.platform,
     'and lifecycle marker absent.'
   );

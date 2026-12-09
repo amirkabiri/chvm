@@ -354,6 +354,11 @@ function commandFor(
         for (const dir of [
           join(path, 'node_modules'),
           join(path, '..', 'node_modules'),
+          // npm/pnpm create a Windows shim in <package>/node_modules/.bin.
+          ...(basename(path) === '.bin' &&
+          basename(dirname(path)) === 'node_modules'
+            ? [dirname(path)]
+            : []),
         ]) {
           for (const candidate of names[name]) {
             const js = real(join(dir, candidate));
