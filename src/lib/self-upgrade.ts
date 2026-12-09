@@ -483,10 +483,19 @@ function classify(copy: RunningCopy): Target {
     if (!path) continue;
     let globalPath: string | undefined;
     if (manager === 'pnpm') {
-      const proposed = inside(path, copy.invokedPackage)
+      // pnpm 10 reports global/5/node_modules, while its global shim runs
+      // global/5/.pnpm/... directly. Newer pnpm reports the shared global
+      // deployment root. Still require the exact matching listed artifact.
+      const legacy = basename(path) === 'node_modules';
+      const scope = legacy ? dirname(path) : path;
+      const proposed = inside(scope, copy.invokedPackage)
         ? pnpmGlobalPath(run, root)
         : undefined;
-      if (proposed && (inside(path, proposed) || same(path, dirname(proposed))))
+      if (
+        proposed &&
+        inside(scope, proposed) &&
+        (!legacy || ownsCopy(scope, copy))
+      )
         globalPath = proposed;
     } else {
       globalPath =

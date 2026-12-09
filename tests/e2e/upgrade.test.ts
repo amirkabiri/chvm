@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  symlinkSync,
   realpathSync,
   writeFileSync,
 } from 'node:fs';
@@ -42,10 +43,19 @@ describe('chvm upgrade (bundled CLI, no actual package-manager process or networ
     const bin = join(tmp, 'tools');
     const home = join(tmp, 'browser data');
     const registry = join(home, 'installed.json');
+    const legacy =
+      manager === 'pnpm' &&
+      scope === 'global' &&
+      managerVersion.startsWith('10.');
+    const sandboxGlobal = legacy
+      ? join(tmp, 'global', '5')
+      : join(tmp, 'global');
     const packageRoot =
       scope === 'local'
         ? join(owner, 'node_modules', 'chvm')
-        : join(tmp, 'global', 'node_modules', 'chvm');
+        : legacy
+          ? join(sandboxGlobal, '.pnpm', 'chvm@1.12.1', 'node_modules', 'chvm')
+          : join(sandboxGlobal, 'node_modules', 'chvm');
     const entry = join(packageRoot, 'dist', 'cli.cjs');
     const receipt = join(packageRoot, 'package.json');
     const trace = join(tmp, 'trace.jsonl');
@@ -63,6 +73,14 @@ describe('chvm upgrade (bundled CLI, no actual package-manager process or networ
       '{"name":"different-project","dependencies":{"chvm":"1.0.0"}}\n'
     );
     copyFileSync(bundled, entry);
+    if (legacy) {
+      mkdirSync(join(sandboxGlobal, 'node_modules'), { recursive: true });
+      symlinkSync(
+        packageRoot,
+        join(sandboxGlobal, 'node_modules', 'chvm'),
+        'junction'
+      );
+    }
     const marker = {
       npm: ['package-lock.json', '.package-lock.json'],
       pnpm: ['pnpm-lock.yaml', '.modules.yaml'],
@@ -111,7 +129,7 @@ const spec = ${JSON.stringify({
         trace,
         packageRoot,
         registryLatest,
-        sandboxGlobal: join(tmp, 'global'),
+        sandboxGlobal,
       })};
 cp.spawnSync = (command, args, opts) => {
   if (command !== spec.command || opts.shell !== false) throw new Error('unexpected command');
@@ -199,6 +217,7 @@ cp.spawnSync = (command, args, opts) => {
     ['npm', 'global', '11.21.3'],
     ['pnpm', 'local', '11.25.0'],
     ['pnpm', 'global', '11.25.0'],
+    ['pnpm', 'global', '10.14.0'],
     ['yarn', 'local', '1.22.22'],
     ['yarn', 'global', '1.22.22'],
     ['yarn', 'local', '4.12.0'],
