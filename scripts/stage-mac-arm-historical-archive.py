@@ -1,4 +1,5 @@
 """Stage a single pinned research ZIP in disposable storage. Never launch it."""
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
@@ -150,14 +151,31 @@ def stage(archive, output, pin):
                              "Expected a thin x86_64 Mach-O header")
             return app, files, len(links), sum(name.endswith("/_CodeSignature/CodeResources") for name in index)
 
+@contextmanager
+def private_stage(keep):
+    # Use a private generated directory, not a caller-supplied destination.
+    work = tempfile.mkdtemp(prefix="chvm-mac-historical-owned-")
+    completed = False
+    try:
+        yield work
+        completed = True
+    finally:
+        if not keep or not completed:
+            shutil.rmtree(work)
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     pin = ARM92
     if args[:1] == ["--intel-m50"]:
         pin = INTEL50
         args = args[1:]
-    need(len(args) == 1 and not args[0].startswith("-"), "Pass [--intel-m50] and the local exact ZIP")
-    with tempfile.TemporaryDirectory(prefix="chvm-mac-historical-owned-") as work:
+    keep = args[:1] == ["--keep-staged"]
+    if keep:
+        args = args[1:]
+    need(len(args) == 1 and not args[0].startswith("-"),
+         "Pass [--intel-m50] [--keep-staged] and the local exact ZIP")
+    with private_stage(keep) as work:
         app, files, links, resource_seals = stage(Path(args[0]), Path(work), pin)
         signature = None
         architectures = None
@@ -213,7 +231,7 @@ if __name__ == "__main__":
                 "main": inspect_signature(paths[0]),
                 "framework": inspect_signature(paths[1]),
             }
-        print(json.dumps({
+        result = {
             "archive": pin.identifier,
             "files": files,
             "links": links,
@@ -222,5 +240,8 @@ if __name__ == "__main__":
             "mainAndFrameworkArchitectures": architectures,
             "staticSignature": signature,
             "browserExecuted": False,
-        }))
+        }
+        if keep:
+            result["stagedBundle"] = str(app)
+    print(json.dumps(result))
 
