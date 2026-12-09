@@ -1,4 +1,5 @@
 """Stage a single pinned research ZIP in disposable storage. Never launch it."""
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
@@ -58,6 +59,17 @@ INTEL50 = Archive(
     }),
 )
 
+ARM108 = Archive(
+    "Mac_Arm/1048383", "1a51ad0edb777ffd4e59d3dbf0340b7c0fa08e26cc4ffa1e13c13f49fe947a9d",
+    118_730_187, 309, 258_295_350, 172_288_240, 157, "108.0.5306.0", "arm64",
+    FW + "/Versions/108.0.5306.0/Chromium Framework",
+    {
+        FW + "/Versions/Current": "108.0.5306.0",
+        **{FW + "/" + name: "Versions/Current/" + name for name in
+           ("Resources", "Libraries", "Chromium Framework", "Helpers")},
+    },
+)
+
 def need(condition, message):
     if not condition:
         raise ValueError(message)
@@ -114,6 +126,11 @@ def stage(archive, output, pin):
             need(archived_writable == pin.archived_writable_files, "Unexpected writable-member inventory")
             need(sum(v[1] == stat.S_IFREG for v in index.values()) == pin.files,
                  "Unexpected regular file count")
+            if pin == ARM108:
+                # The exact M108 ZIP omits only its top-level directory.
+                # All descendants must still have exact-case direct parents.
+                need("chrome-mac" not in folded, "Unexpected explicit M108 root")
+                index["chrome-mac"] = (None, stat.S_IFDIR, 0o755)
             for name in index:
                 parent = Path(name).parent
                 while parent != Path("."):
@@ -140,24 +157,40 @@ def stage(archive, output, pin):
                 need(output.joinpath(*name.split("/")).resolve(strict=True).is_relative_to(app),
                      "Link resolves outside staged bundle")
             files = sum(v[1] == stat.S_IFREG for v in index.values())
-            if pin == INTEL50:
+            if pin in (INTEL50, ARM108):
                 with (app / "Contents/Info.plist").open("rb") as info:
                     need(plistlib.load(info)["CFBundleShortVersionString"] == pin.version,
                          "Unexpected Chrome bundle version")
+                cpu = 0x01000007 if pin.architecture == 'x86_64' else 0x0100000C
                 for name in (MAIN, pin.framework):
                     with (output / name).open("rb") as binary:
-                        need(struct.unpack("<II", binary.read(8)) == (0xFEEDFACF, 0x01000007),
-                             "Expected a thin x86_64 Mach-O header")
+                        need(struct.unpack("<II", binary.read(8)) == (0xFEEDFACF, cpu),
+                             f"Expected a thin {pin.architecture} Mach-O header")
             return app, files, len(links), sum(name.endswith("/_CodeSignature/CodeResources") for name in index)
+
+@contextmanager
+def private_stage(keep):
+    # Use a private generated directory, not a caller-supplied destination.
+    work = tempfile.mkdtemp(prefix="chvm-mac-historical-owned-")
+    completed = False
+    try:
+        yield work
+        completed = True
+    finally:
+        if not keep or not completed:
+            shutil.rmtree(work)
+
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    pin = ARM92
-    if args[:1] == ["--intel-m50"]:
-        pin = INTEL50
+    selection = {"--intel-m50": INTEL50, "--arm-m108-control": ARM108}
+    pin = selection[args.pop(0)] if args and args[0] in selection else ARM92
+    keep = args[:1] == ["--keep-staged"]
+    if keep:
         args = args[1:]
-    need(len(args) == 1 and not args[0].startswith("-"), "Pass [--intel-m50] and the local exact ZIP")
-    with tempfile.TemporaryDirectory(prefix="chvm-mac-historical-owned-") as work:
+    need(len(args) == 1 and not args[0].startswith("-"),
+         "Pass [--intel-m50|--arm-m108-control] [--keep-staged] and the local exact ZIP")
+    with private_stage(keep) as work:
         app, files, links, resource_seals = stage(Path(args[0]), Path(work), pin)
         signature = None
         architectures = None
@@ -213,7 +246,7 @@ if __name__ == "__main__":
                 "main": inspect_signature(paths[0]),
                 "framework": inspect_signature(paths[1]),
             }
-        print(json.dumps({
+        result = {
             "archive": pin.identifier,
             "files": files,
             "links": links,
@@ -222,5 +255,8 @@ if __name__ == "__main__":
             "mainAndFrameworkArchitectures": architectures,
             "staticSignature": signature,
             "browserExecuted": False,
-        }))
+        }
+        if keep:
+            result["stagedBundle"] = str(app)
+    print(json.dumps(result))
 
