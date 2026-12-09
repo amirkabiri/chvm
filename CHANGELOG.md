@@ -1,3 +1,9 @@
+## [1.12.1](https://github.com/amirkabiri/chvm/compare/v1.12.0...v1.12.1) (2026-12-09)
+
+### 🐛 Bug Fixes
+
+* **lock:** keep the command error when lock cleanup also fails ([#234](https://github.com/amirkabiri/chvm/issues/234)) ([73511c0](https://github.com/amirkabiri/chvm/commit/73511c03136d4fcd972d27825c8b373dbd87c6c2))
+
 ## [1.12.0](https://github.com/amirkabiri/chvm/compare/v1.11.8...v1.12.0) (2026-12-08)
 
 ### ✨ Features
