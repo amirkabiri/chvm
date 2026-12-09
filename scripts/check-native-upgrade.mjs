@@ -383,7 +383,12 @@ if (entry && path.basename(entry) === 'cli.cjs') {
     cli,
     ['upgrade'],
     outsider,
-    win ? { ...env, NODE_OPTIONS: '--require "' + preload + '"' } : env
+    win
+      ? {
+          ...env,
+          NODE_OPTIONS: '--require "' + preload.replaceAll('\\', '/') + '"',
+        }
+      : env
   );
   if (result.status !== 0 && win) {
     const record = await fs
