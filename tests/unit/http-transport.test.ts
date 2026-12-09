@@ -206,6 +206,27 @@ describe('chvm HTTP transport against loopback', () => {
     expect(hits).toBe(2);
   });
 
+  it('closes a stalled redirect response without following it for a pinned request', async () => {
+    let responseClosed: Promise<unknown> | undefined;
+    const paths: Array<string | undefined> = [];
+    const endpoint = await listen((req, res) => {
+      paths.push(req.url);
+      if (req.url !== '/pinned') {
+        res.end('unexpected destination');
+        return;
+      }
+      responseClosed = once(res, 'close');
+      res.writeHead(302, { Location: '/other', 'Content-Length': '2' });
+      res.write('x');
+    });
+
+    await expect(fetchHttp(new URL('/pinned', endpoint).href, { rejectRedirects: true }))
+      .rejects.toThrow(/^Refusing a redirect for a pinned HTTP request\.$/);
+    if (!responseClosed) throw new Error('Expected the redirect response to open');
+    await responseClosed;
+    expect(paths).toEqual(['/pinned']);
+  });
+
   it('does not fall back after a proxy socket failure; diagnostics contain no credentials', async () => {
     let directHits = 0;
     const endpoint = await listen((_req, res) => { directHits++; res.end('not expected'); });
