@@ -98,6 +98,11 @@ function real(path: string): string | undefined {
     return undefined;
   }
 }
+// Resolve the directory for containment without following the final shim or package link.
+function throughPhysicalParent(path: string): string | undefined {
+  const parent = real(dirname(path));
+  return parent && join(parent, basename(path));
+}
 function same(a: string, b: string): boolean {
   return process.platform === 'win32'
     ? a.toLowerCase() === b.toLowerCase()
@@ -134,9 +139,10 @@ function readVersion(root: string): string | undefined {
 }
 
 function readRunningCopy(argv: string | undefined): RunningCopy {
-  const entry = argv && real(resolve(argv));
+  const lexical = argv && resolve(argv);
+  const entry = lexical && real(lexical);
   if (
-    !argv ||
+    !lexical ||
     !entry ||
     basename(entry) !== 'cli.cjs' ||
     basename(dirname(entry)) !== 'dist'
@@ -145,12 +151,20 @@ function readRunningCopy(argv: string | undefined): RunningCopy {
   }
   const packagePath = dirname(dirname(entry));
   const version = readVersion(packagePath);
-  const invoked = resolve(argv);
-  const invokedPackage =
-    basename(invoked) === 'cli.cjs' && basename(dirname(invoked)) === 'dist'
-      ? dirname(dirname(invoked))
-      : packagePath;
-  const segments = packagePath.split(/[\\/]/).concat(invoked.split(/[\\/]/));
+  const throughPackage =
+    basename(lexical) === 'cli.cjs' && basename(dirname(lexical)) === 'dist';
+  // A pnpm shim can point into the install's node_modules/chvm symlink.
+  // Canonicalize the owning node_modules path, never the package link itself.
+  const invokedPackage = throughPackage
+    ? throughPhysicalParent(dirname(dirname(lexical)))
+    : packagePath;
+  const invoked = throughPackage
+    ? invokedPackage && join(invokedPackage, 'dist', 'cli.cjs')
+    : throughPhysicalParent(lexical);
+  if (!invokedPackage || !invoked) throw new Error(refusal);
+  const segments = [packagePath, invoked, lexical].flatMap(path =>
+    path.split(/[\\/]/)
+  );
   if (
     !version ||
     basename(packagePath) !== 'chvm' ||
@@ -492,13 +506,17 @@ function classify(copy: RunningCopy): Target {
       // global/5/.pnpm/... directly. Newer pnpm reports the shared global
       // deployment root. Still require the exact matching listed artifact.
       const legacy = basename(path) === 'node_modules';
-      const scope = legacy ? dirname(path) : path;
-      const proposed = inside(scope, copy.invokedPackage)
-        ? pnpmGlobalPath(run, root)
-        : undefined;
+      const scope = real(legacy ? dirname(path) : path);
+      const proposed =
+        scope && inside(scope, copy.invokedPackage)
+          ? pnpmGlobalPath(run, root)
+          : undefined;
+      const physicalProposal = proposed && throughPhysicalParent(proposed);
       if (
+        scope &&
         proposed &&
-        inside(scope, proposed) &&
+        physicalProposal &&
+        inside(scope, physicalProposal) &&
         (!legacy || ownsCopy(scope, copy))
       )
         globalPath = proposed;

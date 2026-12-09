@@ -347,7 +347,6 @@ for (const [manager, scope] of [
   const preload = path.join(dir, 'origin-trace.cjs');
   const result = await exec(cli, ['upgrade'], outsider, env);
   if (
-    win &&
     result.status !== 0 &&
     result.err.includes('Cannot prove which package manager')
   ) {
@@ -358,17 +357,22 @@ const cp = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const root = ${JSON.stringify(root)};
+const realRoot = fs.realpathSync(root);
 const trace = ${JSON.stringify(trace)};
 const entry = process.argv[1];
 const spawn = cp.spawnSync;
 const fixturePath = value => {
   if (typeof value !== 'string' || !path.isAbsolute(value)) return '<not a path>';
-  const rel = path.relative(root, value);
-  return rel.startsWith('..') || path.isAbsolute(rel) ? '<outside fixture>' : rel;
+  const parts = [root, realRoot].map(folder => path.relative(folder, value));
+  return parts.find(rel => !rel.startsWith('..') && !path.isAbsolute(rel)) ?? '<outside fixture>';
 };
 const report = value => fs.appendFileSync(trace, JSON.stringify(value) + String.fromCharCode(10));
-if (entry && path.basename(entry) === 'cli.cjs') {
-  report({ entry: fixturePath(entry), realEntry: fixturePath(fs.realpathSync(entry)) });
+if (entry && ['cli.cjs', 'chvm'].includes(path.basename(entry))) {
+  const canonicalEntry = fs.realpathSync(entry);
+  const invokedDirectory = path.dirname(entry);
+  report({ entry: fixturePath(entry), realEntry: fixturePath(canonicalEntry),
+    directoryAliased: invokedDirectory !== fs.realpathSync(invokedDirectory),
+    fixtureRootAliased: root !== realRoot });
   cp.spawnSync = (file, args, options) => {
     const out = spawn(file, args, options);
     const version = args.includes('--version');
@@ -401,7 +405,7 @@ if (entry && path.basename(entry) === 'cli.cjs') {
       : null;
   assert.equal(old.status, 0, old.err);
   assert.equal(old.out.trim(), previousVersion);
-  assert.equal(result.status, 0, result.err);
+  assert.equal(result.status, 0, manager + ' ' + scope + ': ' + result.err);
   assert.equal(now.status, 0, now.err);
   assert.match(result.out, new RegExp('[(]' + name + ', ' + scope + '[)]'));
   assert.equal(now.out.trim(), nextVersion);

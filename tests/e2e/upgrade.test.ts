@@ -10,7 +10,7 @@ import {
   realpathSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cleanupTestDir, createTestDir } from '../helpers/test-utils.js';
 
@@ -36,7 +36,8 @@ describe('chvm upgrade (bundled CLI, no actual package-manager process or networ
     manager: Manager,
     scope: Scope,
     managerVersion: string,
-    registryLatest = upgraded
+    registryLatest = upgraded,
+    aliasedParent = false
   ) {
     const owner = join(tmp, 'project path');
     const outsider = join(tmp, 'other project');
@@ -57,6 +58,10 @@ describe('chvm upgrade (bundled CLI, no actual package-manager process or networ
           ? join(sandboxGlobal, '.pnpm', 'chvm@1.12.1', 'node_modules', 'chvm')
           : join(sandboxGlobal, 'node_modules', 'chvm');
     const entry = join(packageRoot, 'dist', 'cli.cjs');
+    const alias = join(tmp, 'alias');
+    const aliasedScope = scope === 'local' ? owner : sandboxGlobal;
+    const aliasPath = (path: string) =>
+      aliasedParent ? join(alias, relative(aliasedScope, path)) : path;
     const receipt = join(packageRoot, 'package.json');
     const trace = join(tmp, 'trace.jsonl');
     const project = join(owner, 'package.json');
@@ -65,6 +70,15 @@ describe('chvm upgrade (bundled CLI, no actual package-manager process or networ
 
     for (const dir of [owner, outsider, bin, home, dirname(entry)])
       mkdirSync(dir, { recursive: true });
+    if (aliasedParent) symlinkSync(aliasedScope, alias, 'junction');
+    let invokeEntry = scope === 'local' ? aliasPath(entry) : entry;
+    if (aliasedParent && scope === 'local' && process.platform !== 'win32') {
+      const shimDir = join(owner, 'node_modules', '.bin');
+      mkdirSync(shimDir);
+      const shim = join(shimDir, 'chvm');
+      symlinkSync(entry, shim);
+      invokeEntry = aliasPath(shim);
+    }
     writeFileSync(registry, 'keep');
     writeFileSync(project, source);
     writeFileSync(receipt, JSON.stringify(packageJson));
@@ -127,9 +141,10 @@ const spec = ${JSON.stringify({
         receipt,
         project,
         trace,
-        packageRoot,
+        packageRoot: scope === 'global' ? aliasPath(packageRoot) : packageRoot,
         registryLatest,
-        sandboxGlobal,
+        sandboxGlobal:
+          scope === 'global' ? aliasPath(sandboxGlobal) : sandboxGlobal,
       })};
 cp.spawnSync = (command, args, opts) => {
   if (command !== spec.command || opts.shell !== false) throw new Error('unexpected command');
@@ -178,7 +193,7 @@ cp.spawnSync = (command, args, opts) => {
     function run(env: Record<string, string> = {}) {
       return spawnSync(
         process.execPath,
-        ['--require', injection, entry, 'upgrade'],
+        ['--require', injection, invokeEntry, 'upgrade'],
         {
           cwd: outsider,
           env: {
@@ -211,6 +226,20 @@ cp.spawnSync = (command, args, opts) => {
         : [];
     return { run, calls, entry, owner, receipt, project, registry, source };
   }
+
+  it.each<[Manager, Scope, string]>([
+    ['npm', 'local', '11.21.3'],
+    ['pnpm', 'global', '10.14.0'],
+  ])(
+    'proves %s %s ownership through an aliased directory',
+    (manager, scope, version) => {
+      const f = fixture(manager, scope, version, upgraded, true);
+      const result = f.run();
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain(`(${manager}, ${scope})`);
+      expect(readFileSync(f.registry, 'utf8')).toBe('keep');
+    }
+  );
 
   it.each<[Manager, Scope, string]>([
     ['npm', 'local', '11.21.3'],
