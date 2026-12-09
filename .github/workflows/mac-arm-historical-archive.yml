@@ -65,4 +65,34 @@ jobs:
             'https://storage.googleapis.com/download/storage/v1/b/chromium-browser-snapshots/o/Mac%2F378085%2Fchrome-mac.zip?alt=media&generation=1456541813557000'
           tr -d '\r' < "$work/headers" | grep -iq '^x-goog-generation: 1456541813557000$'
           node --import tsx scripts/check-mac-arm-historical-archive.mts "$work/snapshot.zip" intel50
-          python3 scripts/stage-mac-arm-historical-archive.py --intel-m50 "$work/snapshot.zip"
+          mkdir -m 700 "$work/staging"
+          TMPDIR="$work/staging" python3 scripts/stage-mac-arm-historical-archive.py \
+            --intel-m50 --keep-staged "$work/snapshot.zip" > "$work/staged.json"
+          python3 - "$work/staged.json" "$work/staging" <<'PY'
+          import json, os, stat, sys
+          from pathlib import Path
+          record = json.loads(Path(sys.argv[1]).read_text())
+          root = Path(sys.argv[2]).resolve(strict=True)
+          private, = root.iterdir()
+          assert private.is_dir() and not private.is_symlink()
+          assert stat.S_IMODE(private.stat().st_mode) == 0o700 and private.stat().st_uid == os.getuid()
+          app = Path(record.pop("stagedBundle"))
+          assert app == private / "chrome-mac" / "Chromium.app" and app.is_dir()
+          assert (app / "Contents/MacOS/Chromium").is_file()
+          assert record["archive"] == "Mac/378085" and record["browserExecuted"] is False
+          assert record["files"] == 186 and record["links"] == 0
+          print(json.dumps(record))  # Keep temporary paths out of public logs.
+          PY
+
+      - name: Inspect the pinned ARM Chromium 108 control without launching it
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/chvm-control-archive.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          curl --fail --silent --show-error --max-time 120 --max-filesize 118730187 \
+            --proto '=https' --header 'Accept-Encoding: identity' \
+            --dump-header "$work/headers" --output "$work/snapshot.zip" \
+            'https://storage.googleapis.com/download/storage/v1/b/chromium-browser-snapshots/o/Mac_Arm%2F1048383%2Fchrome-mac.zip?alt=media&generation=1663419407908024'
+          tr -d '\r' < "$work/headers" | grep -iq '^x-goog-generation: 1663419407908024$'
+          python3 scripts/stage-mac-arm-historical-archive.py --arm-m108-control "$work/snapshot.zip"
