@@ -31,7 +31,7 @@ export function identity({ pr, head, main, run }) {
     version: `${base}-beta.pr${pr}.g${head}`, tag: `pr-${pr}-g${head}` };
 }
 
-export function verifyReview(id, pull, reviews) {
+function hasIndependentReview(id, pull, reviews) {
   assert.equal(pull.number, Number(id.pr), 'Wrong PR returned by GitHub');
   assert.equal(pull.state, 'open', 'PR is no longer open');
   assert.equal(pull.draft, false, 'PR is a draft');
@@ -49,8 +49,31 @@ export function verifyReview(id, pull, reviews) {
   }
   assert.ok(![...latest.values()].some(row => row.state === 'CHANGES_REQUESTED'),
     'A repository reviewer still requests changes');
-  assert.ok([...latest.values()].some(row => row.state === 'APPROVED' && row.commit_id === id.head),
-    'No repository reviewer approved this exact PR head');
+  return [...latest.values()].some(row => row.state === 'APPROVED' && row.commit_id === id.head);
+}
+
+function acknowledgedAuthor(id, pull, confirmation) {
+  assert.ok(confirmation.acknowledgment, 'No repository reviewer approved this exact PR head');
+  assert.equal(confirmation.acknowledgment, id.head, 'Self-review acknowledgment must repeat the exact current head SHA');
+  assert.equal(pull.head?.repo?.full_name, repository, 'A fork PR requires an independent review');
+  assert.match(confirmation.actor ?? '', /^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/, 'Missing a verified workflow actor');
+  assert.match(confirmation.actorId ?? '', decimal, 'Missing a verified workflow actor ID');
+  assert.equal(pull.user?.type, 'User', 'Self-review requires a GitHub user who authored this PR');
+  assert.equal(String(pull.user?.id), confirmation.actorId, 'Only the PR author can acknowledge their review');
+  assert.equal(pull.user?.login?.toLowerCase(), confirmation.actor.toLowerCase(), 'Workflow actor does not match the PR author');
+  return confirmation.actor;
+}
+
+export function verifyReview(id, pull, reviews, confirmation = {}) {
+  if (hasIndependentReview(id, pull, reviews)) return 'independent review';
+  const actor = acknowledgedAuthor(id, pull, confirmation);
+  const evidence = confirmation.collaborator;
+  // GitHub maps maintain to the base role write and triage to read.
+  assert.ok(['write', 'admin'].includes(evidence?.permission), 'Self-review requires verified repository write, maintain or admin access');
+  assert.equal(String(evidence.user?.id), confirmation.actorId, 'Permission evidence belongs to a different GitHub user');
+  assert.equal(evidence.user?.login?.toLowerCase(), actor.toLowerCase(), 'Permission evidence belongs to a different GitHub login');
+  assert.equal(evidence.user?.type, 'User', 'Permission evidence does not identify a GitHub user');
+  return 'maintainer exact-head acknowledgment';
 }
 
 function regular(path, max) {
@@ -157,7 +180,7 @@ const gh = async (endpoint, token = process.env.GH_TOKEN) => {
 };
 async function get(url, token) {
   const response = await fetch(url, { signal: AbortSignal.timeout(15_000), redirect: 'error', headers: {
-    Accept: 'application/json', 'User-Agent': 'chvm-npm-preview',
+    Accept: token ? 'application/vnd.github+json' : 'application/json', 'User-Agent': 'chvm-npm-preview',
     ...(token ? { Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28' } : {}),
     'Cache-Control': 'no-cache',
   } });
@@ -178,7 +201,18 @@ async function pages(endpoint, key, query) {
 async function active(id) {
   const reviews = await pages(`pulls/${id.pr}/reviews`);
   const pull = await gh(`pulls/${id.pr}`);
-  verifyReview(id, pull, reviews);
+  if (hasIndependentReview(id, pull, reviews)) return 'independent review';
+  // GitHub's protected default variables identify the original dispatcher, never an input.
+  const confirmation = { acknowledgment: process.env.PREVIEW_SELF_REVIEWED_HEAD,
+    actor: process.env.GITHUB_ACTOR, actorId: process.env.GITHUB_ACTOR_ID };
+  const actor = acknowledgedAuthor(id, pull, confirmation);
+  const collaborator = await gh(`collaborators/${encodeURIComponent(actor)}/permission`).catch(() => {
+    throw new Error('Could not verify the PR author’s repository permissions; use independent review');
+  });
+  // Read both reviews and the PR again after obtaining access evidence.
+  const currentReviews = await pages(`pulls/${id.pr}/reviews`);
+  const currentPull = await gh(`pulls/${id.pr}`);
+  return verifyReview(id, currentPull, currentReviews, { ...confirmation, collaborator });
 }
 async function priorRuns(id) {
   const runs = await pages('actions/workflows/npm-pr-preview.yml/runs', 'workflow_runs',
@@ -202,14 +236,15 @@ async function main() {
   const [mode, target] = process.argv.slice(2);
   const e = process.env;
   assert.equal(e.GITHUB_REPOSITORY, repository);
-  assert.equal(e.GITHUB_REF, 'refs/heads/main');
+  assert.equal(e.GITHUB_REF, 'refs/heads/main', 'Preview must be dispatched on refs/heads/main');
   assert.equal(e.GITHUB_EVENT_NAME, 'workflow_dispatch');
   assert.equal(e.GITHUB_RUN_ATTEMPT, '1', 'Re-runs are disabled; create a new reviewed dispatch');
   const id = identity({ pr: e.PREVIEW_PR, head: e.PREVIEW_HEAD, main: e.GITHUB_SHA, run: e.GITHUB_RUN_ID });
   assert.ok(['artifact', 'stage'].includes(e.PREVIEW_MODE), 'Incorrect dispatch mode');
   const folder = target && resolve(target);
   if (mode === 'gate') {
-    await active(id);
+    const review = await active(id);
+    if (e.GITHUB_STEP_SUMMARY) appendFileSync(e.GITHUB_STEP_SUMMARY, `### PR review verified: ${review}\n`);
     output('pr', id.pr); output('head', id.head); output('version', id.version); output('tag', id.tag);
   } else if (mode === 'prepare') {
     assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: folder, encoding: 'utf8' }).trim(), id.head,

@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { identity, inspect, verify, verifyReview, checkRegistry, checkPriorJobs } from './preview.mjs';
@@ -40,6 +41,79 @@ test('review requires an active approved exact head and rejects stale, dismissed
   assert.throws(() => verifyReview(id, pull, [approved, { ...approved, state: 'DISMISSED' }]));
   assert.throws(() => verifyReview(id, pull, [approved, { ...approved, state: 'CHANGES_REQUESTED' }]));
   verifyReview(id, pull, [approved, { ...approved, state: 'COMMENTED' }]);
+});
+
+const maintainer = { id: 10, login: 'workshop-maintainer', type: 'User' };
+const ownPull = { ...pull, user: maintainer, head: { sha: id.head, repo: { full_name: repo } } };
+const self = { acknowledgment: id.head, actor: maintainer.login, actorId: String(maintainer.id),
+  collaborator: { permission: 'write', role_name: 'maintain', user: maintainer } };
+
+test('only a verified same-repository author can explicitly acknowledge the exact reviewed head', () => {
+  for (const permission of ['write', 'admin']) {
+    assert.equal(verifyReview(id, ownPull, [], { ...self, collaborator: { ...self.collaborator, permission } }),
+      'maintainer exact-head acknowledgment');
+  }
+  for (const bad of [{ acknowledgment: id.main }, { acknowledgment: '' }, { actorId: '11' },
+    { actor: 'other' }, { actor: 'path/escape' }, { collaborator: null },
+    { collaborator: { ...self.collaborator, permission: 'read' } },
+    { collaborator: { ...self.collaborator, permission: 'none' } },
+    { collaborator: { ...self.collaborator, user: { ...maintainer, id: 11 } } },
+    { collaborator: { ...self.collaborator, user: { ...maintainer, login: 'other' } } }]) {
+    assert.throws(() => verifyReview(id, ownPull, [], { ...self, ...bad }));
+  }
+  for (const bad of [{ head: { ...ownPull.head, repo: { full_name: 'someone/chvm' } } },
+    { head: { ...ownPull.head, sha: id.main } }, { user: { ...maintainer, type: 'Bot' } }]) {
+    assert.throws(() => verifyReview(id, { ...ownPull, ...bad }, [], self));
+  }
+  assert.throws(() => verifyReview(id, ownPull, [{ ...approved, state: 'CHANGES_REQUESTED' }], self),
+    /still requests changes/);
+  assert.equal(verifyReview(id, pull, [approved]), 'independent review');
+});
+
+test('the production dispatch gate checks permission and rechecks freshness; missing evidence cannot opt in', t => {
+  const root = mkdtempSync(join(tmpdir(), 'chvm-preview-self-gate-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const entry = fileURLToPath(new URL('preview.mjs', import.meta.url));
+  const summary = join(root, 'summary');
+  const api = `import assert from 'node:assert/strict';
+const path = '/repos/amirkabiri/chvm/';
+let seen = false;
+globalThis.fetch = async (url, options) => {
+  const {origin, pathname} = new URL(url);
+  assert.equal(origin, 'https://api.github.com');
+  assert.equal(options.headers.Authorization, 'Bearer offline-fixture');
+  if (pathname === path + 'pulls/254/reviews') {
+    const blocked = seen && process.env.FIXTURE === 'new-block';
+    return Response.json(blocked ? [${JSON.stringify({ ...approved, state: 'CHANGES_REQUESTED' })}] : []);
+  }
+  if (pathname === path + 'pulls/254') {
+    if (seen && process.env.FIXTURE === 'new-head') return Response.json(${JSON.stringify({ ...ownPull, head: { ...ownPull.head, sha: id.main } })});
+    return Response.json(${JSON.stringify(ownPull)});
+  }
+  if (pathname === path + 'collaborators/workshop-maintainer/permission') {
+    assert.ok(!seen); seen = true;
+    if (process.env.FIXTURE === 'unavailable') return new Response(null, { status: 403 });
+    return Response.json(${JSON.stringify(self.collaborator)});
+  }
+  throw new Error('Unexpected request');
+};`;
+  const run = (variant, extra = {}) => execFileSync(process.execPath, ['--import',
+    `data:text/javascript,${encodeURIComponent(api)}`, entry, 'gate'], { encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000, env: { PATH: process.env.PATH, GH_TOKEN: 'offline-fixture',
+      GITHUB_REPOSITORY: repo, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
+      GITHUB_ACTOR: self.actor, GITHUB_ACTOR_ID: self.actorId, GITHUB_RUN_ATTEMPT: '1',
+      GITHUB_RUN_ID: id.run, GITHUB_SHA: id.main, GITHUB_STEP_SUMMARY: summary, PREVIEW_PR: id.pr,
+      PREVIEW_HEAD: id.head, PREVIEW_MODE: 'artifact', PREVIEW_SELF_REVIEWED_HEAD: id.head,
+      FIXTURE: variant, ...extra } });
+  run('allowed');
+  assert.match(readFileSync(summary, 'utf8'), /maintainer exact-head acknowledgment/);
+  for (const [scenario, label] of [['new-head', /PR head changed/], ['new-block', /still requests changes/],
+    ['unavailable', /Could not verify the PR author/]]) {
+    assert.throws(() => run(scenario), error => error.status === 1 && label.test(error.stderr));
+  }
+  assert.throws(() => run('allowed', { GITHUB_RUN_ATTEMPT: '2' }), /Re-runs are disabled/);
+  assert.throws(() => run('allowed', { GITHUB_REF: 'refs/heads/untrusted' }),
+    error => error.status === 1 && error.stderr.includes('must be dispatched on refs/heads/main'));
 });
 
 function fixture(t, extra = {}) {

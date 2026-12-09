@@ -12,6 +12,10 @@ on:
         description: Full lowercase SHA of the reviewed PR head
         required: true
         type: string
+      self_reviewed_head:
+        description: For a same-repo PR you authored, repeat the exact SHA to acknowledge you reviewed it
+        required: false
+        type: string
       mode:
         description: Downloadable artifact, or submit to protected npm staging for manual approval
         default: artifact
@@ -26,6 +30,7 @@ env:
   PREVIEW_PR: ${{ inputs.pr }}
   PREVIEW_HEAD: ${{ inputs.head }}
   PREVIEW_MODE: ${{ inputs.mode }}
+  PREVIEW_SELF_REVIEWED_HEAD: ${{ inputs.self_reviewed_head }}
 
 jobs:
   gate:
@@ -48,6 +53,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.24.0'
+      - name: Explain why requested npm staging is disabled
+        if: inputs.mode == 'stage' && vars.CHVM_NPM_PREVIEW_STAGE != 'true'
+        shell: bash
+        run: |
+          echo '### npm staging was requested but is disabled' >> "$GITHUB_STEP_SUMMARY"
+          echo 'No package will be submitted to npm. If the checks pass, use the verified downloadable preview.' >> "$GITHUB_STEP_SUMMARY"
       - name: Test the trusted preview verifier
         run: node --test scripts/npm-preview/preview.test.mjs
       - id: input
@@ -183,7 +194,7 @@ jobs:
           npm run test:pack -- "$SEALED/preview.tgz" "$version" "$PREVIEW_INTEGRITY"
 
   rehearsal:
-    name: Verify the npm staging handoff without credentials
+    name: Verify the npm staging handoff without npm credentials
     needs: [seal, smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 8
