@@ -45,7 +45,7 @@ jobs:
           version: 10.14.0
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '22.24.0'
           cache: pnpm
       - name: Test release freshness and visibility handling without network writes
         run: node --test scripts/release/release-freshness.test.mjs scripts/release/registry-visibility.test.mjs
@@ -116,7 +116,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '22.24.0'
       - run: npm install --global npm@11.6.2
       - name: Require one immutable artifact ID
         shell: bash
