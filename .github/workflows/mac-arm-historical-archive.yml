@@ -83,3 +83,16 @@ jobs:
           assert record["files"] == 186 and record["links"] == 0
           print(json.dumps(record))  # Keep temporary paths out of public logs.
           PY
+
+      - name: Inspect the pinned ARM Chromium 108 control without launching it
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/chvm-control-archive.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          curl --fail --silent --show-error --max-time 120 --max-filesize 118730187 \
+            --proto '=https' --header 'Accept-Encoding: identity' \
+            --dump-header "$work/headers" --output "$work/snapshot.zip" \
+            'https://storage.googleapis.com/download/storage/v1/b/chromium-browser-snapshots/o/Mac_Arm%2F1048383%2Fchrome-mac.zip?alt=media&generation=1663419407908024'
+          tr -d '\r' < "$work/headers" | grep -iq '^x-goog-generation: 1663419407908024$'
+          python3 scripts/stage-mac-arm-historical-archive.py --arm-m108-control "$work/snapshot.zip"
