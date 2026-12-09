@@ -29,7 +29,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.22.0'
+          node-version: '22.24.0'
       - name: Copy only the example to clean consumer storage
         shell: bash
         run: |
