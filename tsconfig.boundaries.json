@@ -15,6 +15,7 @@
     "src/lib/historical-host.ts",
     "src/lib/installed-executable.ts",
     "src/lib/installed-registry-encoding.ts",
+    "src/lib/lock.ts",
     "src/lib/prepare-open.ts",
     "src/lib/proxy-routing.ts",
     "src/lib/snapshot-archive-metadata.ts",
