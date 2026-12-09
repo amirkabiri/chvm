@@ -6,7 +6,15 @@ if [[ $# != 0 && $# != 3 ]]; then
   exit 2
 fi
 test "$(uname -s)" = Linux
-test "$(node --version)" = v20.0.0
+if [[ $# == 3 ]]; then
+  # The release artifact still gates on the minimum supported runtime.
+  test "$(node --version)" = v20.0.0
+else
+  case "$(node --version)" in
+    v20.0.0|v26.14.0) ;;
+    *) echo 'Expected Node.js 20.0.0 or 26.14.0 for the checkout proxy fixture.' >&2; exit 2 ;;
+  esac
+fi
 test "$(id -u)" -ne 0
 # Only the fixture process and its children are isolated, not runner setup.
 sudo unshare --net -- /bin/bash -s -- "$(id -un)" "$HOME" "$(command -v node)" "$@" <<'BASH'

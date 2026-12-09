@@ -183,6 +183,20 @@ try {
   assert.deepEqual(requested.at(-1), { scheme: 'https', authority: `${targetHost}:443`, auth });
   assert.equal(received.length, 2);
 
+  // A trusted certificate for the origin must still fail proxy IP identity checks.
+  const wrongIdentityProxy = createOrigin({
+    cert: await readFile(cert), key: await readFile(key),
+  }, rejectOrdinaryRequest);
+  wrongIdentityProxy.on('connect', tunnel('wrong-identity'));
+  const wrongIdentityPort = await listen(wrongIdentityProxy);
+  const beforeWrongIdentity = requested.length;
+  await assert.rejects(run({
+    ALL_PROXY: `https://fixture-user:fixture-pass@127.0.0.1:${wrongIdentityPort}`,
+    NODE_EXTRA_CA_CERTS: bothRoots,
+  }), error => error.code === 1 && /through the configured proxy failed/.test(error.stderr));
+  assert.equal(requested.length, beforeWrongIdentity);
+  console.log('Packed chvm rejected a trusted HTTPS proxy certificate with the wrong identity.');
+
   const priorCatalog = await readFile(catalog);
   // Use a real response stream; no fetch mock or production fixture switch.
   const httpProxyEnv = { NODE_EXTRA_CA_CERTS: cert };
