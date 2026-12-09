@@ -1,0 +1,252 @@
+import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { cleanupTestDir, createTestDir } from '../helpers/test-utils.js';
+
+type Manager = 'npm' | 'pnpm' | 'yarn';
+type Scope = 'global' | 'local';
+const original = '1.12.1';
+const upgraded = '9.8.7';
+const packageJson = {
+  name: 'chvm',
+  version: original,
+  bin: { chvm: './dist/cli.cjs' },
+};
+const bundled = fileURLToPath(new URL('../../dist/cli.cjs', import.meta.url));
+
+describe('chvm upgrade (bundled CLI, no actual package-manager process or network)', () => {
+  let tmp: string;
+  beforeEach(() => {
+    tmp = realpathSync(createTestDir());
+  });
+  afterEach(() => cleanupTestDir(tmp));
+
+  function fixture(
+    manager: Manager,
+    scope: Scope,
+    managerVersion: string,
+    registryLatest = upgraded
+  ) {
+    const owner = join(tmp, 'project path');
+    const outsider = join(tmp, 'other project');
+    const bin = join(tmp, 'tools');
+    const home = join(tmp, 'browser data');
+    const registry = join(home, 'installed.json');
+    const packageRoot =
+      scope === 'local'
+        ? join(owner, 'node_modules', 'chvm')
+        : join(tmp, 'global', 'node_modules', 'chvm');
+    const entry = join(packageRoot, 'dist', 'cli.cjs');
+    const receipt = join(packageRoot, 'package.json');
+    const trace = join(tmp, 'trace.jsonl');
+    const project = join(owner, 'package.json');
+    const source =
+      '{ "name": "fixture", "devDependencies": { "chvm": "~1.12.1", "other": "1.0.0" } }\n';
+
+    for (const dir of [owner, outsider, bin, home, dirname(entry)])
+      mkdirSync(dir, { recursive: true });
+    writeFileSync(registry, 'keep');
+    writeFileSync(project, source);
+    writeFileSync(receipt, JSON.stringify(packageJson));
+    writeFileSync(
+      join(outsider, 'package.json'),
+      '{"name":"different-project","dependencies":{"chvm":"1.0.0"}}\n'
+    );
+    copyFileSync(bundled, entry);
+    const marker = {
+      npm: ['package-lock.json', '.package-lock.json'],
+      pnpm: ['pnpm-lock.yaml', '.modules.yaml'],
+      yarn: [
+        'yarn.lock',
+        managerVersion.startsWith('1.') ? '.yarn-integrity' : '.yarn-state.yml',
+      ],
+    }[manager];
+    if (scope === 'local') {
+      writeFileSync(join(owner, marker[0]!), '');
+      writeFileSync(
+        join(owner, 'node_modules', marker[1]!),
+        manager === 'npm'
+          ? JSON.stringify({
+              packages: {
+                'node_modules/chvm': {
+                  version: original,
+                  resolved: 'https://registry.npmjs.org/chvm/-/chvm-1.12.1.tgz',
+                },
+              },
+            })
+          : ''
+      );
+    }
+
+    const command = join(
+      bin,
+      manager + (process.platform === 'win32' ? '.exe' : '')
+    );
+    writeFileSync(command, 'This mock is never executed.');
+    if (process.platform !== 'win32') chmodSync(command, 0o700);
+
+    const injection = join(tmp, 'offline-manager.cjs');
+    writeFileSync(
+      injection,
+      `
+const cp = require('node:child_process');
+const fs = require('node:fs');
+const spec = ${JSON.stringify({
+        command,
+        owner,
+        scope,
+        managerVersion,
+        receipt,
+        project,
+        trace,
+        packageRoot,
+        registryLatest,
+        sandboxGlobal: join(tmp, 'global'),
+      })};
+cp.spawnSync = (command, args, opts) => {
+  if (command !== spec.command || opts.shell !== false) throw new Error('unexpected command');
+  fs.appendFileSync(spec.trace, JSON.stringify({ args, cwd: opts.cwd,
+    scripts: opts.env.YARN_ENABLE_SCRIPTS, corepack: opts.env.COREPACK_ENABLE_NETWORK }) + '\\n');
+  const ok = stdout => ({ status: 0, stdout: stdout + '\\n', stderr: '' });
+  const result = v => ok(JSON.stringify(v));
+  if (args[0] === '--version') return ok(spec.managerVersion);
+  if (args[0] === 'root') return ok(spec.sandboxGlobal + require('node:path').sep + 'node_modules');
+  if (args[0] === 'list') return result([{ dependencies: { chvm: { from: 'chvm', path: spec.packageRoot } } }]);
+  if (args[0] === 'global' && args[1] === 'dir') return ok(spec.sandboxGlobal);
+  if (args[0] === 'view') return result(spec.registryLatest);
+  if (args[0] === 'info') return result({ type: 'inspect', data: spec.registryLatest });
+  if (args[0] === 'npm' && args[1] === 'info') return result({ 'dist-tags': { latest: spec.registryLatest } });
+  if (['add','install'].includes(args[0]) || (args[0]==='global' && args[1]==='add')) {
+    if (opts.env.FAIL_TEST_UPGRADE) return { status: 2, stdout: '', stderr: 'secret auth header' };
+    const pkg = JSON.parse(fs.readFileSync(spec.receipt, 'utf8'));
+    fs.writeFileSync(spec.receipt, JSON.stringify({ ...pkg, version: spec.registryLatest }));
+    if (spec.scope === 'local') {
+      const current = JSON.parse(fs.readFileSync(spec.project, 'utf8'));
+      current.devDependencies.chvm = '~' + spec.registryLatest;
+      fs.writeFileSync(spec.project, JSON.stringify(current));
+    }
+    return ok('simulated install');
+  }
+  throw new Error('unexpected args');
+};
+`
+    );
+    function run(env: Record<string, string> = {}) {
+      return spawnSync(
+        process.execPath,
+        ['--require', injection, entry, 'upgrade'],
+        {
+          cwd: outsider,
+          env: {
+            ...process.env,
+            PATH: bin,
+            CHVM_HOME: home,
+            // A package-manager hint from random shell state must be ignored.
+            npm_config_user_agent: 'unrelated/99.0.0',
+            ...env,
+          },
+          encoding: 'utf8',
+          timeout: 10_000,
+        }
+      );
+    }
+    const calls = () =>
+      existsSync(trace)
+        ? readFileSync(trace, 'utf8')
+            .trim()
+            .split('\n')
+            .map(
+              line =>
+                JSON.parse(line) as {
+                  args: string[];
+                  cwd: string;
+                  scripts: string;
+                  corepack: string;
+                }
+            )
+        : [];
+    return { run, calls, entry, owner, receipt, project, registry, source };
+  }
+
+  it.each<[Manager, Scope, string]>([
+    ['npm', 'local', '11.21.3'],
+    ['npm', 'global', '11.21.3'],
+    ['pnpm', 'local', '11.25.0'],
+    ['pnpm', 'global', '11.25.0'],
+    ['yarn', 'local', '1.22.22'],
+    ['yarn', 'global', '1.22.22'],
+    ['yarn', 'local', '4.12.0'],
+  ])('uses %s, %s with manager version %s', (manager, scope, version) => {
+    const f = fixture(manager, scope, version);
+    const result = f.run();
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(
+      `Upgraded chvm ${original} → ${upgraded} (${manager}, ${scope})`
+    );
+    const calls = f
+      .calls()
+      .filter(
+        call =>
+          ['add', 'install'].includes(call.args[0] ?? '') ||
+          call.args[1] === 'add'
+      );
+    expect(calls).toHaveLength(1);
+    if (manager === 'pnpm')
+      expect(calls[0]?.args).toContain(
+        scope === 'local' ? 'chvm@~9.8.7' : 'chvm@9.8.7'
+      );
+    expect(calls[0]?.scripts).toBe('false');
+    expect(calls[0]?.corepack).toBe('0');
+    expect(calls[0]?.args).toContain(
+      version === '4.12.0' ? '--mode=skip-build' : '--ignore-scripts'
+    );
+    expect(readFileSync(f.registry, 'utf8')).toBe('keep');
+    if (scope === 'local') {
+      expect(calls[0]?.cwd).toBe(f.owner);
+      expect(
+        JSON.parse(readFileSync(f.project, 'utf8')).devDependencies
+      ).toEqual({ chvm: '~9.8.7', other: '1.0.0' });
+    }
+  });
+
+  it('refuses conflicting lockfiles without querying or updating a registry', () => {
+    const f = fixture('npm', 'local', '11.21.3');
+    writeFileSync(join(f.owner, 'yarn.lock'), '');
+    const response = f.run();
+    expect(response.status).toBe(1);
+    expect(f.calls().flatMap(c => c.args)).not.toContain('chvm@latest');
+    expect(f.calls().flatMap(c => c.args)).not.toContain('view');
+    expect(readFileSync(f.project, 'utf8')).toBe(f.source);
+  });
+
+  it.each(['1.12.1', '1.12.0', '2.0.0-beta.0'])(
+    'does not install registry latest %s if no stable upgrade exists',
+    version => {
+      const f = fixture('npm', 'local', '11.21.3', version);
+      const response = f.run();
+      expect(response.status).toBe(version === original ? 0 : 1);
+      expect(f.calls().flatMap(c => c.args)).not.toContain('chvm@latest');
+      expect(readFileSync(f.project, 'utf8')).toBe(f.source);
+    }
+  );
+
+  it('reports manager failure without echoing private diagnostics or changing a browser receipt', () => {
+    const f = fixture('npm', 'local', '11.21.3');
+    const response = f.run({ FAIL_TEST_UPGRADE: '1' });
+    expect(response.status).toBe(1);
+    expect(response.stderr).toContain('did not verify a successful upgrade');
+    expect(response.stderr).not.toContain('secret auth header');
+    expect(readFileSync(f.project, 'utf8')).toBe(f.source);
+    expect(readFileSync(f.registry, 'utf8')).toBe('keep');
+  });
+});
