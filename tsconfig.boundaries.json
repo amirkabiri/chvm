@@ -12,11 +12,13 @@
     "src/lib/chromium-selector.ts",
     "src/lib/crc32c.ts",
     "src/lib/firefox-tar-inventory.ts",
+    "src/lib/historical-host.ts",
     "src/lib/installed-executable.ts",
     "src/lib/installed-registry-encoding.ts",
     "src/lib/prepare-open.ts",
     "src/lib/proxy-routing.ts",
     "src/lib/snapshot-archive-metadata.ts",
+    "src/lib/system-browser-discovery.ts",
     "src/lib/uninstall-plan.ts"
   ]
 }
