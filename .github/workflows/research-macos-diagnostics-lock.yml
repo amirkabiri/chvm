@@ -1,0 +1,25 @@
+name: Synthetic macOS diagnostics lock recovery
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/research-macos-diagnostics-lock.yml'
+      - 'scripts/research/macos-diagnostics-lock/**'
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test held descriptor lock and recovery in an isolated APFS fixture
+        run: |
+          git rev-parse HEAD
+          sw_vers -productVersion
+          bash scripts/research/macos-diagnostics-lock/run-synthetic-fixtures.sh
