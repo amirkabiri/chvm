@@ -9,6 +9,7 @@ on:
       - '.github/workflows/cli-checks.yml'
       - '.github/workflows/release.yml'
       - '.github/workflows/release-shadow.yml'
+      - '.github/workflows/sentry-release-backfill.yml'
       - '.releaserc.json'
       - 'scripts/release/**'
       - 'scripts/check-packed-proxy.mjs'
@@ -123,6 +124,8 @@ jobs:
           cache: 'pnpm'
       - run: npm install --global npm@11.6.2
       - run: pnpm install --frozen-lockfile
+      - name: Test Sentry release recording without network
+        run: node --test scripts/release/sentry-release-record.test.mjs
       - name: Rehearse with no registry writes or Git tag
         run: |
           npm version 0.0.0-rehearsal --no-git-tag-version --ignore-scripts
@@ -252,3 +255,31 @@ jobs:
           CHVM_STAGED_INTEGRITY: ${{ needs.stage.outputs.integrity }}
           CHVM_STAGED_SOURCE: ${{ github.sha }}
         run: node scripts/release/run-staged-release.mjs
+
+  sentry-release-record:
+    name: Verify the published version is recorded in Sentry
+    needs: [stage, release]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'amirkabiri/chvm' && needs.release.result == 'success' &&
+      needs.stage.outputs.outcome == 'candidate' && vars.CHVM_SENTRY_UPLOAD == 'true'
+    environment: sentry-release
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.24.0'
+      - name: Record the verified stable release
+        env:
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          CHVM_RELEASE_VERSION: ${{ needs.stage.outputs.version }}
+          CHVM_RELEASE_INTEGRITY: ${{ needs.stage.outputs.integrity }}
+        run: node scripts/release/sentry-release-record.mjs published
