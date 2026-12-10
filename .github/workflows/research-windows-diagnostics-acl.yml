@@ -1,0 +1,39 @@
+name: Windows diagnostics ACL research
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/research-windows-diagnostics-acl.yml'
+      - 'scripts/research/windows-diagnostics-acl/**'
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Observe two synthetic directory ACLs and one stock final handle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'MSVC not present' }
+          $env:CHVM_TEST_VCVARS = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          cmd.exe /d /c scripts\research\windows-diagnostics-acl\compile.cmd
+          if ($LASTEXITCODE -ne 0) { throw 'ACL fixture build failed' }
+          $fixture = Join-Path $env:RUNNER_TEMP ('chvm-acl-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -Path $fixture -ItemType Directory | Out-Null
+          try {
+            [Environment]::OSVersion.Version.ToString()
+            & (Join-Path $env:RUNNER_TEMP 'chvm-dacl.exe') $fixture
+            if ($LASTEXITCODE -ne 0) { throw "ACL fixture failed: $LASTEXITCODE" }
+          } finally {
+            Remove-Item -LiteralPath $fixture -Recurse -Force
+          }
