@@ -1,0 +1,276 @@
+name: npm PR preview
+run-name: "npm PR preview #${{ inputs.pr }} ${{ inputs.head }} ${{ inputs.mode }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Positive pull request number
+        required: true
+        type: string
+      head:
+        description: Full lowercase SHA of the reviewed PR head
+        required: true
+        type: string
+      self_reviewed_head:
+        description: For a same-repo PR you authored, repeat the exact SHA to acknowledge you reviewed it
+        required: false
+        type: string
+      mode:
+        description: Downloadable artifact, or submit to protected npm staging for manual approval
+        default: artifact
+        required: true
+        type: choice
+        options: [artifact, stage]
+
+permissions: {}
+cache-mode: none
+
+env:
+  PREVIEW_PR: ${{ inputs.pr }}
+  PREVIEW_HEAD: ${{ inputs.head }}
+  PREVIEW_MODE: ${{ inputs.mode }}
+  PREVIEW_SELF_REVIEWED_HEAD: ${{ inputs.self_reviewed_head }}
+
+jobs:
+  gate:
+    name: Verify the reviewed exact PR head
+    if: github.repository == 'amirkabiri/chvm' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.input.outputs.pr }}
+      head: ${{ steps.input.outputs.head }}
+      version: ${{ steps.input.outputs.version }}
+      tag: ${{ steps.input.outputs.tag }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.24.0'
+      - name: Explain why requested npm staging is disabled
+        if: inputs.mode == 'stage' && vars.CHVM_NPM_PREVIEW_STAGE != 'true'
+        shell: bash
+        run: |
+          echo '### npm staging was requested but is disabled' >> "$GITHUB_STEP_SUMMARY"
+          echo 'No package will be submitted to npm. If the checks pass, use the verified downloadable preview.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Test the trusted preview verifier
+        run: node --test scripts/npm-preview/preview.test.mjs
+      - id: input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/npm-preview/preview.mjs gate
+
+  build:
+    name: Build the reviewed PR in an unprivileged job
+    needs: gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      raw-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          path: trusted
+          persist-credentials: false
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          ref: refs/pull/${{ needs.gate.outputs.pr }}/head
+          path: proposal
+          persist-credentials: false
+      - uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061 # v4.2.0
+        with:
+          version: '10.14.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.24.0'
+      - name: Pin the package version to the reviewed head
+        run: node trusted/scripts/npm-preview/preview.mjs prepare proposal
+      - name: Build once and create one raw package
+        working-directory: proposal
+        env:
+          PREVIEW_VERSION: ${{ needs.gate.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm run build
+          mkdir "$RUNNER_TEMP/pr-raw"
+          npm pack --offline --ignore-scripts --pack-destination "$RUNNER_TEMP/pr-raw"
+          mv "$RUNNER_TEMP/pr-raw/chvm-$PREVIEW_VERSION.tgz" "$RUNNER_TEMP/pr-raw/preview.tgz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: upload
+        with:
+          name: unverified-pr-preview-input
+          path: ${{ runner.temp }}/pr-raw/preview.tgz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  seal:
+    name: Seal the same-run package in a trusted read-only job
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      integrity: ${{ steps.seal.outputs.integrity }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.24.0'
+      - name: Require exactly one raw artifact ID
+        shell: bash
+        env:
+          ID: ${{ needs.build.outputs.raw-id }}
+        run: '[[ "$ID" =~ ^[1-9][0-9]{0,14}$ ]]'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.build.outputs.raw-id }}
+          path: ${{ runner.temp }}/pr-sealed
+          merge-multiple: true
+      - id: seal
+        run: node scripts/npm-preview/preview.mjs seal "${{ runner.temp }}/pr-sealed"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: upload
+        with:
+          name: sealed-pr-preview-candidate
+          path: ${{ runner.temp }}/pr-sealed
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  smoke:
+    name: Consume exact package on ${{ matrix.os }}
+    needs: seal
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    env:
+      PREVIEW_INTEGRITY: ${{ needs.seal.outputs.integrity }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.24.0'
+      - name: Require the seal artifact ID
+        shell: bash
+        env:
+          ID: ${{ needs.seal.outputs.artifact-id }}
+        run: '[[ "$ID" =~ ^[1-9][0-9]{0,14}$ ]]'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.seal.outputs.artifact-id }}
+          path: ${{ runner.temp }}/pr-sealed
+          merge-multiple: true
+      - name: Verify, install and test the unchanged archive offline
+        shell: bash
+        env:
+          SEALED: ${{ runner.temp }}/pr-sealed
+        run: |
+          set -euo pipefail
+          node scripts/npm-preview/preview.mjs inspect "$SEALED"
+          version="$(node -p "require(process.argv[1]).version" "$SEALED/preview.json")"
+          npm run test:pack -- "$SEALED/preview.tgz" "$version" "$PREVIEW_INTEGRITY"
+
+  rehearsal:
+    name: Verify the npm staging handoff without npm credentials
+    needs: [seal, smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      PREVIEW_INTEGRITY: ${{ needs.seal.outputs.integrity }}
+      PREVIEW_SMOKE: ${{ needs.smoke.result }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.24.0'
+      - name: Install the pinned npm CLI
+        run: |
+          npm install --global npm@11.21.3 --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund
+          test "$(npm --version)" = '11.21.3'
+          echo "PREVIEW_NPM_CLI=$(readlink -f "$(command -v npm)")" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.seal.outputs.artifact-id }}
+          path: ${{ runner.temp }}/pr-sealed
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/npm-preview/preview.mjs rehearse "$RUNNER_TEMP/pr-sealed"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verified-downloadable-pr-preview
+          path: ${{ runner.temp }}/pr-sealed
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  stage:
+    name: Protected npm staging
+    needs: [gate, seal, smoke, rehearsal]
+    if: >-
+      github.repository == 'amirkabiri/chvm' && github.ref == 'refs/heads/main' &&
+      inputs.mode == 'stage' && vars.CHVM_NPM_PREVIEW_STAGE == 'true'
+    concurrency:
+      group: npm-preview-stage-${{ needs.gate.outputs.pr }}-${{ needs.gate.outputs.head }}
+      cancel-in-progress: false
+    environment: npm-pr-preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      id-token: write
+    env:
+      PREVIEW_INTEGRITY: ${{ needs.seal.outputs.integrity }}
+      PREVIEW_SMOKE: ${{ needs.smoke.result }}
+      PREVIEW_ENABLED: ${{ vars.CHVM_NPM_PREVIEW_STAGE }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.24.0'
+      - name: Install the pinned npm CLI
+        run: |
+          npm install --global npm@11.21.3 --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund
+          test "$(npm --version)" = '11.21.3'
+          echo "PREVIEW_NPM_CLI=$(readlink -f "$(command -v npm)")" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.seal.outputs.artifact-id }}
+          path: ${{ runner.temp }}/pr-sealed
+          merge-multiple: true
+      - name: Send the exact archive to npm staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/npm-preview/preview.mjs stage "$RUNNER_TEMP/pr-sealed"
