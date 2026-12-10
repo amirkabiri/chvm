@@ -39,3 +39,16 @@ export function verifyMacDiagnosticsHandoff(metadata, expectedSource, expectedHa
   assert.equal(signatures, 1, 'Expected exactly one Mach-O signature command');
   return { member: macDiagnosticsMember, sha256: expectedHash, size: bytes.length };
 }
+
+/** Caller has already verified the archive integrity and parsed fixed names. */
+export function verifyPackedMacDiagnosticsMember(members, readMember, handoff) {
+  const helper = members.filter(entry => entry.name === macDiagnosticsMember);
+  if (handoff === undefined) {
+    assert.equal(helper.length, 0, 'A native helper without a trusted handoff is not permitted');
+    return undefined;
+  }
+  assert.equal(helper.length, 1, 'Expected one required native helper member');
+  assert.equal(helper[0].mode, '-rwxr-xr-x', 'Native helper member must be a regular 0755 file');
+  return verifyMacDiagnosticsHandoff(handoff.metadata, handoff.sourceSha, handoff.sha256,
+    readMember(macDiagnosticsMember));
+}

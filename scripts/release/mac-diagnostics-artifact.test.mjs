@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { macDiagnosticsMember, verifyMacDiagnosticsHandoff } from './mac-diagnostics-artifact.mjs';
+import { macDiagnosticsMember, verifyMacDiagnosticsHandoff, verifyPackedMacDiagnosticsMember } from './mac-diagnostics-artifact.mjs';
 
 const source = 'a'.repeat(40);
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -45,4 +45,27 @@ test('rejects different architectures, missing signature commands and inconsiste
   check(36, 128, /command length/);
   check(40, 33, /outside the file/);
   check(44, 0xffffffff, /outside the file/);
+});
+
+test('requires an exact 0755 file only when an independently expected helper is supplied', () => {
+  const bytes = envelope(), hash = sha256(bytes);
+  const handoff = { metadata: meta(hash), sourceSha: source, sha256: hash };
+  const member = { name: macDiagnosticsMember, mode: '-rwxr-xr-x' };
+  let reads = 0;
+  const memberBytes = name => {
+    assert.equal(name, macDiagnosticsMember);
+    reads++;
+    return bytes;
+  };
+  assert.equal(verifyPackedMacDiagnosticsMember([], memberBytes, undefined), undefined);
+  assert.throws(() => verifyPackedMacDiagnosticsMember([member], memberBytes, undefined), /trusted handoff/);
+  assert.throws(() => verifyPackedMacDiagnosticsMember([], memberBytes, handoff), /required native helper/);
+  assert.throws(() => verifyPackedMacDiagnosticsMember([member, member], memberBytes, handoff), /required native helper/);
+  for (const mode of ['lrwxr-xr-x', '-rw-r--r--', '-rwsr-xr-x', '-rwxrwxr-x']) {
+    assert.throws(() => verifyPackedMacDiagnosticsMember([{ ...member, mode }], memberBytes, handoff), /regular 0755/);
+  }
+  assert.equal(reads, 0);
+  assert.equal(verifyPackedMacDiagnosticsMember([member], memberBytes, handoff).sha256, hash);
+  assert.equal(reads, 1);
+  assert.throws(() => verifyPackedMacDiagnosticsMember([member], () => Buffer.alloc(64), handoff), /helper bytes/);
 });
