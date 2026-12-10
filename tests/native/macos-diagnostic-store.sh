@@ -43,3 +43,66 @@ if printf '1\tinstall\tok\t100\n' | "$root/helper" write-v1 "$root/home"; then e
 cmp "$root/oldest" "$store/slot-01"
 [[ ! -e "$store/next.pending" ]]
 echo 'Native helper: 16-row rotation, expiry, invalid input, and bounded stale-stage handling verified.'
+
+# Compile a separate profiler from this exact source. Production is still
+# compiled and tested above; diagnostic payloads and paths are never printed.
+python3 - "$root" <<'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+source = Path("src/native/macos/diagnostic-store.c").read_text()
+changes = [
+    ('#include <unistd.h>\n', '''#include <unistd.h>
+static struct timespec profile[5];
+static void mark(int index) {
+  if (clock_gettime(CLOCK_MONOTONIC, &profile[index]) != 0) _exit(3);
+}
+static int measured_flush(int fd) {
+  mark(2);
+  const int rc = fsync(fd);
+  mark(3);
+  return rc;
+}
+'''),
+    ('  char *path = strdup', '  mark(0);\n  char *path = strdup'),
+    ('            ok = put_row', '            mark(1);\n            ok = put_row'),
+    ('&& fsync(fd) == 0 &&', '&& measured_flush(fd) == 0 &&'),
+    ('            (void)close(lock);', '''            mark(4);
+            if (ok) {
+              for (int i = 1; i < 5; ++i) {
+                const double ms = (profile[i].tv_sec - profile[i - 1].tv_sec) * 1000.0 +
+                  (profile[i].tv_nsec - profile[i - 1].tv_nsec) / 1000000.0;
+                fprintf(stderr, "%s%.6f", i == 1 ? "" : ",", ms);
+              }
+              fputc(10, stderr);
+            }
+            (void)close(lock);'''),
+]
+for before, after in changes:
+    assert source.count(before) == 1, "native profiler anchor changed"
+    source = source.replace(before, after, 1)
+(root / "profile.c").write_text(source)
+PY
+xcrun clang -std=c17 -Os -Wall -Wextra -Werror -I src/native/macos "$root/profile.c" -o "$root/profile"
+mkdir -m 700 "$root/profile-home"
+for i in {1..48}; do
+  printf '1\tupdate\tok\t100\n' | "$root/profile" write-v1 "$root/profile-home" 2>> "$root/profile-times"
+done
+python3 - "$root/profile-times" <<'PY'
+import csv
+import json
+import math
+import sys
+
+with open(sys.argv[1], newline="") as data:
+    rows = [tuple(map(float, row)) for row in csv.reader(data)]
+assert len(rows) == 48 and all(len(row) == 4 for row in rows)
+assert all(math.isfinite(n) and n >= 0 for row in rows for n in row)
+names = ("admissionAndLock", "selectionAndStage", "flush", "revalidationAndRename")
+print(json.dumps({
+    "fullRingSamples": 32,
+    "profileStageP95Ms": {name: round(sorted(column)[30], 3)
+                         for name, column in zip(names, zip(*rows[16:]))},
+}))
+PY
