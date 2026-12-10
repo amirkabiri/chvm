@@ -8,26 +8,30 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const meta = hash => ({ schemaVersion: 1, sourceSha: source, target: 'darwin-arm64', helperSha256: hash });
 function envelope() {
   // Fixed non-executable fixture for structural checks, not a valid signature.
-  const bytes = Buffer.alloc(64);
+  const bytes = Buffer.alloc(88);
   bytes.writeUInt32LE(0xfeedfacf, 0);
   bytes.writeUInt32LE(0x0100000c, 4);
   bytes.writeUInt32LE(2, 12);
-  bytes.writeUInt32LE(1, 16);
-  bytes.writeUInt32LE(16, 20);
+  bytes.writeUInt32LE(2, 16);
+  bytes.writeUInt32LE(40, 20);
   bytes.writeUInt32LE(0x1d, 32);
   bytes.writeUInt32LE(16, 36);
-  bytes.writeUInt32LE(48, 40);
+  bytes.writeUInt32LE(72, 40);
   bytes.writeUInt32LE(16, 44);
+  bytes.writeUInt32LE(0x32, 48);
+  bytes.writeUInt32LE(24, 52);
+  bytes.writeUInt32LE(1, 56);
+  bytes.writeUInt32LE(26 << 16, 60);
   return bytes;
 }
 test('matches bytes to the workflow inputs and recognizes only the fixed member', () => {
   const bytes = envelope();
   const hash = sha256(bytes);
   assert.deepEqual(verifyMacDiagnosticsHandoff(meta(hash), source, hash, bytes),
-    { member: macDiagnosticsMember, sha256: hash, size: 64 });
+    { member: macDiagnosticsMember, sha256: hash, size: 88 });
   assert.throws(() => verifyMacDiagnosticsHandoff({...meta(hash), name: '../extra'}, source, hash, bytes), /metadata/);
   assert.throws(() => verifyMacDiagnosticsHandoff(meta(hash), 'b'.repeat(40), hash, bytes), /metadata/);
-  bytes[63] = 1;
+  bytes[87] = 1;
   assert.throws(() => verifyMacDiagnosticsHandoff(meta(hash), source, hash, bytes), /helper bytes/);
 });
 test('rejects different architectures, missing signature commands and inconsistent bounds', () => {
@@ -45,6 +49,14 @@ test('rejects different architectures, missing signature commands and inconsiste
   check(36, 128, /command length/);
   check(40, 33, /outside the file/);
   check(44, 0xffffffff, /outside the file/);
+  check(48, 0x26, /one Mach-O build version/);
+  check(48, 0x24, /legacy Mach-O deployment/);
+  check(52, 16, /Truncated Mach-O build version/);
+  check(56, 2, /macOS build platform/);
+  check(60, 25 << 16, /26.0 deployment target/);
+  check(60, 27 << 16, /26.0 deployment target/);
+  check(60, (26 << 16) + 256, /26.0 deployment target/);
+  check(68, 1, /build version command length/);
 });
 
 test('requires an exact 0755 file only when an independently expected helper is supplied', () => {
