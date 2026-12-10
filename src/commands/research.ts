@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { assertHistoricalNativeHost } from '../lib/historical-host.js';
 import { installHistoricalSnapshot, locateHistoricalSnapshot } from '../lib/historical-snapshot.js';
+import { stageExperimentalMacSnapshot } from '../lib/experimental-mac-staging.js';
 import { getChvmHome } from '../lib/storage.js';
 
 const historicalRevision = '664998';
@@ -42,6 +43,22 @@ async function researchAction(revision: string, options: ResearchOptions, instal
 export function registerResearchCommand(program: Command): void {
   const research = program.command('research')
     .description('Isolated local testing with one opt-in historical Chromium snapshot');
+  research.command('stage-mac <revision>')
+    .description('Stage an experimental Apple Silicon snapshot from a local ZIP without launching it')
+    .requiredOption('--archive <path>', 'Absolute path to the exact pinned official Chromium ZIP')
+    .requiredOption('--python <path>', 'Absolute path to an existing trusted Python 3.11+ executable')
+    .option('--offline-guest', 'Confirm this is a disposable macOS guest with no network adapter')
+    .allowExcessArguments(false)
+    .action(async (revision: string, options: { archive: string; python: string; offlineGuest?: boolean }) => {
+      try {
+        console.log(await stageExperimentalMacSnapshot(revision, options.archive, options.python,
+          options.offlineGuest === true));
+      } catch (error) {
+        console.error('Error: ' + (error instanceof Error ? error.message : 'Experimental staging failed.'));
+        process.exitCode = 1;
+      }
+    });
+
   research.command('install <revision>')
     .description('Install revision 664998 on native Windows x64 without launching it')
     .requiredOption('--directory <path>', 'Absolute path to an existing empty scratch directory')
