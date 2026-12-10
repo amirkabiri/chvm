@@ -10,6 +10,7 @@ on:
       - 'scripts/fixtures/historical-mac-loopback.mjs'
       - 'tests/smoke/historical-mac-loopback.test.mjs'
       - 'scripts/check-modern-mac-sources.mjs'
+      - 'scripts/inspect-modern-mac-candidates.py'
       - 'tests/check-modern-mac-sources.test.mjs'
       - 'docs/research/apple-silicon-milestone-ledger.json'
 
@@ -117,4 +118,11 @@ jobs:
       - name: Test fixed-source lookup with synthetic metadata
         run: node --test tests/check-modern-mac-sources.test.mjs
       - name: Check official native and Chrome for Testing object metadata only
-        run: node scripts/check-modern-mac-sources.mjs docs/research/apple-silicon-milestone-ledger.json public/manifest/mac_arm.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/chvm-modern-mac-metadata.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          node scripts/check-modern-mac-sources.mjs docs/research/apple-silicon-milestone-ledger.json public/manifest/mac_arm.json > "$work/meta.json"
+          cat "$work/meta.json"
+          python3 -I scripts/inspect-modern-mac-candidates.py < "$work/meta.json"
