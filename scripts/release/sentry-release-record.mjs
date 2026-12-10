@@ -53,7 +53,7 @@ async function request(fetcher, label, url, { method = 'GET', token, body, statu
   }
 }
 
-export async function verifyPublished(version, integrity, fetcher = fetch) {
+export async function verifyPublished(version, integrity, fetcher = fetch, githubToken) {
   if (typeof version !== 'string' || !stable.test(version) ||
       typeof integrity !== 'string' || !sri.test(integrity)) {
     throw new Error('Missing or invalid stable release evidence.');
@@ -61,7 +61,7 @@ export async function verifyPublished(version, integrity, fetcher = fetch) {
   const tag = 'v' + version;
   const url = githubRelease + tag;
   const [gh, pkg] = await Promise.all([
-    request(fetcher, 'GitHub release check', github + tag),
+    request(fetcher, 'GitHub release check', github + tag, { token: githubToken }),
     request(fetcher, 'npm release check', npm + version),
   ]);
   if (gh?.tag_name !== tag || gh.draft !== false || gh.prerelease !== false ||
@@ -75,12 +75,12 @@ export async function verifyPublished(version, integrity, fetcher = fetch) {
   return { version: 'chvm@' + version, url, dateReleased: gh.published_at };
 }
 
-export async function recordRelease({ org, project, token, version, integrity }, fetcher = fetch) {
+export async function recordRelease({ org, project, token, version, integrity, githubToken }, fetcher = fetch) {
   if (typeof org !== 'string' || !slug.test(org) || typeof project !== 'string' ||
       !slug.test(project) || typeof token !== 'string' || !token || /\s/.test(token)) {
     throw new Error('Configure the existing Sentry organization, project, and environment token.');
   }
-  const release = await verifyPublished(version, integrity, fetcher);
+  const release = await verifyPublished(version, integrity, fetcher, githubToken);
   const collection = sentry + encodeURIComponent(org) + '/releases/';
   const detail = collection + encodeURIComponent(release.version) + '/';
   const read = () => request(fetcher, 'Sentry release lookup', detail, { token, statuses: [200, 404] });
@@ -116,10 +116,12 @@ async function main() {
     throw new Error('Choose the protected published or fixed backfill mode.');
   }
   const { SENTRY_ORG: org, SENTRY_PROJECT: project, SENTRY_AUTH_TOKEN: token,
-    CHVM_RELEASE_VERSION: current, CHVM_RELEASE_INTEGRITY: currentIntegrity } = process.env;
+    CHVM_RELEASE_VERSION: current, CHVM_RELEASE_INTEGRITY: currentIntegrity,
+    CHVM_GITHUB_RELEASE_TOKEN: githubToken } = process.env;
+  if (!githubToken || /\s/.test(githubToken)) throw new Error('Missing GitHub release lookup credential.');
   const targets = mode === 'backfill' ? historical : [[current, currentIntegrity]];
   for (const [version, integrity] of targets) {
-    const name = await recordRelease({ org, project, token, version, integrity });
+    const name = await recordRelease({ org, project, token, version, integrity, githubToken });
     console.log('Verified Sentry release record: ' + name);
   }
 }
