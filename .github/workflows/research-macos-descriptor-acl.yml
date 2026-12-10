@@ -1,0 +1,24 @@
+name: Synthetic macOS descriptor ACL proof
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/research-macos-descriptor-acl.yml'
+      - 'scripts/research/macos-descriptor-acl/**'
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Inspect temporary synthetic ACL metadata
+        run: |
+          test "$(uname -m)" = arm64
+          sw_vers -productVersion
+          bash scripts/research/macos-descriptor-acl/run-synthetic-fixtures.sh
