@@ -131,6 +131,18 @@ chvm which 153.9.0esr --provider firefox-mozilla
 | `chvm which <version> [--json]`        | Print the executable path of an exact installed build |
 | `chvm open <version> [--disable-cors]` | Open a version (auto-installs if needed)                       |
 | `chvm uninstall <version> [--force]`   | Remove a managed Chromium snapshot and its chvm profile |
+| `chvm feedback`                        | Preview and optionally send feedback to the chvm maintainer |
+
+### Send feedback and choose what to include
+
+Run `chvm feedback` in an interactive terminal. Enter one line about what happened. Leave out secrets, personal details, and private URLs or paths.
+
+- If recent command history is available, chvm shows the exact excerpt. Type `include` to attach it or press Enter to leave it out.
+- Check **Text to send**. Type `send` to submit to Sentry for the chvm maintainer, or press Enter to cancel. Nothing is submitted without that confirmation.
+
+Since 1.16.0, chvm can keep up to 16 local command results on verified Linux ext4 or tmpfs paths. The attachment only uses results from the last 24 hours and contains command names, rounded times, and generic outcomes for `update`, `open`, `install`, `uninstall`, and `upgrade`. It does not contain command arguments, browser output, URLs, paths, or environment variables. A successful `open` row only means the CLI handed off the launch. macOS, Windows, and Linux paths that fail the storage checks use text-only feedback.
+
+Automatic error reporting is separate and off by default. Set `CHVM_ERROR_REPORTING=1` to opt in. If an HTTPS proxy is selected for Sentry, chvm does not submit feedback or automatic error reports through it.
 
 ### Find an exact Chromium snapshot
 
