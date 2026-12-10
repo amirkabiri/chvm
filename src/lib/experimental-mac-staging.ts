@@ -9,9 +9,17 @@ import { promisify } from 'node:util';
 declare const __CHVM_EXPERIMENTAL_MAC_STAGER__: string;
 const exec = promisify(execFile);
 
+const stagedMacTrial = Symbol('stagedMacTrial');
+export interface StagedMacTrial {
+  readonly [stagedMacTrial]: true;
+  readonly revision: '378085' | '882387';
+  readonly parent: string;
+  readonly bundle: string;
+}
+
 export async function stageExperimentalMacSnapshot(
   revision: string, archive: string, python: string, offlineGuest: boolean,
-): Promise<string> {
+): Promise<StagedMacTrial> {
   if (revision !== '378085' && revision !== '882387') {
     throw new Error('This preview stages only exact revisions 378085 (Intel M50) and 882387 (ARM64 M92).');
   }
@@ -44,7 +52,7 @@ export async function stageExperimentalMacSnapshot(
         report.archive !== expected || report.browserExecuted !== false) throw new Error('Unexpected staging receipt');
     const bundle = await verifyExperimentalMacStagePath(parent, report.stagedBundle, uid);
     retained = true;
-    return bundle;
+    return Object.freeze({ [stagedMacTrial]: true as const, revision, parent, bundle });
   } catch {
     throw new Error('Could not stage the pinned ZIP. Check the archive, Python 3.11+, and the guest setup. No browser was launched.');
   } finally {

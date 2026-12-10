@@ -51,8 +51,9 @@ export function registerResearchCommand(program: Command): void {
     .allowExcessArguments(false)
     .action(async (revision: string, options: { archive: string; python: string; offlineGuest?: boolean }) => {
       try {
-        console.log(await stageExperimentalMacSnapshot(revision, options.archive, options.python,
-          options.offlineGuest === true));
+        const stage = await stageExperimentalMacSnapshot(revision, options.archive, options.python,
+          options.offlineGuest === true);
+        console.log(stage.bundle);
       } catch (error) {
         console.error('Error: ' + (error instanceof Error ? error.message : 'Experimental staging failed.'));
         process.exitCode = 1;
