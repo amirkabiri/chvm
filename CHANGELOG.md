@@ -1,3 +1,13 @@
+## [1.15.0](https://github.com/amirkabiri/chvm/compare/v1.14.0...v1.15.0) (2026-12-10)
+
+### ✨ Features
+
+* show cached chvm updates without blocking the CLI ([425e389](https://github.com/amirkabiri/chvm/commit/425e389901da80d3f79c614df21417a70585ff9b))
+
+### 👷 CI/CD
+
+* add opt-in npm previews for reviewed pull requests ([3d076e0](https://github.com/amirkabiri/chvm/commit/3d076e01384248511d5ffac27b2a10eb0c03e6bf))
+
 ## [1.14.0](https://github.com/amirkabiri/chvm/compare/v1.13.0...v1.14.0) (2026-12-10)
 
 ### ✨ Features
