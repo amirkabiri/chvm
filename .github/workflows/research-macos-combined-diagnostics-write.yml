@@ -1,0 +1,29 @@
+name: Synthetic macOS combined diagnostics write
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/research-macos-combined-diagnostics-write.yml'
+      - 'scripts/research/macos-combined-diagnostics-write/**'
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [macos-26, xcode-27]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Rehearse held ancestry and APFS writes in a disposable runner-home fixture
+        run: |
+          git rev-parse HEAD
+          sw_vers -productVersion
+          bash scripts/research/macos-combined-diagnostics-write/run-synthetic-fixtures.sh
