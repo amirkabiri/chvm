@@ -1,0 +1,29 @@
+name: Synthetic macOS diagnostics second-user denial
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/research-macos-diagnostics-second-user.yml'
+      - 'scripts/research/macos-diagnostics-second-user/**'
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [macos-26, xcode-27]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test access with a different local principal in a disposable APFS directory
+        run: |
+          git rev-parse HEAD
+          sw_vers -productVersion
+          bash scripts/research/macos-diagnostics-second-user/run-synthetic-fixtures.sh
