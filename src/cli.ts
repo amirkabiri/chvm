@@ -20,11 +20,32 @@ import { registerUpgradeCommand } from './commands/upgrade.js';
 import { registerResearchCommand } from './commands/research.js';
 import { registerFeedbackCommand } from './commands/feedback.js';
 import { errorReportingEnabled, reportCliError } from './lib/sentry-telemetry.js';
+import { performance } from 'node:perf_hooks';
+import { resolve } from 'node:path';
+import { commandDiagnostic, isDiagnosticCommand, recordCommandDiagnostic } from './lib/command-diagnostics.js';
+import { getChvmHome } from './lib/storage.js';
 
 const program = new Command();
 const reporting = errorReportingEnabled();
 // Commander copies this setting when each subcommand is created.
 if (reporting) program.exitOverride();
+
+// Observe a tracked top-level invocation from dispatch to process exit. Recording
+// on exit also covers existing handlers that call process.exit(1) directly.
+program.hook('preAction', (_program, command) => {
+  const name = command.name();
+  if (command.parent !== program || !isDiagnosticCommand(name)) return;
+  try {
+    const started = performance.now();
+    const home = resolve(getChvmHome());
+    process.once('exit', code => {
+      const row = commandDiagnostic(name, performance.now() - started, code);
+      if (row) recordCommandDiagnostic(home, row);
+    });
+  } catch {
+    // An unavailable diagnostic path must not change how the command runs.
+  }
+});
 
 program
   .name('chvm')
