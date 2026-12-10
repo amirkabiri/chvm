@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+
+const cli = fileURLToPath(new URL('../dist/cli.cjs', import.meta.url));
+const call = (...args) => spawnSync(process.execPath, [cli, ...args], {
+  encoding: 'utf8', timeout: 10_000,
+  env: { ...process.env, CI: 'true', CHVM_TELEMETRY: 'off' },
+});
+const options = ['--archive','/no-archive-was-read.zip','--python','/no-python-was-executed'];
+test('the packaged CLI exposes both exact-local trial commands',()=>{
+  for (const verb of ['open-mac','stage-mac']) {
+    const p = call('research',verb,'--help');
+    assert.equal(p.status,0,p.stderr);
+    assert.match(p.stdout, /--offline-guest/);
+    assert.match(p.stdout, /--archive/);
+  }
+});
+test('open refuses without the disconnected guest declaration before staging',()=>{
+  const p = call('research','open-mac','378085',...options);
+  assert.equal(p.status,1,p.stderr);
+  assert.match(p.stderr,/disconnected disposable macOS guest/);
+  assert.equal(p.stdout,'');
+});
+test('open does not reinterpret unsupported revisions or forward extra flags',()=>{
+  const pin = call('research','open-mac','50',...options,'--offline-guest');
+  assert.equal(pin.status,1,pin.stderr);
+  assert.match(pin.stderr,/only exact revisions/);
+  const extra = call('research','open-mac','378085',...options,'--offline-guest','https://example.com/');
+  assert.equal(extra.status,1,extra.stderr);
+  assert.match(extra.stderr,/too many arguments/i);
+});

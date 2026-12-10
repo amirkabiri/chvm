@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { assertHistoricalNativeHost } from '../lib/historical-host.js';
 import { installHistoricalSnapshot, locateHistoricalSnapshot } from '../lib/historical-snapshot.js';
+import { openStagedMacTrial } from '../lib/experimental-mac-launch.js';
 import { stageExperimentalMacSnapshot } from '../lib/experimental-mac-staging.js';
 import { getChvmHome } from '../lib/storage.js';
 
@@ -43,22 +44,31 @@ async function researchAction(revision: string, options: ResearchOptions, instal
 export function registerResearchCommand(program: Command): void {
   const research = program.command('research')
     .description('Isolated local testing with one opt-in historical Chromium snapshot');
-  research.command('stage-mac <revision>')
-    .description('Stage an experimental Apple Silicon snapshot from a local ZIP without launching it')
-    .requiredOption('--archive <path>', 'Absolute path to the exact pinned official Chromium ZIP')
-    .requiredOption('--python <path>', 'Absolute path to an existing trusted Python 3.11+ executable')
-    .option('--offline-guest', 'Confirm this is a disposable macOS guest with no network adapter')
-    .allowExcessArguments(false)
-    .action(async (revision: string, options: { archive: string; python: string; offlineGuest?: boolean }) => {
-      try {
-        const stage = await stageExperimentalMacSnapshot(revision, options.archive, options.python,
-          options.offlineGuest === true);
-        console.log(stage.bundle);
-      } catch (error) {
-        console.error('Error: ' + (error instanceof Error ? error.message : 'Experimental staging failed.'));
-        process.exitCode = 1;
-      }
-    });
+  for (const open of [false, true]) {
+    research.command(open ? 'open-mac <revision>' : 'stage-mac <revision>')
+      .description(open
+        ? 'Stage and request a GUI launch of one pinned browser in a disconnected guest'
+        : 'Stage an experimental Apple Silicon snapshot from a local ZIP without launching it')
+      .requiredOption('--archive <path>', 'Absolute path to the exact pinned official Chromium ZIP')
+      .requiredOption('--python <path>', 'Absolute path to an existing trusted Python 3.11+ executable')
+      .option('--offline-guest', 'Confirm this is a disposable macOS guest with no network adapter')
+      .allowExcessArguments(false)
+      .action(async (revision: string, options: { archive: string; python: string; offlineGuest?: boolean }) => {
+        try {
+          const offlineGuest = options.offlineGuest === true;
+          const stage = await stageExperimentalMacSnapshot(revision, options.archive, options.python, offlineGuest);
+          if (!open) {
+            console.log(stage.bundle);
+            return;
+          }
+          await openStagedMacTrial(stage, offlineGuest);
+          console.log('Launch requested in the guest. Browser startup has not been verified.');
+        } catch (error) {
+          console.error('Error: ' + (error instanceof Error ? error.message : 'Experimental Mac trial failed.'));
+          process.exitCode = 1;
+        }
+      });
+  }
 
   research.command('install <revision>')
     .description('Install revision 664998 on native Windows x64 without launching it')

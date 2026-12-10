@@ -75,8 +75,14 @@ export async function openStagedMacTrial(
         return false;
       }
     },
-    dispatch: (executable, args) => exec(executable, args, {
-      env: systemEnvironment, cwd: '/', shell: false, timeout: 10_000, maxBuffer: 4096,
-    }),
+    async dispatch(executable, args) {
+      try {
+        await exec(executable, args, {
+          env: systemEnvironment, cwd: '/', shell: false, timeout: 10_000, maxBuffer: 4096,
+        });
+      } catch {
+        throw new Error('macOS did not confirm launch dispatch. Browser startup is unknown.');
+      }
+    },
   });
 }

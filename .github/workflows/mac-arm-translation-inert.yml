@@ -12,6 +12,8 @@ on:
       - 'src/lib/storage.ts'
       - 'src/lib/experimental-mac-*.ts'
       - 'tests/experimental-mac-*.test.mts'
+      - 'tests/experimental-mac-packaged-cli.test.mjs'
+      - 'src/commands/research.ts'
 
 permissions:
   contents: read
@@ -58,6 +60,8 @@ jobs:
       - name: Check app selection and launch arguments using inert files only
         run: node --import tsx --test tests/experimental-mac-launch.test.mts tests/experimental-mac-stage-path.test.mts
       - run: pnpm build
+      - name: Check packaged CLI refuses when the disposable guest is not declared
+        run: node --test tests/experimental-mac-packaged-cli.test.mjs
       - name: Compare published catalog reuse and candidate isolation under both Node architectures
         shell: bash
         run: bash scripts/check-mac-translation-cli.sh "$GITHUB_WORKSPACE/dist/cli.cjs"
