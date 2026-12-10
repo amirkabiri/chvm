@@ -60,6 +60,22 @@
         "kind": "invalid-registry",
         "reason": "required-field-spelling"
       }
+    },
+    {
+      "id": "missing-selected-record",
+      "registry": "{\"138.0.7204.0\":{\"revision\":\"1465706\",\"path\":\"/synthetic/chvm/chrome\",\"installedAt\":\"2026-01-01T00:00:00.000Z\",\"size\":1}}",
+      "want": {
+        "kind": "invalid-registry",
+        "reason": "missing-record"
+      }
+    },
+    {
+      "id": "empty-revision",
+      "registry": "{\"108.0.5306.0\":{\"revision\":\"\",\"path\":\"/synthetic/chvm/chrome\",\"installedAt\":\"2026-01-01T00:00:00.000Z\",\"size\":1}}",
+      "want": {
+        "kind": "invalid-registry",
+        "reason": "required-field-spelling"
+      }
     }
   ]
 }

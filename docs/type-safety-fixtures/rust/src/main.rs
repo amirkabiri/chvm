@@ -39,8 +39,8 @@ fn checked(raw:&str) -> (String,String) {
         return ("invalid-registry".into(),"required-field-spelling".into());
     }
     match row.get("revision").and_then(Value::as_str) {
-        Some(v) => ("exact".into(),v.into()),
-        None => ("invalid-registry".into(),"required-field-spelling".into()),
+        Some(v) if !v.is_empty() => ("exact".into(),v.into()),
+        _ => ("invalid-registry".into(),"required-field-spelling".into()),
     }
 }
 fn main() {
