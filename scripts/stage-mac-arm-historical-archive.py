@@ -1,4 +1,5 @@
 """Stage a single pinned research ZIP in disposable storage. Never launch it."""
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
@@ -74,6 +75,53 @@ def need(condition, message):
     if not condition:
         raise ValueError(message)
 
+def verify_inventory_identity(archive, index, pin):
+    # Check identity before extracting a byte, even on non-macOS CI.
+    def direct_member(name, maximum=None):
+        member = index.get(name)
+        need(member is not None and member[1] == stat.S_IFREG,
+             "Expected a direct regular bundle member")
+        entry = member[0]
+        if maximum is not None:
+            need(entry.file_size <= maximum, "Oversized bundle identity record")
+        return entry
+
+    info = plistlib.loads(archive.read(direct_member(CONTENTS + "/Info.plist", 65536)))
+    need(isinstance(info, dict) and info.get("CFBundleShortVersionString") == pin.version
+         and info.get("CFBundleExecutable") == "Chromium",
+         "Unexpected version or executable in bundle metadata")
+    cpu = 0x01000007 if pin.architecture == "x86_64" else 0x0100000C
+    for binary in (MAIN, pin.framework):
+        with archive.open(direct_member(binary)) as member:
+            header = member.read(8)
+        need(len(header) == 8 and struct.unpack("<II", header) == (0xFEEDFACF, cpu),
+             f"Expected a thin {pin.architecture} Mach-O header")
+
+
+def verify_link_graph(index, links):
+    # Plan the exact reviewed framework aliases without touching the filesystem.
+    for alias, target in links.items():
+        resolved = alias.split("/")[:-1]
+        pending = deque(target.split("/"))
+        hops = 0
+        while pending:
+            part = pending.popleft()
+            need(part not in ("", ".", "..") and chr(92) not in part and ":" not in part,
+                 "Noncanonical symbolic link target")
+            name = "/".join([*resolved, part])
+            member = index.get(name)
+            need(member is not None, "Symbolic link target is absent")
+            kind = member[1]
+            if kind == stat.S_IFLNK:
+                hops += 1
+                need(hops <= 16 and name in links, "Invalid symbolic link chain")
+                pending.extendleft(reversed(links[name].split("/")))
+                continue
+            need(not pending or kind == stat.S_IFDIR, "Symbolic link traverses a non-directory")
+            resolved.append(part)
+        need("/".join(resolved).startswith(APP + "/"), "Link resolves outside bundle")
+
+
 def stage(archive, output, pin):
     # macOS may report a /var temporary path that resolves under /private/var.
     # Use that same canonical root for writes and the inward-link check.
@@ -139,6 +187,8 @@ def stage(archive, output, pin):
                          "Member lacks an exact-case directory parent")
                     parent = parent.parent
 
+            verify_inventory_identity(z, index, pin)
+            verify_link_graph(index, links)
             for name, (entry, kind, mode) in sorted(index.items(),
                     key=lambda row: (row[0].count("/"), row[0])):
                 target = output.joinpath(*name.split("/"))
@@ -157,15 +207,6 @@ def stage(archive, output, pin):
                 need(output.joinpath(*name.split("/")).resolve(strict=True).is_relative_to(app),
                      "Link resolves outside staged bundle")
             files = sum(v[1] == stat.S_IFREG for v in index.values())
-            if pin in (INTEL50, ARM108):
-                with (app / "Contents/Info.plist").open("rb") as info:
-                    need(plistlib.load(info)["CFBundleShortVersionString"] == pin.version,
-                         "Unexpected Chrome bundle version")
-                cpu = 0x01000007 if pin.architecture == 'x86_64' else 0x0100000C
-                for name in (MAIN, pin.framework):
-                    with (output / name).open("rb") as binary:
-                        need(struct.unpack("<II", binary.read(8)) == (0xFEEDFACF, cpu),
-                             f"Expected a thin {pin.architecture} Mach-O header")
             return app, files, len(links), sum(name.endswith("/_CodeSignature/CodeResources") for name in index)
 
 @contextmanager
