@@ -15,8 +15,11 @@ test('compares bounded official listings and exact Mac ARM CfT metadata without 
       commits++;
       const req = url.searchParams;
       assert.equal(req.get('matchGlob'),'Mac_Arm/*/chrome-mac.zip');
-      const revision = Number(req.get('startOffset').split('/')[1])+16;
-      assert.equal(req.get('endOffset'),`Mac_Arm/${revision+17}/`);
+      const row = ledger.rows.find(r => r.milestone === 143 + commits);
+      const radius = commits === 1 ? 96 : 16;
+      const revision = row.branchPoint;
+      assert.equal(req.get('startOffset'),`Mac_Arm/${revision-radius}/`);
+      assert.equal(req.get('endOffset'),`Mac_Arm/${revision+radius+1}/`);
       return Response.json({items:[body(`Mac_Arm/${revision}/chrome-mac.zip`)]});
     }
     cft++;

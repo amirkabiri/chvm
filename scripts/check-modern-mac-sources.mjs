@@ -44,8 +44,9 @@ export async function modernSources(ledger, manifest, fetcher = fetch) {
   const report = [];
   for (const { milestone, branchPoint, fallbackCfT } of ledger.rows.filter(r => r.track === 'modern-native-gap')) {
     const root = 'Mac_Arm/';
-    const min = branchPoint - 16;
-    const max = branchPoint + 16;
+    const radius = milestone === 144 ? 96 : 16;
+    const min = branchPoint - radius;
+    const max = branchPoint + radius;
     if (String(min).length !== String(max).length) throw new Error('Revision digit boundary');
     const list = new URL(api + 'chromium-browser-snapshots/o');
     list.search = new URLSearchParams({
