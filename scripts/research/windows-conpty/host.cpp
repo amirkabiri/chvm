@@ -42,6 +42,9 @@ int wmain(int argc, wchar_t** argv) {
 
   STARTUPINFOEXW si{};
   si.StartupInfo.cb = static_cast<DWORD>(sizeof(si));
+  // Ask the new console to assign its own standard handles, not the
+  // redirected handles of this test host. The three fields remain null.
+  si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
   SIZE_T bytes = 0;
   InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
   si.lpAttributeList = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
