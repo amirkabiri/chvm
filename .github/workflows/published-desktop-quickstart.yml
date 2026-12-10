@@ -43,6 +43,15 @@ jobs:
               if (-not $document.Contains($command)) { throw "$path does not show the tested desktop command: $command" }
             }
           }
+          $guide = Get-Content -LiteralPath 'docs/cli-guide.md' -Raw
+          $fresh = [regex]::Match($guide, '(?ms)^### Try a fresh Chromium install\r?\n(.*?)(?=^#{1,3} |\z)')
+          if (-not $fresh.Success -or -not $fresh.Value.Contains('With chvm 1.10.2 or newer')) {
+            throw 'Fresh-install recipe or minimum version note was not found'
+          }
+          $pins = @([regex]::Matches($fresh.Value, 'npx(?:\.cmd)? --yes chvm@([0-9.]+)') | ForEach-Object { $_.Groups[1].Value })
+          if ($pins.Count -ne 4 -or @($pins | Where-Object { $_ -cne '1.16.1' }).Count -ne 0) {
+            throw 'Both fresh-install recipes must use the verified desktop pin'
+          }
           $root = Join-Path $env:RUNNER_TEMP ('desktop quickstart ' + [Guid]::NewGuid().ToString('N'))
           $consumer = Join-Path $root 'empty consumer'
           $verified = Join-Path $root 'verified npm package'
@@ -97,6 +106,31 @@ jobs:
               $which = @(npx --yes chvm@1.16.1 which 1465706)
               if ($LASTEXITCODE -ne 0 -or $which.Count -ne 1 -or -not (Test-Path -LiteralPath $which[0] -PathType Leaf)) {
                 throw 'Published quickstart locator did not return one existing executable'
+              }
+              if ('${{ matrix.node }}' -eq '26.14.0') {
+                # Reuse only the byte-checked npm cache, not the browser home.
+                $primaryHome = $env:CHVM_HOME
+                $env:CHVM_HOME = Join-Path $root 'separate fresh browser home'
+                try {
+                  if (Test-Path -LiteralPath $env:CHVM_HOME) { throw 'Optional recipe must start from an absent home' }
+                  npx --yes chvm@1.16.1 update
+                  if ($LASTEXITCODE -ne 0) { throw 'Fresh recipe update failed' }
+                  npx --yes chvm@1.16.1 install 1465706 --no-cache
+                  if ($LASTEXITCODE -ne 0) { throw 'Fresh recipe cold install failed' }
+                  $freshWhich = @(npx --yes chvm@1.16.1 which 1465706)
+                  if ($LASTEXITCODE -ne 0 -or $freshWhich.Count -ne 1 -or -not (Test-Path -LiteralPath $freshWhich[0] -PathType Leaf)) {
+                    throw 'Fresh recipe did not locate an installed browser'
+                  }
+                  $before = Get-FileHash -LiteralPath $freshWhich[0] -Algorithm SHA256
+                  $PSNativeCommandUseErrorActionPreference = $false
+                  npx --yes chvm@1.16.1 install 1465706 --no-cache
+                  if ($LASTEXITCODE -eq 0) { throw 'Fresh recipe unexpectedly replaced a warm install' }
+                  $after = Get-FileHash -LiteralPath $freshWhich[0] -Algorithm SHA256
+                  if ($before.Hash -cne $after.Hash) { throw 'Warm refusal changed the installed executable' }
+                  Write-Host 'Verified optional cold install and repeat refusal on Node 26.'
+                } finally {
+                  $env:CHVM_HOME = $primaryHome
+                }
               }
             } finally {
               Pop-Location

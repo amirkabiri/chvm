@@ -44,8 +44,8 @@ Apple Silicon macOS (POSIX shell):
 (
   CHVM_HOME=$(mktemp -d "${TMPDIR:-/tmp}/chvm-fresh.XXXXXX") &&
   export CHVM_HOME &&
-  npx --yes chvm@1.10.2 update &&
-  npx --yes chvm@1.10.2 install 1465706 --no-cache
+  npx --yes chvm@1.16.1 update &&
+  npx --yes chvm@1.16.1 install 1465706 --no-cache
 )
 ```
 
@@ -56,9 +56,9 @@ Windows x64 (PowerShell):
   $ErrorActionPreference = 'Stop'
   $dir = Join-Path ([IO.Path]::GetTempPath()) ("chvm-fresh-" + [guid]::NewGuid())
   $env:CHVM_HOME = (New-Item -ItemType Directory -Path $dir).FullName
-  npx.cmd --yes chvm@1.10.2 update
+  npx.cmd --yes chvm@1.16.1 update
   if ($LASTEXITCODE -ne 0) { throw 'chvm update failed; Chromium was not installed.' }
-  npx.cmd --yes chvm@1.10.2 install 1465706 --no-cache
+  npx.cmd --yes chvm@1.16.1 install 1465706 --no-cache
 }
 ```
 
