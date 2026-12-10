@@ -1,5 +1,5 @@
 import { closeSync, constants, openSync, readSync } from 'node:fs';
-import { isAbsolute, normalize } from 'node:path';
+import { posix } from 'node:path';
 
 // Start with filesystems whose Linux implementations use the POSIX ACL mask
 // that matches group-class mode bits. Do not infer this from synthetic mode
@@ -19,7 +19,7 @@ function within(path: string, parent: string): boolean {
 
 /** Check the namespace's mounts before touching the supplied path. */
 function allowedMounts(table: string, diagnosticDir: string): Set<number> | undefined {
-  if (!table.endsWith('\n') || table.includes('\uFFFD') || !isAbsolute(diagnosticDir)) return undefined;
+  if (!table.endsWith('\n') || table.includes('\uFFFD') || !posix.isAbsolute(diagnosticDir)) return undefined;
   let root = false;
   const local = new Set<number>();
   for (const line of table.slice(0, -1).split('\n')) {
@@ -30,7 +30,7 @@ function allowedMounts(table: string, diagnosticDir: string): Set<number> | unde
     // mountinfo escapes whitespace and literal backslashes in path fields.
     if (/\\(?!040|011|012|134)/.test(raw)) return undefined;
     const mount = raw.replace(/\\([0-7]{3})/g, (_, key: string) => octal.get(key) ?? '');
-    if (!isAbsolute(mount) || normalize(mount) !== mount) return undefined;
+    if (!posix.isAbsolute(mount) || posix.normalize(mount) !== mount) return undefined;
     if (mount === '/') root = true;
     const id = Number(fields[0]);
     if (!/^[1-9]\d*$/.test(fields[0]) || !Number.isSafeInteger(id)) return undefined;
