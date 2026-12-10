@@ -1,0 +1,116 @@
+"""Exact npm shim test; synthetic fixture and completely mocked transport."""
+import errno
+import json
+import math
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tty
+
+cli, shim, node = map(Path, sys.argv[1:])
+preload = Path(__file__).parent / "offline.cjs"
+
+def without_proxy(env):
+    return {k: v for k, v in env.items() if k.lower() not in {
+        "http_proxy", "https_proxy", "all_proxy", "no_proxy", "node_options",
+    }}
+
+def run_cli(path, args, env):
+    return subprocess.run([str(path), *args], env=env, stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=5)
+
+def interactive(env, send):
+    master, slave = pty.openpty()
+    tty.setraw(slave)
+    p = subprocess.Popen([str(shim), "feedback"], env=env, stdin=slave, stdout=slave, stderr=slave)
+    os.close(slave)
+    pending = b""
+    try:
+        def expect(value):
+            nonlocal pending
+            deadline = time.monotonic() + 7
+            while value not in pending:
+                wait = deadline - time.monotonic()
+                if wait <= 0 or not select.select([master], [], [], wait)[0]:
+                    raise AssertionError("expected interactive prompt did not arrive")
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError as exc:
+                    if exc.errno != errno.EIO:
+                        raise
+                    chunk = b""
+                if not chunk or len(pending) > 8192:
+                    raise AssertionError("terminal closed before expected prompt")
+                pending += chunk
+            pending = pending.split(value, 1)[1]
+        expect(b"One-line feedback:")
+        os.write(master, b"inert packaged feedback\r")
+        expect(b"Optional local diagnostics to include:")
+        expect(b"Type include to add these lines")
+        os.write(master, b"include\r")
+        expect(b"Text to send: inert packaged feedback")
+        expect(b"Type send to submit it")
+        os.write(master, b"send\r" if send else b"\r")
+        expect(b"Sentry accepted your feedback." if send else b"Feedback canceled.")
+        assert p.wait(timeout=3) == 0
+    finally:
+        os.close(master)
+        if p.poll() is None:
+            p.kill()
+            p.wait(timeout=3)
+
+def p95(items):
+    return sorted(items)[math.ceil(len(items) * 0.95) - 1]
+
+with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.home()) as tmp:
+    root = Path(tmp)
+    home = root / "home"
+    home.mkdir(mode=0o700)
+    receipt = root / "receipt"
+    env = without_proxy(os.environ)
+    env.update(CHVM_HOME=str(home), CI="true", CHVM_ERROR_REPORTING="0", NO_COLOR="1",
+               CHVM_FIXTURE_RECEIPT=str(receipt), NODE_OPTIONS="--require=" + str(preload))
+    (home / "available.mac_arm.json").write_text('[{"version":"138.0.7204.185","chromium_main_branch_position":1465706,"channel":"Stable"}]')
+    update = run_cli(shim, ["update"], env)
+    assert update.returncode == 0 and b"Using cached list" in update.stdout
+    failed = run_cli(shim, ["open", "fixture-private-selector"], env)
+    assert failed.returncode == 1 and b"Error:" in failed.stderr
+    interactive(env, False)
+    assert not receipt.exists()
+    interactive(env, True)
+    rows = receipt.read_text().strip().splitlines()
+    assert len(rows) == 3
+    header, item, payload = map(json.loads, rows)
+    assert item == {"type": "feedback"} and header["event_id"] == payload["event_id"]
+    content = payload["contexts"]["feedback"]["message"]
+    assert re.fullmatch(r"inert packaged feedback\n\nRecent chvm command diagnostics \(newest first\):\n"
+                        r"- open \| command-failed \| [0-9]+ ms\n- update \| ok \| [0-9]+ ms", content)
+    assert "fixture-private-selector" not in content and str(home) not in content
+
+    baseline_dir = root / "baseline"
+    baseline_dir.mkdir(mode=0o700)
+    baseline = baseline_dir / "cli.cjs"
+    shutil.copyfile(cli, baseline)
+    enabled, disabled = [], []
+    expected = (failed.returncode, failed.stdout, failed.stderr)
+    for index in range(42):
+        pair = {}
+        for path in ([cli, baseline] if index % 2 else [baseline, cli]):
+            start = time.monotonic_ns()
+            result = run_cli(node, [str(path), "open", "fixture-private-selector"], env)
+            pair[path] = (time.monotonic_ns() - start) / 1_000_000
+            assert (result.returncode, result.stdout, result.stderr) == expected
+        if index >= 2:
+            enabled.append(pair[cli])
+            disabled.append(pair[baseline])
+    print("Installed npm shim verified cached update, failed open, cancel and exact feedback payload offline.")
+    print(json.dumps({"pairs":len(enabled), "withHelperP95Ms":round(p95(enabled),2),
+          "withoutHelperP95Ms":round(p95(disabled),2),
+          "pairedDeltaP95Ms":round(p95([a-b for a,b in zip(enabled,disabled)]),2)}))

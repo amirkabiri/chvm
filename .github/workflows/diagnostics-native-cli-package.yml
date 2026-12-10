@@ -1,0 +1,129 @@
+name: Sealed macOS diagnostics CLI rehearsal
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/diagnostics-native-cli-package.yml'
+      - 'tests/native/macos-cli-package/**'
+      - 'src/lib/command-diagnostics*.ts'
+      - 'src/native/macos/**'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile and sign the inert fixture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = arm64
+          sw_vers -productVersion
+          out="$RUNNER_TEMP/diag-native"
+          mkdir "$out"
+          xcrun clang -std=c17 -Wall -Wextra -Werror -Os -arch arm64 -mmacosx-version-min=26.0 -Wl,-dead_strip src/native/macos/diagnostic-store.c -o "$out/probe"
+          codesign --force --sign - --identifier org.chvm.diagnostics-candidate "$out/probe"
+          codesign --verify --strict "$out/probe"
+          test "$(lipo -archs "$out/probe")" = arm64
+          test "$(gzip -n -c "$out/probe" | wc -c)" -lt 51200
+          (
+            cd "$out"
+            shasum -a 256 probe > probe.sha256
+            printf '%s\n' "$GITHUB_SHA" > source
+          )
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: diagnostics-native-fixture
+          path: ${{ runner.temp }}/diag-native
+          if-no-files-found: error
+
+  seal:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: diagnostics-native-fixture
+          path: ${{ runner.temp }}/diag-native
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Verify the transport and seal a private package
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          artifact="$RUNNER_TEMP/diag-native"
+          staging="$RUNNER_TEMP/diag-package"
+          sealed="$RUNNER_TEMP/diag-sealed"
+          mkdir "$staging" "$sealed"
+          test "$(cat "$artifact/source")" = "$GITHUB_SHA"
+          (cd "$artifact"; sha256sum --check probe.sha256)
+          mkdir "$staging/dist"
+          cp "tests/native/macos-cli-package/package.json" "$staging"
+          install -m 0755 dist/cli.cjs "$staging/dist/cli.cjs"
+          install -m 0755 "$artifact/probe" "$staging/dist/chvm-diagnostics-macos-arm64"
+          test "$(sha256sum "$staging/dist/chvm-diagnostics-macos-arm64" | cut -d' ' -f1)" = "$(cut -d' ' -f1 "$artifact/probe.sha256")"
+          (cd "$staging"; sha256sum dist/cli.cjs dist/chvm-diagnostics-macos-arm64 > "$sealed/installed.sha256")
+          (cd "$staging"; npm pack --offline --ignore-scripts --pack-destination "$sealed")
+          cp "$artifact/probe.sha256" "$artifact/source" "$sealed"
+          (cd "$sealed"; sha512sum chvm-diagnostics-fixture-0.0.0.tgz > package.sha512)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: diagnostics-sealed-fixture
+          path: ${{ runner.temp }}/diag-sealed
+          if-no-files-found: error
+
+  consume:
+    needs: seal
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [macos-26, xcode-27]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: diagnostics-sealed-fixture
+          path: ${{ runner.temp }}/diag-sealed
+      - name: Install the same sealed bytes offline and measure native cost
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = arm64
+          sw_vers -productVersion
+          cd "$RUNNER_TEMP/diag-sealed"
+          test "$(cat source)" = "$GITHUB_SHA"
+          shasum -a 512 -c package.sha512
+          destination=$(mktemp -d "$RUNNER_TEMP/diag-installed.XXXXXX")
+          trap '/bin/rm -rf -- "$destination"' EXIT
+          npm install --offline --ignore-scripts --no-audit --no-fund --prefix "$destination" "$PWD/chvm-diagnostics-fixture-0.0.0.tgz"
+          installed="$destination/node_modules/chvm-diagnostics-fixture"
+          helper="$installed/dist/chvm-diagnostics-macos-arm64"
+          test -x "$helper"
+          (cd "$installed"; shasum -a 256 -c "$RUNNER_TEMP/diag-sealed/installed.sha256")
+          codesign --verify --strict "$helper"
+          test "$(lipo -archs "$helper")" = arm64
+          python3 "$GITHUB_WORKSPACE/tests/native/macos-cli-package/rehearse.py" "$installed/dist/cli.cjs" "$destination/node_modules/.bin/chvm" "$(command -v node)"

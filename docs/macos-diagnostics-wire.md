@@ -1,7 +1,9 @@
 # macOS diagnostics helper wire contract
 
 This format carries only allowlisted command, outcome, and rounded duration. The native
-helper is not packaged or called by the CLI in this draft. Protocol v1 is exact ASCII
+helper is not in the public package. The draft CLI uses it only if the Apple
+Silicon executable is present next to its own bundle; the private rehearsal
+provides that executable without touching release or publishing workflows. Protocol v1 is exact ASCII
 `1<TAB>command<TAB>outcome<TAB>elapsedMs<LF>`, with no leading zero unless the
 duration is zero. At most 16 complete lines and 64 bytes per line, in newest-first
 order. Treat any invalid row or unknown version as an unavailable result, not a

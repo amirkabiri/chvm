@@ -147,10 +147,10 @@ function replaceSlot(filename: string, before: Stats | undefined, mount: number,
 }
 
 function installedMacHelper(): string | undefined {
-  if (process.platform !== 'darwin' || process.arch !== 'arm64') return;
+  if (process.platform !== 'darwin' || process.arch !== 'arm64') return undefined;
   const helper = join(__dirname, 'chvm-diagnostics-macos-arm64');
   const st = state(helper);
-  if (st?.isFile() && (st.mode & 0o111) !== 0 && (st.mode & 0o6022) === 0) return helper;
+  return st?.isFile() && (st.mode & 0o111) !== 0 && (st.mode & 0o6022) === 0 ? helper : undefined;
 }
 
 export function recordCommandDiagnostic(home: string, row: CommandDiagnostic): void {
