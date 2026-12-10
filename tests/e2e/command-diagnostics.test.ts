@@ -39,11 +39,21 @@ const setup = () => {
   `);
   const env = { ...process.env, CHVM_HOME: home, CHVM_ERROR_REPORTING: '0', NO_COLOR: '1' };
   const compute = (args: string[]) => ['--require', preload, cli, ...args];
+  const runWithEnv = (childEnv: NodeJS.ProcessEnv, ...args: string[]) =>
+    spawnSync(process.execPath, compute(args), { env: childEnv, encoding: 'utf8', timeout: 6000 });
   const runFromHome = (selectedHome: string, ...args: string[]) =>
-    spawnSync(process.execPath, compute(args), {
-      env: { ...env, CHVM_HOME: selectedHome }, encoding: 'utf8', timeout: 6000,
-    });
+    runWithEnv({ ...env, CHVM_HOME: selectedHome }, ...args);
   const run = (...args: string[]) => runFromHome(home, ...args);
+  const detectForDiagnostics = () => {
+    if (process.platform !== 'win32') return run('detect', '--json');
+    // Keep this test about the CLI envelope and storage, not real Edge
+    // signature verification on the runner. Native discovery has its own canary.
+    const windowsRoots = new Set(['programfiles(x86)', 'programfiles', 'programw6432']);
+    const withoutEdgeRoots = Object.fromEntries(
+      Object.entries(env).filter(([key]) => !windowsRoots.has(key.toLowerCase())),
+    );
+    return runWithEnv(withoutEdgeRoots, 'detect', '--json');
+  };
   const concurrent = (...args: string[]) => new Promise<{ status: number | null; stderr: string }>((complete, fail) => {
     const p = spawn(process.execPath, compute(args), { env, stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
@@ -56,20 +66,27 @@ const setup = () => {
     spawnSync(process.execPath, compute(args), {
       env: { ...env, CHVM_TEST_CRASH_DIAGNOSTICS: '1' }, encoding: 'utf8', timeout: 6000,
     });
-  return { home, run, runFromHome, concurrent, crash };
+  return { home, run, runFromHome, concurrent, crash, detectForDiagnostics };
 };
 afterEach(() => { for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true }); });
 
 describe('real built CLI command diagnostics', () => {
   it('does not persist internal, parser or read-only commands or alter JSON output', () => {
-    const { home, run } = setup();
+    const { home, run, detectForDiagnostics } = setup();
     const list = run('ls', '--json');
     expect(list.status).toBe(0);
     expect(JSON.parse(list.stdout)).toEqual({ installed: {}, available: [] });
     expect(run('which', 'not-a-browser').status).toBe(1);
-    const detected = run('detect', '--json');
+    const detected = detectForDiagnostics();
+    expect(detected.error).toBeUndefined();
     expect(detected.status).toBe(0);
-    expect(JSON.parse(detected.stdout).kind).toBe('system-browser-discovery');
+    const discovery = JSON.parse(detected.stdout);
+    expect(discovery.kind).toBe('system-browser-discovery');
+    if (process.platform === 'win32' && process.arch === 'x64') {
+      expect(discovery.observations).toEqual([
+        { provider: 'edge-system', state: 'unverified', reasons: ['path-unreadable'] },
+      ]);
+    }
     expect(run('upgrade', '--help').status).toBe(0);
     expect(run('feedback').status).toBe(1);
     expect(run('research', 'install', 'unexpected').status).toBe(1);
