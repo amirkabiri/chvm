@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { isAbsolute } from 'node:path';
-import type { CommandDiagnostic } from './command-diagnostics.js';
+import type { CommandDiagnostic } from './command-diagnostics-schema.js';
 import { decodeNativeDiagnostics, encodeNativeDiagnostic } from './command-diagnostics-native-codec.js';
 
 const deadlineMs = 45;
@@ -10,8 +10,8 @@ type Request = { readonly op: 'read-v1' } |
   { readonly op: 'write-v1'; readonly record: CommandDiagnostic };
 
 /**
- * The eventual package adapter supplies its own absolute helper path, never a
- * path from user input or PATH. This drive method does not change CLI behavior.
+ * The package adapter supplies its own absolute helper path, never a path
+ * from user input or PATH.
  * SIGKILL avoids waiting for a catchable shutdown from a stopped helper.
  */
 export function runMacDiagnosticsHelper(

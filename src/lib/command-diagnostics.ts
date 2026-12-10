@@ -3,55 +3,16 @@ import {
   renameSync, unlinkSync, writeFileSync, type Stats,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { commandDiagnostic, isDiagnosticCommand, validRecord, type CommandDiagnostic } from './command-diagnostics-schema.js';
+import { runMacDiagnosticsHelper } from './command-diagnostics-native-driver.js';
 import { approvedLinuxDiagnosticMounts, linuxOpenMountId } from './command-diagnostics-mounts.js';
 
-const commandNames = ['update', 'open', 'install', 'uninstall', 'upgrade'] as const;
-const outcomeNames = ['ok', 'launch-dispatched', 'command-failed', 'interrupted'] as const;
-const commands: ReadonlySet<string> = new Set(commandNames);
-const outcomes: ReadonlySet<string> = new Set(outcomeNames);
+export { commandDiagnostic, isDiagnosticCommand, validRecord };
+export type { CommandDiagnostic };
+
 const slotCount = 16;
 const recordLimitBytes = 256;
 const ageLimitMs = 24 * 60 * 60 * 1000;
-const maxElapsedMs = 300_000;
-
-export interface CommandDiagnostic {
-  readonly v: 1;
-  readonly command: (typeof commandNames)[number];
-  readonly outcome: (typeof outcomeNames)[number];
-  readonly elapsedMs: number;
-}
-
-export function isDiagnosticCommand(command: string): command is CommandDiagnostic['command'] {
-  return commands.has(command);
-}
-
-export function commandDiagnostic(
-  command: string,
-  durationMs: number,
-  exitCode: number,
-): CommandDiagnostic | undefined {
-  if (!isDiagnosticCommand(command) || !Number.isFinite(durationMs)) return;
-  const outcome = exitCode === 0 ? (command === 'open' ? 'launch-dispatched' : 'ok') :
-    exitCode === 130 || exitCode === 143 ? 'interrupted' : 'command-failed';
-  return {
-    v: 1,
-    command,
-    outcome,
-    elapsedMs: Math.round(Math.max(0, Math.min(durationMs, maxElapsedMs)) / 100) * 100,
-  };
-}
-
-export function validRecord(input: unknown): input is CommandDiagnostic {
-  if (typeof input !== 'object' || !input || Array.isArray(input)) return false;
-  const row = input as Record<string, unknown>;
-  return Object.keys(row).length === 4 && row.v === 1 &&
-    typeof row.command === 'string' && isDiagnosticCommand(row.command) &&
-    typeof row.outcome === 'string' && outcomes.has(row.outcome) &&
-    (row.outcome !== 'launch-dispatched' || row.command === 'open') &&
-    (row.outcome !== 'ok' || row.command !== 'open') &&
-    typeof row.elapsedMs === 'number' && Number.isInteger(row.elapsedMs) &&
-    row.elapsedMs >= 0 && row.elapsedMs <= maxElapsedMs && row.elapsedMs % 100 === 0;
-}
 
 function state(path: string): Stats | undefined {
   return lstatSync(path, { throwIfNoEntry: false });
@@ -185,9 +146,21 @@ function replaceSlot(filename: string, before: Stats | undefined, mount: number,
   }
 }
 
+function installedMacHelper(): string | undefined {
+  if (process.platform !== 'darwin' || process.arch !== 'arm64') return;
+  const helper = join(__dirname, 'chvm-diagnostics-macos-arm64');
+  const st = state(helper);
+  if (st?.isFile() && (st.mode & 0o111) !== 0 && (st.mode & 0o6022) === 0) return helper;
+}
+
 export function recordCommandDiagnostic(home: string, row: CommandDiagnostic): void {
   if (!validRecord(row)) return;
   try {
+    if (process.platform === 'darwin') {
+      const helper = installedMacHelper();
+      if (helper) runMacDiagnosticsHelper(helper, resolve(home), { op: 'write-v1', record: row });
+      return;
+    }
     const directory = privateDirectory(home, true);
     if (!directory) return;
     const now = Date.now();
@@ -213,6 +186,10 @@ export function recordCommandDiagnostic(home: string, row: CommandDiagnostic): v
 
 export function readRecentCommandDiagnostics(home: string): CommandDiagnostic[] {
   try {
+    if (process.platform === 'darwin') {
+      const helper = installedMacHelper();
+      return helper ? runMacDiagnosticsHelper(helper, resolve(home), { op: 'read-v1' }) ?? [] : [];
+    }
     const directory = privateDirectory(home, false);
     if (!directory) return [];
     const now = Date.now();

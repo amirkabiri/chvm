@@ -1,4 +1,4 @@
-import { validRecord, type CommandDiagnostic } from './command-diagnostics.js';
+import { validRecord, type CommandDiagnostic } from './command-diagnostics-schema.js';
 
 const maxRows = 16;
 const maxWireLineBytes = 64;
