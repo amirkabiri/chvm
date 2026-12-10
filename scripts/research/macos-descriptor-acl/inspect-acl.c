@@ -2,9 +2,11 @@
  * No daemon, storage adapter, path logging, permission changes or deployment. */
 #define _DARWIN_C_SOURCE 1
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/acl.h>
+#include <sys/attr.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -20,8 +22,19 @@ static int inspect(int fd) {
     return 3;
   }
 
-  if (fpathconf(fd, _PC_ACL_EXTENDED) != 1) {
-    puts("acl-indeterminate");
+  struct attrlist attrs = {
+    .bitmapcount = ATTR_BIT_MAP_COUNT,
+    .volattr = ATTR_VOL_INFO | ATTR_VOL_CAPABILITIES
+  };
+  struct {
+    uint32_t length;
+    vol_capabilities_attr_t volume;
+  } capability = {0};
+  if (fgetattrlist(fd, &attrs, &capability, sizeof(capability), 0) != 0 ||
+      capability.length != sizeof(capability) ||
+      !(capability.volume.valid[VOL_CAPABILITIES_INTERFACES] & VOL_CAP_INT_EXTENDED_SECURITY) ||
+      !(capability.volume.capabilities[VOL_CAPABILITIES_INTERFACES] & VOL_CAP_INT_EXTENDED_SECURITY)) {
+    puts("acl-capability-indeterminate");
     return 4;
   }
   filesec_t security = filesec_init();
