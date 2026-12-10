@@ -1,13 +1,16 @@
 import { afterEach, describe, expect, it } from '@jest/globals';
-import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { readRecentCommandDiagnostics } from '../../src/lib/command-diagnostics.js';
+import { localLinuxDiagnosticPath } from '../../src/lib/command-diagnostics-mounts.js';
 import { catalogPath, getManifestTarget } from '../../src/lib/chromium-catalog-target.js';
 
 const cli = resolve('dist/cli.cjs');
 const homes: string[] = [];
+const fixturePath = join(realpathSync.native(tmpdir()), 'chvm-diagnostics-cli-test-inert', 'command-diagnostics');
+const fixtureCanStore = process.platform === 'linux' && localLinuxDiagnosticPath(fixturePath);
 const setup = () => {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'chvm-diagnostics-cli-test-')));
   homes.push(home);
@@ -87,8 +90,9 @@ describe('real built CLI command diagnostics', () => {
     expect(existsSync(missing)).toBe(false);
   });
 
-  const posix = process.getuid && ['linux', 'darwin'].includes(process.platform) ? it : it.skip;
-  posix('records a real timed update success and forced open failure without persisting raw selectors', () => {
+  const localLinux = process.platform === 'linux' &&
+    (process.env.GITHUB_ACTIONS === 'true' || fixtureCanStore) ? it : it.skip;
+  localLinux('records a real timed update success and forced open failure without persisting raw selectors', () => {
     const { home, run } = setup();
     const target = getManifestTarget();
     if (!target) throw new Error('Unsupported diagnostics test host');
@@ -120,7 +124,7 @@ describe('real built CLI command diagnostics', () => {
     }
   });
 
-  posix('records a handled upgrade refusal without capturing package-manager or path details', () => {
+  localLinux('records a handled upgrade refusal without capturing package-manager or path details', () => {
     const { home, run } = setup();
     const result = run('upgrade');
     expect(result.status).toBe(1);
@@ -134,15 +138,33 @@ describe('real built CLI command diagnostics', () => {
     expect(body).not.toContain('Cannot prove');
   });
 
-  const windows = process.platform === 'win32' ? it : it.skip;
-  windows('does not create diagnostics for tracked commands where ACL checks are unavailable', () => {
+  const noStorage = !fixtureCanStore && !(process.platform === 'linux' &&
+    process.env.GITHUB_ACTIONS === 'true') ? it : it.skip;
+  noStorage('does not create diagnostics for tracked commands on an unsupported platform or mount', () => {
     const { home, run } = setup();
     expect(run('upgrade').status).toBe(1);
     expect(readRecentCommandDiagnostics(home)).toEqual([]);
     expect(existsSync(join(home, 'command-diagnostics'))).toBe(false);
   });
 
-  posix('leaves a bounded unreadable-as-history staging file after a hard stop and continues in another slot', () => {
+  const darwin = process.platform === 'darwin' ? it : it.skip;
+  darwin('declines history on a synthetic macOS directory with mode 0700 and an extended ACL', () => {
+    const { home, run } = setup();
+    const directory = join(home, 'command-diagnostics');
+    mkdirSync(directory, { mode: 0o700 });
+    execFileSync('/bin/chmod', ['+a', 'everyone allow list,search,readattr', directory]);
+    expect(statSync(directory).mode & 0o777).toBe(0o700);
+    expect(execFileSync('/bin/ls', ['-lde', directory], { encoding: 'utf8' })).toMatch(/everyone allow/);
+    const existing = join(directory, 'slot-0.json');
+    const before = '{"v":1,"command":"update","outcome":"ok","elapsedMs":200}\n';
+    writeFileSync(existing, before, { mode: 0o600 });
+    expect(run('upgrade').status).toBe(1);
+    expect(readRecentCommandDiagnostics(home)).toEqual([]);
+    expect(readdirSync(directory)).toEqual(['slot-0.json']);
+    expect(readFileSync(existing, 'utf8')).toBe(before);
+  });
+
+  localLinux('leaves a bounded unreadable-as-history staging file after a hard stop and continues in another slot', () => {
     const { home, run, crash } = setup();
     for (let index = 0; index < 2; index++) {
       const result = crash('open', 'no-catalog');
@@ -158,7 +180,7 @@ describe('real built CLI command diagnostics', () => {
     expect(files.every(name => statSync(join(directory, name)).size <= 256)).toBe(true);
   });
 
-  posix('preserves isolated complete rows when several actual CLI processes exit concurrently', async () => {
+  localLinux('preserves isolated complete rows when several actual CLI processes exit concurrently', async () => {
     const { home, concurrent } = setup();
     const results = await Promise.all(Array.from({ length: 8 }, (_, i) => concurrent('open', 'not-a-browser-' + i)));
     for (const result of results) {

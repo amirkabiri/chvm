@@ -9,6 +9,7 @@ import {
   commandDiagnostic, diagnosticExcerpt, recordCommandDiagnostic,
   readRecentCommandDiagnostics, type CommandDiagnostic,
 } from '../../src/lib/command-diagnostics.js';
+import { linuxDiagnosticMountsAllow, localLinuxDiagnosticPath } from '../../src/lib/command-diagnostics-mounts.js';
 import { collectFeedback } from '../../src/commands/feedback.js';
 import { transmitSentry } from '../../src/lib/sentry-telemetry.js';
 
@@ -43,9 +44,12 @@ describe('sanitized command diagnostics', () => {
   });
 });
 
-const posix = process.getuid ? it : it.skip;
+const fixturePath = join(realpathSync.native(tmpdir()), 'chvm-diagnostics-test-inert', 'command-diagnostics');
+const fixtureCanStore = process.platform === 'linux' && localLinuxDiagnosticPath(fixturePath);
+const localLinux = process.platform === 'linux' &&
+  (process.env.GITHUB_ACTIONS === 'true' || fixtureCanStore) ? it : it.skip;
 describe('bounded private storage', () => {
-  posix('rotates no more than 16 records without exposing protected payload fields', () => {
+  localLinux('rotates no more than 16 records without exposing protected payload fields', () => {
     const home = privateHome();
     for (let index = 0; index < 50; index++) recordCommandDiagnostic(home, { ...row, elapsedMs: index * 100 });
     const directory = join(home, 'command-diagnostics');
@@ -57,7 +61,7 @@ describe('bounded private storage', () => {
     expect(readRecentCommandDiagnostics(home)).toHaveLength(16);
   });
 
-  posix('retains only recent complete records and prunes expired records on the next write', () => {
+  localLinux('retains only recent complete records and prunes expired records on the next write', () => {
     const home = privateHome();
     recordCommandDiagnostic(home, row);
     const path = join(home, 'command-diagnostics', 'slot-0.json');
@@ -70,7 +74,7 @@ describe('bounded private storage', () => {
     expect(readFileSync(path, 'utf8')).not.toContain('command-failed');
   });
 
-  posix('does not mistake a concurrently newer timestamp for an expired record', () => {
+  localLinux('does not mistake a concurrently newer timestamp for an expired record', () => {
     const home = privateHome();
     recordCommandDiagnostic(home, row);
     const path = join(home, 'command-diagnostics', 'slot-0.json');
@@ -82,7 +86,7 @@ describe('bounded private storage', () => {
     expect(readRecentCommandDiagnostics(home)).toEqual([second]);
   });
 
-  posix('skips symlink ancestors, non-private diagnostics, and external links without changing targets', () => {
+  localLinux('skips symlink ancestors, non-private diagnostics, and external links without changing targets', () => {
     const home = privateHome();
     const foreign = privateHome();
     const secret = join(foreign, 'external.json');
@@ -110,7 +114,7 @@ describe('bounded private storage', () => {
     expect(lstatSync(join(directory, 'slot-0.json')).isSymbolicLink()).toBe(true);
   });
 
-  posix('does not wait on another writer or read malformed stale pending bytes', () => {
+  localLinux('does not wait on another writer or read malformed stale pending bytes', () => {
     const home = privateHome();
     const directory = join(home, 'command-diagnostics');
     mkdirSync(directory, { mode: 0o700 });
@@ -123,11 +127,41 @@ describe('bounded private storage', () => {
   });
 
   it('fails closed instead of claiming POSIX permission checks on an unsupported host', () => {
-    if (process.getuid) return;
+    if (fixtureCanStore) return;
     const home = privateHome();
     recordCommandDiagnostic(home, row);
     expect(existsSync(join(home, 'command-diagnostics'))).toBe(false);
     expect(readRecentCommandDiagnostics(home)).toEqual([]);
+  });
+});
+
+describe('Linux diagnostic mount gate', () => {
+  const entry = (point: string, fs: string) => `25 20 8:1 / ${point} rw shared:1 - ${fs} fixture rw\n`;
+  const root = entry('/', 'ext4');
+  const log = '/var/lib/private/command-diagnostics';
+
+  it('accepts a known local filesystem and excludes only exact component ancestors', () => {
+    expect(linuxDiagnosticMountsAllow(root + entry('/var/lib/other', 'nfs4'), log)).toBe(true);
+    expect(linuxDiagnosticMountsAllow(root + entry('/var/lib/private-but-not-the-same', 'nfs4'), log)).toBe(true);
+    expect(linuxDiagnosticMountsAllow(root + entry('/var/lib/private', 'tmpfs'), log)).toBe(true);
+  });
+
+  it('refuses remote, union, unknown, and per-slot mounts before opening a slot', () => {
+    for (const fs of ['nfs4', 'cifs', 'fuse.sshfs', 'overlay', 'zfs', 'not-known']) {
+      expect(linuxDiagnosticMountsAllow(entry('/', fs) + entry('/var', 'ext4'), log)).toBe(false);
+      expect(linuxDiagnosticMountsAllow(root + entry('/var/lib/private', fs), log)).toBe(false);
+    }
+    expect(linuxDiagnosticMountsAllow(root + entry(log, 'ext4'), log)).toBe(false);
+    expect(linuxDiagnosticMountsAllow(root + entry(log + '/slot-0.json', 'tmpfs'), log)).toBe(false);
+  });
+
+  it('fails closed on absent, undecodable, truncated, or malformed mount tables', () => {
+    expect(linuxDiagnosticMountsAllow('', log)).toBe(false);
+    expect(linuxDiagnosticMountsAllow(entry('/var', 'ext4'), log)).toBe(false);
+    expect(linuxDiagnosticMountsAllow(root.slice(0, -1), log)).toBe(false);
+    expect(linuxDiagnosticMountsAllow(root + entry('/\\999', 'ext4'), log)).toBe(false);
+    expect(linuxDiagnosticMountsAllow(root + entry('/var/private\\040dir', 'nfs4'),
+      '/var/private dir/command-diagnostics')).toBe(false);
   });
 });
 
@@ -198,7 +232,7 @@ describe('diagnostics feedback consent', () => {
     expect(io.write).toHaveBeenCalledWith('Text to send: ' + actual);
   });
 
-  posix('serializes one exact feedback item from the preview even if history changes before consent', async () => {
+  localLinux('serializes one exact feedback item from the preview even if history changes before consent', async () => {
     const home = privateHome();
     recordCommandDiagnostic(home, row);
     const changed = { ...row, command: 'install', elapsedMs: 900 } as const;

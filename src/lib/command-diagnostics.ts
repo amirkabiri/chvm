@@ -1,8 +1,9 @@
 import {
-  closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync,
+  closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync,
   renameSync, unlinkSync, writeFileSync, type Stats,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { localLinuxDiagnosticPath } from './command-diagnostics-mounts.js';
 
 const commandNames = ['update', 'open', 'install', 'uninstall', 'upgrade'] as const;
 const outcomeNames = ['ok', 'launch-dispatched', 'command-failed', 'interrupted'] as const;
@@ -57,25 +58,32 @@ function state(path: string): Stats | undefined {
 }
 
 /**
- * Refuse aliases and shared ancestors, except sticky root-owned temporary roots.
- * An untrusted UID cannot substitute a path component after admission. We make
- * no protection claim against root or another process running as the same UID.
- * Node does not expose a matching Windows ACL/reparse-point policy here.
+ * On supported local Linux mounts, refuse symlink and shared ancestors, except
+ * sticky root-owned temporary roots. This does not protect against privileged
+ * mount changes, root, or another process running as the same UID.
  */
 function privateDirectory(home: string, create: boolean): string | undefined {
-  if (!process.getuid || !constants.O_NOFOLLOW || !constants.O_NONBLOCK) return;
+  if (process.platform !== 'linux' || !process.getuid || !process.geteuid ||
+      !constants.O_NOFOLLOW || !constants.O_NONBLOCK) return;
   const uid = process.getuid();
+  if (uid !== process.geteuid()) return;
   const absolute = resolve(home);
-  if (realpathSync.native(absolute) !== absolute) return;
-  for (let cursor = absolute; ; cursor = dirname(cursor)) {
+  const path = join(absolute, 'command-diagnostics');
+  if (!localLinuxDiagnosticPath(path)) return;
+  const lineage = [absolute];
+  for (let cursor = absolute; dirname(cursor) !== cursor;) {
+    cursor = dirname(cursor);
+    lineage.push(cursor);
+  }
+  // Inspect from the root down so a descendant is not resolved through an
+  // unchecked directory. On Linux, lstat never treats a symlink as a directory.
+  for (const cursor of lineage.reverse()) {
     const stat = state(cursor);
     if (!stat?.isDirectory() || (stat.uid !== uid && stat.uid !== 0)) return;
     if ((stat.mode & 0o022) && (stat.uid !== 0 || !(stat.mode & 0o1000))) return;
-    if (dirname(cursor) === cursor) break;
+    if (cursor === absolute && stat.uid !== uid) return;
   }
-  if (state(absolute)?.uid !== uid) return;
 
-  const path = join(absolute, 'command-diagnostics');
   if (create && !state(path)) {
     try {
       mkdirSync(path, { mode: 0o700 });
