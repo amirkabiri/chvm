@@ -58,6 +58,8 @@ export async function collectFeedback(io: FeedbackIO): Promise<boolean> {
       return true;
     }
     if (choice === 'include') message += separator + excerpt;
+  } else {
+    io.write('No command history will be attached. Only your feedback text will be sent.');
   }
   io.write('Text to send: ' + message);
   const confirmation = await io.ask('Type send to submit it, or press Enter to cancel: ');

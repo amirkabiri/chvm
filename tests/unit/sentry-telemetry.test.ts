@@ -108,6 +108,17 @@ describe('interactive feedback', () => {
     expect(await collectFeedback(io)).toBe(true);
     expect(io.send).toHaveBeenCalledWith('hello');
   });
+  it('makes text-only feedback explicit when local history is empty or inaccessible', async () => {
+    for (const recent of [() => [], () => { throw new Error('private diagnostics path'); }]) {
+      const io = { ...fake(['hello', 'send']), recent };
+      expect(await collectFeedback(io)).toBe(true);
+      expect(io.write).toHaveBeenCalledWith('No command history will be attached. Only your feedback text will be sent.');
+      expect(io.write).not.toHaveBeenCalledWith(expect.stringContaining('private diagnostics path'));
+      expect(io.ask).toHaveBeenCalledTimes(2);
+      expect(io.send).toHaveBeenCalledTimes(1);
+      expect(io.send).toHaveBeenCalledWith('hello');
+    }
+  });
   it('rejects terminal control characters and oversized input', async () => {
     for (const value of ['\u001b[31mred', 'a'.repeat(2001)]) {
       const io = fake([value, 'send']);
