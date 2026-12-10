@@ -13,11 +13,13 @@ Ordinary local builds never upload anything. The release build generates an exte
 To enable uploads for the existing Sentry project:
 
 1. In **GitHub → Settings → Environments**, create `sentry-release`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add `main` as a **branch** rule, without adding any tags.
-2. In Sentry, create a dedicated [organization auth token](https://docs.sentry.io/api/auth/) for the release workflow. Its [`org:ci` scope](https://docs.sentry.io/api/permissions/#continuous-integration-ci) covers uploading and [assembling](https://docs.sentry.io/api/releases/assemble-an-artifact-bundle/) the source-map bundle, including association with the release. Do not add personal-token or broader permissions. The SDK's DSN only accepts error reports; it is not an upload credential.
+2. In Sentry, create a dedicated [organization auth token](https://docs.sentry.io/api/auth/) for the release workflow. Its [`org:ci` scope](https://docs.sentry.io/api/permissions/#continuous-integration-ci) covers uploading and [assembling](https://docs.sentry.io/api/releases/assemble-an-artifact-bundle/) the source-map bundle, and [creating release records](https://docs.sentry.io/api/releases/create-a-new-release-for-an-organization/). Do not add personal-token or broader permissions. The SDK's DSN only accepts error reports; it is not an upload credential.
 3. Add the token as `SENTRY_AUTH_TOKEN` under **Environment secrets** for `sentry-release` only. Do not set it as an organization or repository secret, commit it, or send it in chat.
 4. In **Settings → Secrets and variables → Actions → Variables**, set the **repository variables** `SENTRY_ORG` and `SENTRY_PROJECT` to the Sentry slugs. After the environment is protected and the secret is configured, set `CHVM_SENTRY_UPLOAD` to `true`.
 
 When `CHVM_SENTRY_UPLOAD` is unset or not `true`, the upload job is skipped before it enters the environment; the ordinary release checks still run. When enabled, the restricted job uses the token only for its upload step and a successful upload is required before npm publication. Pull requests and read-only rehearsals do not have the upload secret. Confirm the first paired upload in Sentry's Source Maps settings before claiming symbolication is verified.
+
+After stable npm and GitHub publication, a separate protected job verifies the public tag and package integrity, then creates or verifies the project’s `chvm@<version>` release record. This is distinct from the source-map upload; the record uses the same version identifier as the SDK and map bundle. A Sentry record failure makes the workflow red but does not undo or retry npm publication. For already mapped versions 1.14.0, 1.15.0, 1.16.0 and 1.16.1, the **Backfill verified Sentry releases** workflow on `main` safely rechecks the fixed list. It never republishes, reuploads maps, or sends events.
 
 ## Local command diagnostics in feedback
 
