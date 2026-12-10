@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process';
-import { networkInterfaces } from 'node:os';
-import { isAbsolute } from 'node:path';
+import { networkInterfaces, tmpdir } from 'node:os';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { isAbsolute, join } from 'node:path';
+import { verifyExperimentalMacStagePath } from './experimental-mac-stage-path.js';
 import { promisify } from 'node:util';
 
 // Build-time constant; reuses the audited ZIP stager without shipping a second copy.
@@ -25,10 +27,14 @@ export async function stageExperimentalMacSnapshot(
   }
   const args = ['-I', '-B', '-c', __CHVM_EXPERIMENTAL_MAC_STAGER__,
     ...(revision === '378085' ? ['--intel-m50'] : []), '--keep-staged', archive];
+  const uid = process.getuid?.();
+  if (uid === undefined) throw new Error('Cannot determine the staging owner.');
+  const parent = await mkdtemp(join(await realpath(tmpdir()), 'chvm-mac-trial-'));
+  let retained = false;
   try {
     const { stdout } = await exec(python, args, {
       cwd: '/',
-      env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' },
+      env: { PATH: '/usr/bin:/bin', LC_ALL: 'C', TMPDIR: parent },
       encoding: 'utf8', shell: false, timeout: 180_000, maxBuffer: 8192,
     });
     const report: { stagedBundle?: unknown; archive?: unknown; browserExecuted?: unknown } = JSON.parse(stdout);
@@ -36,8 +42,12 @@ export async function stageExperimentalMacSnapshot(
     if (typeof report.stagedBundle !== 'string' || !isAbsolute(report.stagedBundle) ||
         !report.stagedBundle.endsWith('/Chromium.app') || /[\u0000-\u001f\u007f]/.test(report.stagedBundle) ||
         report.archive !== expected || report.browserExecuted !== false) throw new Error('Unexpected staging receipt');
-    return report.stagedBundle;
+    const bundle = await verifyExperimentalMacStagePath(parent, report.stagedBundle, uid);
+    retained = true;
+    return bundle;
   } catch {
     throw new Error('Could not stage the pinned ZIP. Check the archive, Python 3.11+, and the guest setup. No browser was launched.');
+  } finally {
+    if (!retained) await rm(parent, { recursive: true, force: true });
   }
 }
