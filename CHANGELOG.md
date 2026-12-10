@@ -1,3 +1,9 @@
+## [1.14.0](https://github.com/amirkabiri/chvm/compare/v1.13.0...v1.14.0) (2026-12-10)
+
+### ✨ Features
+
+* add opt-in Sentry reporting and CLI feedback ([#249](https://github.com/amirkabiri/chvm/issues/249)) ([9033c88](https://github.com/amirkabiri/chvm/commit/9033c88d9a4059d8673c2fee9ce3c85d52d3a534))
+
 ## [1.13.0](https://github.com/amirkabiri/chvm/compare/v1.12.2...v1.13.0) (2026-12-09)
 
 ### ✨ Features
