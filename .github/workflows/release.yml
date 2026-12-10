@@ -280,6 +280,7 @@ jobs:
           SENTRY_ORG: ${{ vars.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          CHVM_GITHUB_RELEASE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CHVM_RELEASE_VERSION: ${{ needs.stage.outputs.version }}
           CHVM_RELEASE_INTEGRITY: ${{ needs.stage.outputs.integrity }}
         run: node scripts/release/sentry-release-record.mjs published

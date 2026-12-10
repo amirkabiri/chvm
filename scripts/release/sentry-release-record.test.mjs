@@ -12,7 +12,7 @@ const detail = collection + 'chvm%401.2.3/';
 const record = { version: name, projects: [{ slug: 'fixture-project' }], dateReleased: date };
 const versioned = { version: name, url, dateReleased: date, projects: [input.project] };
 
-function fixture(responses, { published = true, manifestIntegrity = integrity } = {}) {
+function fixture(responses, { published = true, manifestIntegrity = integrity, githubAuth } = {}) {
   const calls = [];
   const run = async (destination, request) => {
     assert.equal(request.redirect, 'error');
@@ -20,7 +20,7 @@ function fixture(responses, { published = true, manifestIntegrity = integrity } 
     const host = new URL(destination).host;
     if (host === 'api.github.com') {
       assert.equal(request.method, 'GET');
-      assert.equal(request.headers.Authorization, undefined);
+      assert.equal(request.headers.Authorization, githubAuth);
       assert.equal(destination, 'https://api.github.com/repos/amirkabiri/chvm/releases/tags/v1.2.3');
       return Response.json({ tag_name: 'v1.2.3', html_url: url, draft: !published, prerelease: false, published_at: date });
     }
@@ -93,4 +93,9 @@ test('network and authorization errors omit tokens and server bodies', async () 
     const f = fixture([result]);
     await assert.rejects(recordRelease(input, f.run), e => e.message === reason && !e.message.includes(input.token));
   }
+});
+test('GitHub read token is confined to GitHub and is never sent with the npm or Sentry request', async () => {
+  const f = fixture([{ body: record }], { githubAuth: 'Bearer fixture-github-read' });
+  assert.equal(await recordRelease({ ...input, githubToken: 'fixture-github-read' }, f.run), name);
+  assert.deepEqual(f.calls, [['GET', detail, undefined]]);
 });
