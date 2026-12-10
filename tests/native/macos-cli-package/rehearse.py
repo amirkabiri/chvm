@@ -150,3 +150,30 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     print(json.dumps({"pairs":len(enabled), "withHelperP95Ms":round(p95(enabled),2),
           "withoutHelperP95Ms":round(p95(disabled),2),
           "pairedDeltaP95Ms":round(p95([a-b for a,b in zip(enabled,disabled)]),2)}))
+
+    # Profile one binary with the same argv and stdin byte count. The invalid
+    # row returns before filesystem work; the valid row takes the full path.
+    # This is a matched comparison, not an exact accounting of CPU time.
+    helper = cli.with_name("chvm-diagnostics-macos-arm64")
+    assert helper.is_file() and not helper.is_symlink()
+    valid = b"1\topen\tcommand-failed\t100\n"
+    invalid = b"9" + valid[1:]
+    times = {0: [], 2: []}
+    deltas = []
+    for index in range(32):
+        pair = {}
+        order = [(0, valid), (2, invalid)]
+        for status, record in (order if index % 2 else reversed(order)):
+            start = time.monotonic_ns()
+            result = subprocess.run([str(helper), "write-v1", str(home)], env={},
+                                    input=record, capture_output=True, timeout=1)
+            pair[status] = (time.monotonic_ns() - start) / 1_000_000
+            assert (result.returncode, result.stdout, result.stderr) == (status, b"", b"")
+        if index >= 2:
+            for status in times:
+                times[status].append(pair[status])
+            deltas.append(pair[0] - pair[2])
+    print(json.dumps({"helperPairs": len(deltas),
+                      "helperEarlyRejectionP95Ms": round(p95(times[2]), 2),
+                      "helperCompleteWriteP95Ms": round(p95(times[0]), 2),
+                      "helperWriteMinusEarlyRejectionP95Ms": round(p95(deltas), 2)}))
