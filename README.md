@@ -13,9 +13,9 @@ Install exact browser builds side by side. Reproduce frontend bugs without repla
 On a Mac, `node -p process.arch` should print `arm64`.
 
 ```sh
-npx --yes chvm@1.11.6 update
-npx --yes chvm@1.11.6 install 1465706
-npx --yes chvm@1.11.6 which 1465706
+npx --yes chvm@1.16.1 update
+npx --yes chvm@1.16.1 install 1465706
+npx --yes chvm@1.16.1 which 1465706
 ```
 
 **Ubuntu 22.04 x64?** [Compare Chrome 156 and 158 in Playwright or Cypress](https://amirkabiri.github.io/chvm/#ci-quick-start).
