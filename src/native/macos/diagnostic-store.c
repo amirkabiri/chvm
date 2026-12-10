@@ -253,32 +253,46 @@ static int clear_stage(int root, dev_t device) {
     unlinkat(root, STAGE, 0) == 0;
   return close(fd) == 0 && ok;
 }
+static int slot_snapshot(int root, const char *name, dev_t device, struct stat *slot) {
+  if (fstatat(root, name, slot, AT_SYMLINK_NOFOLLOW) != 0) return errno == ENOENT ? 0 : -1;
+  return S_ISREG(slot->st_mode) && (slot->st_mode & 07777) == 0600 &&
+    slot->st_uid == getuid() && slot->st_dev == device && slot->st_nlink == 1 &&
+    slot->st_size > 0 && slot->st_size <= CHVM_MAX_WIRE_RECORD ? 1 : -1;
+}
 static int put_row(const struct walk *w, int root, dev_t device, const char *record, size_t len) {
   int empty = -1, oldest = -1;
-  struct timespec oldest_time = {0};
+  struct stat victim = {0};
   for (unsigned i = 0; i < SLOT_COUNT; ++i) {
     char name[8];
+    struct stat snapshot;
     pick_name(i, name);
-    struct row row;
-    const int got = inspect_row(root, name, device, &row);
+    const int got = slot_snapshot(root, name, device, &snapshot);
     if (got < 0) return 0;
     if (got == 0) {
       if (empty < 0) empty = (int)i;
-    } else if (oldest < 0 || before(&row.modified, &oldest_time)) {
+    } else if (oldest < 0 || before(&snapshot.st_mtimespec, &victim.st_mtimespec)) {
       oldest = (int)i;
-      oldest_time = row.modified;
+      victim = snapshot;
     }
   }
   int target = empty >= 0 ? empty : oldest;
-  if (target < 0 || !current_walk(w, root) || !clear_stage(root, device)) return 0;
+  if (target < 0 || !current_walk(w, root)) return 0;
   char name[8];
   pick_name((unsigned)target, name);
+  // Unselected slots supply only ordering metadata inside a private directory.
+  // The replacement target still needs the full open-fd ACL and record check.
+  if (empty < 0) {
+    struct row row;
+    if (inspect_row(root, name, device, &row) != 1 || !still_named(root, name, &victim)) return 0;
+  }
+  if (!clear_stage(root, device)) return 0;
   int fd = openat(root, STAGE, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
   if (fd < 0) return 0;
-  struct stat stage;
+  struct stat stage, now;
   const int owned = private_fd(fd, 0, &device) && fstat(fd, &stage) == 0;
   const int ok = owned && write(fd, record, len) == (ssize_t)len && fsync(fd) == 0 &&
       still_named(root, STAGE, &stage) && current_walk(w, root) &&
+      (empty < 0 ? still_named(root, name, &victim) : slot_snapshot(root, name, device, &now) == 0) &&
       renameat(root, STAGE, root, name) == 0;
   if (!ok && owned && still_named(root, STAGE, &stage)) (void)unlinkat(root, STAGE, 0);
   return close(fd) == 0 && ok;

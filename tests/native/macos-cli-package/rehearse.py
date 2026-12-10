@@ -98,6 +98,8 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     baseline_dir.mkdir(mode=0o700)
     baseline = baseline_dir / "cli.cjs"
     shutil.copyfile(cli, baseline)
+    timings = root / 'helper-timings'
+    env['CHVM_FIXTURE_HELPER_TIMES'] = str(timings)
     enabled, disabled = [], []
     expected = (failed.returncode, failed.stdout, failed.stderr)
     for index in range(42):
@@ -111,6 +113,12 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
             enabled.append(pair[cli])
             disabled.append(pair[baseline])
     print("Installed npm shim verified cached update, failed open, cancel and exact feedback payload offline.")
+    samples = [json.loads(line) for line in timings.read_text().splitlines()]
+    assert len(samples) == 42, "missing or extra native calls"
+    recorded = [r for r in samples if r["status"] == 0 and r["code"] is None]
+    assert recorded, "native helper never succeeded"
+    print(json.dumps({"nativeCalls": len(samples), "nativeAccepted": len(recorded),
+          "directNativeP95Ms": round(p95([r["durationMs"] for r in samples[2:]]), 2)}))
     print(json.dumps({"pairs":len(enabled), "withHelperP95Ms":round(p95(enabled),2),
           "withoutHelperP95Ms":round(p95(disabled),2),
           "pairedDeltaP95Ms":round(p95([a-b for a,b in zip(enabled,disabled)]),2)}))

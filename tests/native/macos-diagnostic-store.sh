@@ -33,4 +33,13 @@ ln -s "$root/sentinel" "$store/next.pending"
 if printf '1\tinstall\tok\t100\n' | "$root/helper" write-v1 "$root/home"; then exit 1; fi
 [[ -L "$store/next.pending" && "$(cat "$root/sentinel")" == sentinel ]]
 "$root/helper" read-v1 "$root/home" | cmp - "$root/received"
+# A selected victim still needs descriptor/ACL proof; an allow ACE on the
+# oldest slot must not be bypassed or change any other row.
+rm "$store/next.pending"
+touch -t 200001010000 "$store/slot-01"
+/bin/chmod +a 'everyone allow readattr' "$store/slot-01"
+cp "$store/slot-01" "$root/oldest"
+if printf '1\tinstall\tok\t100\n' | "$root/helper" write-v1 "$root/home"; then exit 1; fi
+cmp "$root/oldest" "$store/slot-01"
+[[ ! -e "$store/next.pending" ]]
 echo 'Native helper: 16-row rotation, expiry, invalid input, and bounded stale-stage handling verified.'

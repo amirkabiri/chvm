@@ -17,3 +17,17 @@ https.request = (url, options, callback) => {
   };
   return req;
 };
+
+const child = require('node:child_process');
+const spawn = child.spawnSync;
+child.spawnSync = function(command, ...args) {
+  const output = process.env.CHVM_FIXTURE_HELPER_TIMES;
+  if (!output || require('node:path').basename(command) !== 'chvm-diagnostics-macos-arm64') {
+    return spawn.call(this, command, ...args);
+  }
+  const started = process.hrtime.bigint();
+  const p = spawn.call(this, command, ...args);
+  const ms = Number(process.hrtime.bigint() - started) / 1e6;
+  fs.appendFileSync(output, JSON.stringify({ durationMs: ms, status: p.status, code: p.error?.code ?? null }) + '\n');
+  return p;
+};
