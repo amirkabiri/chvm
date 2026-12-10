@@ -1,3 +1,5 @@
+import { errorReportingEnabled, reportCliError } from '../lib/sentry-telemetry.js';
+import { observeEarlyBrowserExit } from '../lib/browser-startup-observation.js';
 /**
  * open command - Open a specific Chromium version
  */
@@ -118,10 +120,25 @@ export async function openCommand(
       // Return after the graphical process starts, not when it closes.
       await new Promise<void>((complete, fail) => {
         const child = spawn(executablePath, args, { detached: true, stdio: 'ignore', shell: false });
-        child.once('error', fail);
+        let launchError = false;
+        child.once('error', error => {
+          launchError = true;
+          fail(error);
+        });
         child.once('spawn', () => {
           child.unref();
-          complete();
+          if (!errorReportingEnabled()) {
+            complete();
+            return;
+          }
+          void observeEarlyBrowserExit(child).then(async early => {
+            if (early && !launchError) {
+              // No child stderr, PID, flags, profile, exit number or signal
+              // enter the report. An abnormal early exit need not be a crash.
+              await reportCliError(new Error('Browser exited during startup'), 'browser-startup');
+            }
+            complete();
+          }, () => complete());
         });
       });
       return;
@@ -130,6 +147,8 @@ export async function openCommand(
     throw new Error('Unsupported platform');
   } catch (error) {
     console.error(chalk.red(`Error: ${(error as Error).message}`));
+    const report = reportCliError(error, 'open');
+    if (report) await report;
     process.exit(1);
   }
 }

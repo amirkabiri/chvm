@@ -17,7 +17,7 @@ const { dependencies: { chvm: chvmVersion } } = JSON.parse(await readFile(join(c
 const comparison = { '156.0.8078.80': 'fallback', '158.0.8127.107': 'drawable' };
 assert.equal(process.platform, 'linux');
 assert.equal(process.arch, 'x64');
-assert.equal(process.version, 'v22.22.0');
+assert.equal(process.version, 'v22.24.0');
 assert.notEqual(process.getuid(), 0);
 const selected = process.argv[2] ?? 'all';
 assert.ok(['all', 'playwright', 'cypress'].includes(selected));

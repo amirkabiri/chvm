@@ -5,6 +5,7 @@ export default defineConfig({
   format: ['cjs'],
   shims: true,
   clean: true,
+  sourcemap: process.env.CHVM_BUILD_SENTRY_MAPS === '1' ? 'external' : false,
   minify: true,
   noExternal: [
     'chalk',
@@ -14,5 +15,6 @@ export default defineConfig({
     'proper-lockfile',
     'adm-zip',
     'undici',
+    /^@sentry\//,
   ],
 });

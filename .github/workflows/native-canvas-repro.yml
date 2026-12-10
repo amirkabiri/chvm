@@ -26,7 +26,7 @@ jobs:
           sparse-checkout: examples/e2e-pinned-chrome
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.22.0'
+          node-version: '22.24.0'
       - name: Install the pinned consumer dependencies
         run: |
           set -euo pipefail

@@ -1,3 +1,4 @@
+import { reportCliError } from '../lib/sentry-telemetry.js';
 /**
  * update command - Update the list of available Chromium versions
  */
@@ -179,6 +180,8 @@ export async function updateCommand(
     }
   } catch (error) {
     console.error(chalk.red(`Error: ${(error as Error).message}`));
+    const report = reportCliError(error, 'update');
+    if (report) await report;
     process.exit(1);
   }
 }
