@@ -1,3 +1,9 @@
+## [1.16.0](https://github.com/amirkabiri/chvm/compare/v1.15.0...v1.16.0) (2026-12-10)
+
+### ✨ Features
+
+* attach optional private command history to feedback on Linux ([efb0b37](https://github.com/amirkabiri/chvm/commit/efb0b37bc2097c96dfdfc8e45ef3f30364fc62fe)), closes [#252](https://github.com/amirkabiri/chvm/issues/252)
+
 ## [1.15.0](https://github.com/amirkabiri/chvm/compare/v1.14.0...v1.15.0) (2026-12-10)
 
 ### ✨ Features
