@@ -9,6 +9,9 @@ on:
       - 'scripts/stage-mac-arm-historical-archive.py'
       - 'scripts/fixtures/historical-mac-loopback.mjs'
       - 'tests/smoke/historical-mac-loopback.test.mjs'
+      - 'scripts/check-modern-mac-sources.mjs'
+      - 'tests/check-modern-mac-sources.test.mjs'
+      - 'docs/research/apple-silicon-milestone-ledger.json'
 
 permissions:
   contents: read
@@ -96,3 +99,22 @@ jobs:
             'https://storage.googleapis.com/download/storage/v1/b/chromium-browser-snapshots/o/Mac_Arm%2F1048383%2Fchrome-mac.zip?alt=media&generation=1663419407908024'
           tr -d '\r' < "$work/headers" | grep -iq '^x-goog-generation: 1663419407908024$'
           python3 scripts/stage-mac-arm-historical-archive.py --arm-m108-control "$work/snapshot.zip"
+
+  modern-source-metadata:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - name: Test fixed-source lookup with synthetic metadata
+        run: node --test tests/check-modern-mac-sources.test.mjs
+      - name: Check official native and Chrome for Testing object metadata only
+        run: node scripts/check-modern-mac-sources.mjs docs/research/apple-silicon-milestone-ledger.json public/manifest/mac_arm.json
