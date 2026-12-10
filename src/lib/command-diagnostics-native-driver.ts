@@ -3,7 +3,8 @@ import { isAbsolute } from 'node:path';
 import type { CommandDiagnostic } from './command-diagnostics-schema.js';
 import { decodeNativeDiagnostics, encodeNativeDiagnostic } from './command-diagnostics-native-codec.js';
 
-const deadlineMs = 45;
+const writeDeadlineMs = 45;
+const readDeadlineMs = 125; // Interactive preview only; not on command exit.
 const maxBuffer = 16 * 64;
 
 type Request = { readonly op: 'read-v1' } |
@@ -26,7 +27,7 @@ export function runMacDiagnosticsHelper(
       env: {},
       input,
       killSignal: 'SIGKILL',
-      timeout: deadlineMs,
+      timeout: request.op === 'write-v1' ? writeDeadlineMs : readDeadlineMs,
       shell: false,
       stdio: ['pipe', 'pipe', 'ignore'],
       maxBuffer,

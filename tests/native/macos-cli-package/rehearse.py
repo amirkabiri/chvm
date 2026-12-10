@@ -74,9 +74,11 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     home = root / "home"
     home.mkdir(mode=0o700)
     receipt = root / "receipt"
+    initial_timings = root / 'initial-native-timings'
     env = without_proxy(os.environ)
     env.update(CHVM_HOME=str(home), CI="true", CHVM_ERROR_REPORTING="0", NO_COLOR="1",
                CHVM_FIXTURE_RECEIPT=str(receipt), NODE_OPTIONS="--require=" + str(preload))
+    env['CHVM_FIXTURE_HELPER_TIMES'] = str(initial_timings)
     (home / "available.mac_arm.json").write_text('[{"version":"138.0.7204.185","chromium_main_branch_position":1465706,"channel":"Stable"}]')
     update = run_cli(shim, ["update"], env)
     assert update.returncode == 0 and b"Using cached list" in update.stdout
@@ -90,8 +92,15 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     header, item, payload = map(json.loads, rows)
     assert item == {"type": "feedback"} and header["event_id"] == payload["event_id"]
     content = payload["contexts"]["feedback"]["message"]
-    assert re.fullmatch(r"inert packaged feedback\n\nRecent chvm command diagnostics \(newest first\):\n"
-                        r"- open \| command-failed \| [0-9]+ ms\n- update \| ok \| [0-9]+ ms", content)
+    pattern = (r"inert packaged feedback\n\nRecent chvm command diagnostics \(newest first\):\n"
+               r"- open \| command-failed \| [0-9]+ ms\n- update \| ok \| [0-9]+ ms")
+    if not re.fullmatch(pattern, content):
+        known_rows = [line for line in content.splitlines()
+                      if re.fullmatch(r"- (?:open|update) \| (?:command-failed|ok) \| [0-9]+ ms", line)]
+        print(json.dumps({"initialNativeCalls": [json.loads(line) for line in initial_timings.read_text().splitlines()],
+                          "approvedLiteralRows": known_rows}), flush=True)
+        raise AssertionError("installed feedback did not contain both expected fixture rows")
+    print(json.dumps({"initialNativeCalls": [json.loads(line) for line in initial_timings.read_text().splitlines()]}))
     assert "fixture-private-selector" not in content and str(home) not in content
 
     baseline_dir = root / "baseline"

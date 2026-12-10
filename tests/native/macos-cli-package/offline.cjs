@@ -28,6 +28,6 @@ child.spawnSync = function(command, ...args) {
   const started = process.hrtime.bigint();
   const p = spawn.call(this, command, ...args);
   const ms = Number(process.hrtime.bigint() - started) / 1e6;
-  fs.appendFileSync(output, JSON.stringify({ durationMs: ms, status: p.status, code: p.error?.code ?? null }) + '\n');
+  fs.appendFileSync(output, JSON.stringify({ durationMs: ms, operation: args[0]?.[0], status: p.status, code: p.error?.code ?? null }) + '\n');
   return p;
 };

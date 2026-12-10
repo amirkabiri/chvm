@@ -16,8 +16,19 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+/* Cache only positive capability replies for the same volume during this
+ * short-lived helper process. Every opened handle still checks its own
+ * filesystem id, local/ownership mount flags and descriptor ACL. */
+static fsid_t tested_volumes[4];
+static size_t tested_volume_count;
+
 static int supports_extended_acl(int fd) {
   struct statfs fs;
+  if (fstatfs(fd, &fs) != 0 || strcmp(fs.f_fstypename, "apfs") != 0 ||
+      !(fs.f_flags & MNT_LOCAL) || (fs.f_flags & MNT_IGNORE_OWNERSHIP)) return 0;
+  for (size_t i = 0; i < tested_volume_count; ++i) {
+    if (memcmp(&fs.f_fsid, &tested_volumes[i], sizeof(fs.f_fsid)) == 0) return 1;
+  }
   struct attrlist attrs = {
     .bitmapcount = ATTR_BIT_MAP_COUNT,
     .volattr = ATTR_VOL_INFO | ATTR_VOL_CAPABILITIES
@@ -26,13 +37,14 @@ static int supports_extended_acl(int fd) {
     uint32_t length;
     vol_capabilities_attr_t volume;
   } caps = {0};
-  return fstatfs(fd, &fs) == 0 &&
-    strcmp(fs.f_fstypename, "apfs") == 0 &&
-    (fs.f_flags & MNT_LOCAL) && !(fs.f_flags & MNT_IGNORE_OWNERSHIP) &&
-    fgetattrlist(fd, &attrs, &caps, sizeof(caps), 0) == 0 &&
+  const int ok = fgetattrlist(fd, &attrs, &caps, sizeof(caps), 0) == 0 &&
     caps.length == sizeof(caps) &&
     (caps.volume.valid[VOL_CAPABILITIES_INTERFACES] & VOL_CAP_INT_EXTENDED_SECURITY) &&
     (caps.volume.capabilities[VOL_CAPABILITIES_INTERFACES] & VOL_CAP_INT_EXTENDED_SECURITY);
+  if (ok && tested_volume_count < sizeof(tested_volumes) / sizeof(tested_volumes[0])) {
+    tested_volumes[tested_volume_count++] = fs.f_fsid;
+  }
+  return ok;
 }
 
 /* Metadata only. This does not admit paths for storage. */
