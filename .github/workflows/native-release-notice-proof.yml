@@ -1,0 +1,46 @@
+name: macOS interactive release notice proof
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-release-notice-proof.yml'
+      - 'scripts/check-packed-release-notice.mjs'
+      - 'src/lib/release-notice.ts'
+      - 'src/lib/release-notice-cli.ts'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-release-notice-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  notice:
+    # Only trusted same-repo draft branches can run an interactive fixture.
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    name: Packed release notice through macOS PTYs
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm build
+      - name: Exercise local and global npm shims against a TLS loopback fixture
+        run: |
+          sw_vers
+          uname -m
+          node --version
+          npm --version
+          python3 --version
+          /usr/bin/openssl version
+          node scripts/check-packed-release-notice.mjs

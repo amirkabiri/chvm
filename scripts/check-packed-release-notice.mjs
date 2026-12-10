@@ -1,5 +1,5 @@
-// Manual Linux proof; no fixture credentials, package scripts, or real npm
-// registry traffic. Start with a fresh build ("npm run build").
+// Linux or stock macOS proof; no package scripts or production registry traffic.
+// Start with a fresh build ("npm run build").
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -13,7 +13,10 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
-assert.equal(process.platform, 'linux', 'This PTY fixture expects Linux.');
+assert.ok(
+  ['linux', 'darwin'].includes(process.platform),
+  'This fixture needs independent POSIX PTYs for stdin, stdout, and stderr.'
+);
 const exec = promisify(execFile);
 const fixture = await mkdtemp(join(tmpdir(), 'chvm-notice-pack-'));
 const servers = [];
@@ -146,8 +149,25 @@ try {
   const banner = 'A newer chvm (' + next + ') is available. Run chvm upgrade.';
   const certPath = join(fixture, 'fixture.pem');
   const keyPath = join(fixture, 'fixture.key');
+  const opensslConfig = join(fixture, 'fixture-tls.cnf');
+  // Apple's stock LibreSSL and OpenSSL both support this form.
+  await writeFile(
+    opensslConfig,
+    [
+      '[req]',
+      'prompt = no',
+      'distinguished_name = subject',
+      'x509_extensions = tls',
+      '[subject]',
+      'CN = ' + host,
+      '[tls]',
+      'basicConstraints = critical,CA:TRUE',
+      'subjectAltName = DNS:' + host,
+      '',
+    ].join('\n')
+  );
   execFileSync(
-    'openssl',
+    process.platform === 'darwin' ? '/usr/bin/openssl' : 'openssl',
     [
       'req',
       '-x509',
@@ -156,10 +176,8 @@ try {
       '-nodes',
       '-days',
       '1',
-      '-subj',
-      '/CN=' + host,
-      '-addext',
-      'subjectAltName=DNS:' + host,
+      '-config',
+      opensslConfig,
       '-keyout',
       keyPath,
       '-out',
@@ -379,11 +397,15 @@ try {
   const updateHome = join(fixture, 'cached-browser-update');
   await mkdir(updateHome);
   const platformCatalog =
-    process.arch === 'x64'
-      ? 'linux_x64'
-      : /^(?:arm|arm64)$/.test(process.arch)
-        ? 'linux_arm'
-        : 'linux';
+    process.platform === 'darwin'
+      ? process.arch === 'arm64'
+        ? 'mac_arm'
+        : 'mac'
+      : process.arch === 'x64'
+        ? 'linux_x64'
+        : /^(?:arm|arm64)$/.test(process.arch)
+          ? 'linux_arm'
+          : 'linux';
   await writeFile(
     join(updateHome, 'available.' + platformCatalog + '.json'),
     '[{"version":"123.0.0.1","channel":"Stable","chromium_main_branch_position":123}]'
