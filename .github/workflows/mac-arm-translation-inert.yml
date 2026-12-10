@@ -10,6 +10,8 @@ on:
       - 'src/commands/update.ts'
       - 'src/lib/chromium-catalog-target.ts'
       - 'src/lib/storage.ts'
+      - 'src/lib/experimental-mac-*.ts'
+      - 'tests/experimental-mac-*.test.mts'
 
 permissions:
   contents: read
@@ -44,6 +46,7 @@ jobs:
           fi
           /usr/bin/clang -std=c11 -Wall -Wextra -Werror -arch x86_64 scripts/probe-mac-translation.c -o "$work/translated"
           "$work/translated"
+          test "$(/usr/bin/arch -x86_64 /usr/sbin/sysctl -in sysctl.proc_translated)" = 1
           printf '%s\n' '{"rosettaReceiptFound":true,"intelProbeExecuted":true,"browserExecuted":false}'
       - uses: pnpm/action-setup@v3
         with:
@@ -51,7 +54,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Check app selection and launch arguments using inert files only
+        run: node --import tsx --test tests/experimental-mac-launch.test.mts tests/experimental-mac-stage-path.test.mts
       - run: pnpm build
       - name: Compare published catalog reuse and candidate isolation under both Node architectures
         shell: bash
