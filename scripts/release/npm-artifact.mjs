@@ -29,7 +29,7 @@ export async function integrityFor(path) {
 
 function buildEnv(env) {
   return Object.fromEntries(Object.entries(env).filter(([key]) =>
-    !/^(?:ACTIONS_ID_TOKEN_.+|NPM_TOKEN|NODE_AUTH_TOKEN|GH_TOKEN|GITHUB_TOKEN)$/i.test(key)
+    !/^(?:ACTIONS_ID_TOKEN_.+|NPM_TOKEN|NODE_AUTH_TOKEN|GH_TOKEN|GITHUB_TOKEN|SENTRY_.+|CHVM_ERROR_REPORTING)$/i.test(key)
   ));
 }
 
@@ -41,7 +41,7 @@ export async function prepareArtifact(cwd, version, env = process.env) {
   const directory = await mkdtemp(join(tmpdir(), 'chvm-release-'));
   try {
     const isolatedEnv = buildEnv(env);
-    await npm(['run', 'build'], cwd, isolatedEnv);
+    await npm(['run', 'build:release'], cwd, isolatedEnv);
     const entries = JSON.parse(await npm(
       ['pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', directory],
       cwd, isolatedEnv

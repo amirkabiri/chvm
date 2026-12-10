@@ -1,6 +1,6 @@
 # Published chvm, Playwright Test and Cypress
 
-This example installs **chvm 1.8.0 from npm**, then installs two full Chrome for Testing builds: **156.0.8078.80** and **158.0.8127.107**. It uses **Playwright Test 1.65.0** and **Cypress 16.5.0** with Node **22.22.0** on a non-root **Ubuntu 22.04 x64** host. No chvm source checkout, build, or maintainer dependencies are used by the example.
+This example installs **chvm 1.8.0 from npm**, then installs two full Chrome for Testing builds: **156.0.8078.80** and **158.0.8127.107**. It uses **Playwright Test 1.65.0** and **Cypress 16.5.0** with Node **22.24.0** on a non-root **Ubuntu 22.04 x64** host. No chvm source checkout, build, or maintainer dependencies are used by the example.
 
 Copy this whole directory to an empty directory on that host, then run:
 

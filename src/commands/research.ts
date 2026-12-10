@@ -1,3 +1,4 @@
+import { reportCliError } from '../lib/sentry-telemetry.js';
 import type { Command } from 'commander';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
@@ -32,6 +33,8 @@ async function researchAction(revision: string, options: ResearchOptions, instal
     console.log(executable);
   } catch (error) {
     console.error('Error: ' + (error instanceof Error ? error.message : 'Historical snapshot research failed.'));
+    const report = reportCliError(error, 'research');
+    if (report) await report;
     process.exitCode = 1;
   }
 }

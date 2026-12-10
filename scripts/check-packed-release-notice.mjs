@@ -226,12 +226,22 @@ try {
     NPM_TOKEN: 'fixture-auth-never sent',
     ...overrides,
   });
-  const terminal = async (argv, home, overrides, bin = localBin) => {
-    const result = await exec('python3', ['-c', ptyHarness, bin, ...argv], {
-      cwd: fixture,
-      timeout: 6500,
-      env: environment(home, overrides),
-    });
+  const terminal = async (
+    argv,
+    home,
+    overrides,
+    bin = localBin,
+    prefix = []
+  ) => {
+    const result = await exec(
+      'python3',
+      ['-c', ptyHarness, bin, ...prefix, ...argv],
+      {
+        cwd: fixture,
+        timeout: 6500,
+        env: environment(home, overrides),
+      }
+    );
     assert.equal(result.stderr, '');
     return JSON.parse(result.stdout);
   };
@@ -395,6 +405,49 @@ try {
   );
   assert.equal((await terminal(['update'], updateHome)).stderr, '');
   assert.equal((await terminal([], updateHome)).stderr.trim(), banner);
+  assert.equal(originRequests.length, beforeUpdate + 1);
+
+  // Independently prove the existing opt-in asynchronous parser is used for
+  // ordinary invocations but never for a worker. The preload is process-local
+  // (not inherited by workers) and prevents any live Sentry request.
+  const parserMarker = join(fixture, 'parser-marker');
+  const forbidSentry = join(fixture, 'forbid-sentry.cjs');
+  await writeFile(
+    forbidSentry,
+    `
+const fs = require('node:fs');
+const mark = text => fs.appendFileSync(${JSON.stringify(parserMarker)}, text);
+const add = process.once;
+process.once = function(type, ...args) {
+  if (type === 'uncaughtException') mark('reporting-parser' + String.fromCharCode(10));
+  return add.call(this, type, ...args);
+};
+require('node:https').request = () => {
+  mark('unexpected-live-transport' + String.fromCharCode(10));
+  throw new Error('Fixture blocks all live HTTPS in the parent');
+};
+`
+  );
+  const reportingEnv = {
+    CHVM_ERROR_REPORTING: '1',
+    NO_PROXY: 'o4504731452833792.ingest.us.sentry.io',
+  };
+  const withReporting = args =>
+    terminal(args, updateHome, reportingEnv, process.execPath, [
+      '--require',
+      forbidSentry,
+      localBin,
+    ]);
+  const ordinaryReporting = await withReporting(['update']);
+  assert.equal(ordinaryReporting.status, 0);
+  assert.match(ordinaryReporting.stdout, /Using cached list/);
+  assert.equal(ordinaryReporting.stderr, '');
+  const workerReporting = await withReporting([
+    hidden,
+    (await state(updateHome)).attempt.ticket,
+  ]);
+  assert.deepEqual(workerReporting, { status: 0, stdout: '', stderr: '' });
+  assert.equal(await readFile(parserMarker, 'utf8'), 'reporting-parser\n');
   assert.equal(originRequests.length, beforeUpdate + 1);
 
   // Prove the shipped npm global symlink also resolves to the exact CLI entry.

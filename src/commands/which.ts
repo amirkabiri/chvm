@@ -1,3 +1,4 @@
+import { reportCliError } from '../lib/sentry-telemetry.js';
 import { Command } from 'commander';
 import { ChromiumRegistryTooLarge } from '../lib/installed-registry-encoding.js';
 import { findInstalledExecutable, snapshotProvider } from '../lib/installed-executable.js';
@@ -42,6 +43,8 @@ export function registerWhichCommand(program: Command): void {
         console.log(options.json ? JSON.stringify(result) : result.executablePath);
       } catch (error) {
         console.error('Error: ' + (error as Error).message);
+        const report = reportCliError(error, 'which');
+        if (report) await report;
         process.exitCode = 1;
       }
     });
