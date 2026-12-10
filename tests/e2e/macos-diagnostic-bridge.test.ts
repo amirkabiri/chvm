@@ -1,14 +1,16 @@
 import { afterEach, describe, expect, it } from '@jest/globals';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { release, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const scratch: string[] = [];
 afterEach(() => { for (const root of scratch.splice(0)) rmSync(root, { recursive: true, force: true }); });
 const appleSilicon = process.platform === 'darwin' && process.arch === 'arm64' ? it : it.skip;
 
-function fixtures() {
+const qualified = /^(?:25|27)\./.test(release()) ? appleSilicon : it.skip;
+
+function fixtures(kernelOverride?: string) {
   const root = mkdtempSync(join(tmpdir(), 'chvm-native-bridge-e2e-'));
   scratch.push(root);
   const home = join(root, 'home with spaces');
@@ -16,7 +18,9 @@ function fixtures() {
   const cli = join(root, 'cli.cjs');
   copyFileSync(resolve('dist/cli.cjs'), cli);
   const preload = join(root, 'offline.cjs');
-  writeFileSync(preload, "globalThis.fetch = require('node:https').request = () => {throw new Error('unexpected network');};");
+  const noNetwork = "globalThis.fetch = require('node:https').request = () => {throw new Error('unexpected network');};";
+  writeFileSync(preload, noNetwork + (kernelOverride === undefined ? '' :
+    "require('node:os').release = () => " + JSON.stringify(kernelOverride) + ";"));
   const helper = join(root, 'chvm-diagnostics-macos-arm64');
   function script(lines: string) {
     writeFileSync(helper, '#!/bin/sh\n' + lines + '\n', { mode: 0o755 });
@@ -33,7 +37,17 @@ function fixtures() {
 }
 
 describe('macOS diagnostics beside the real CLI bundle', () => {
-  appleSilicon('keeps failed command output and status when a helper stalls', () => {
+  appleSilicon.each(['24.6.0', '26.0.0', '28.0.0', '25', '27.0.0-unknown'])(
+    'preserves command output without invoking the helper on Darwin %s', (kernel) => {
+      const { home, run, script } = fixtures(kernel);
+      const before = run('open', 'not-installed');
+      expect(before.status).toBe(1);
+      script("printf 'invoked' > \"$2/attempted\"");
+      expect(run('open', 'not-installed')).toEqual(before);
+      expect(existsSync(join(home, 'attempted'))).toBe(false);
+    });
+
+  qualified('keeps failed command output and status when a helper stalls', () => {
     const { home, run, script } = fixtures();
     const selector = 'private-browser-selector';
     const before = run('open', selector);
@@ -47,7 +61,7 @@ describe('macOS diagnostics beside the real CLI bundle', () => {
     expect(sent).not.toContain(home);
   });
 
-  appleSilicon('does not invoke a helper for read-only commands or via a symbolic link', () => {
+  qualified('does not invoke a helper for read-only commands or via a symbolic link', () => {
     const { home, run, script, helper } = fixtures();
     const attempted = join(home, 'attempted');
     script("printf 'invoked' > \"$2/attempted\"");

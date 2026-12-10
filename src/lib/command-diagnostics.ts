@@ -2,6 +2,7 @@ import {
   closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync,
   renameSync, unlinkSync, writeFileSync, type Stats,
 } from 'node:fs';
+import { release } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { commandDiagnostic, isDiagnosticCommand, validRecord, type CommandDiagnostic } from './command-diagnostics-schema.js';
 import { runMacDiagnosticsHelper } from './command-diagnostics-native-driver.js';
@@ -147,7 +148,9 @@ function replaceSlot(filename: string, before: Stats | undefined, mount: number,
 }
 
 function installedMacHelper(): string | undefined {
-  if (process.platform !== 'darwin' || process.arch !== 'arm64') return undefined;
+  // Do not probe an incompatible executable. Admit only qualified Darwin families.
+  if (process.platform !== 'darwin' || process.arch !== 'arm64' ||
+      !/^(?:25|27)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(release())) return undefined;
   const helper = join(__dirname, 'chvm-diagnostics-macos-arm64');
   const st = state(helper);
   return st?.isFile() && (st.mode & 0o111) !== 0 && (st.mode & 0o6022) === 0 ? helper : undefined;
