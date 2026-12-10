@@ -71,6 +71,10 @@ describe('real built CLI command diagnostics', () => {
     expect(run('feedback').status).toBe(1);
     expect(run('research', 'install', 'unexpected').status).toBe(1);
     expect(run('update', '--not-real').status).toBe(1);
+    const hiddenWorker = run('--__chvm_release_notice_worker_v1', 'untrusted-ticket');
+    expect(hiddenWorker.status).toBe(0);
+    expect(hiddenWorker.stdout).toBe('');
+    expect(hiddenWorker.stderr).toBe('');
     expect(existsSync(join(home, 'command-diagnostics'))).toBe(false);
   });
 

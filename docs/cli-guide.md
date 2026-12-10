@@ -8,6 +8,12 @@ The command recognizes npm, pnpm and Yarn Classic global installs, and eligible 
 
 Older pnpm versions can reject global upgrades if their virtual store is reached through a symlinked directory. If pnpm reports a global virtual-store mismatch, resolve it with pnpm before retrying. chvm does not rewrite or relocate the pnpm store.
 
+### Optional release notice
+
+In an interactive terminal, bare `chvm`, `chvm install`, and `chvm update` can check npm’s public `chvm` latest tag in the background, at most once every 10 minutes per chvm home. Only bare `chvm` can show a cached newer version on stderr, once per release and for up to 24 hours after the check. It never upgrades automatically or waits for the registry. The lookup uses the normal proxy and TLS settings and sends no CLI arguments or installed version.
+
+Set `CHVM_DISABLE_UPDATE_CHECK=1` to disable the check and notice. CI, redirected streams, `install --quiet`, help/version, `which`, `detect`, listings, and `upgrade` do not use this background check.
+
 ## Install one desktop Chromium snapshot
 
 The package requires Node.js 20 or newer. For a new setup, use a [maintained Node.js LTS release](https://nodejs.org/en/about/previous-releases). The commands work in a terminal on Apple Silicon macOS or Windows x64, including PowerShell.

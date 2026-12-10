@@ -22,11 +22,18 @@ import { registerFeedbackCommand } from './commands/feedback.js';
 import { errorReportingEnabled, reportCliError } from './lib/sentry-telemetry.js';
 import { performance } from 'node:perf_hooks';
 import { resolve } from 'node:path';
-import { commandDiagnostic, isDiagnosticCommand, recordCommandDiagnostic } from './lib/command-diagnostics.js';
+import {
+  commandDiagnostic,
+  isDiagnosticCommand,
+  recordCommandDiagnostic,
+} from './lib/command-diagnostics.js';
+import { setupReleaseNotice } from './lib/release-notice-cli.js';
 import { getChvmHome } from './lib/storage.js';
 
+const checkReleaseNotice = setupReleaseNotice(__filename, packageJson.version);
 const program = new Command();
-const reporting = errorReportingEnabled();
+const reporting =
+  checkReleaseNotice !== undefined && errorReportingEnabled();
 // Commander copies this setting when each subcommand is created.
 if (reporting) program.exitOverride();
 
@@ -74,6 +81,12 @@ registerResearchCommand(program);
 registerUpgradeCommand(program);
 registerFeedbackCommand(program);
 
+if (checkReleaseNotice) {
+  program.hook('preAction', (_program, command) => {
+    checkReleaseNotice(command.name());
+  });
+}
+
 // Show help if no command provided
 if (process.argv.length === 2) {
   program.outputHelp();
@@ -96,6 +109,6 @@ if (reporting) {
     }
     await fatal(error);
   });
-} else {
+} else if (checkReleaseNotice) {
   program.parse();
 }
