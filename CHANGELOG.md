@@ -1,3 +1,9 @@
+## [1.16.1](https://github.com/amirkabiri/chvm/compare/v1.16.0...v1.16.1) (2026-12-10)
+
+### 📚 Documentation
+
+* explain feedback and optional diagnostic history ([#260](https://github.com/amirkabiri/chvm/issues/260)) ([a618216](https://github.com/amirkabiri/chvm/commit/a618216c9d3742b78771267bbc7683fdac9b38b5))
+
 ## [1.16.0](https://github.com/amirkabiri/chvm/compare/v1.15.0...v1.16.0) (2026-12-10)
 
 ### ✨ Features
