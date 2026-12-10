@@ -1,19 +1,19 @@
 {
   "evidence": "plist-and-main-header-only",
-  "run": "https://github.com/amirkabiri/chvm/actions/runs/48670625708/job/149595387060",
-  "head": "ba6c14d87938d82d57553dcadfa13d5acee31ef7",
+  "run": "https://github.com/amirkabiri/chvm/actions/runs/48673053122/job/149603856352",
+  "head": "cf46b776e4a17d4cbc4fe2c5612d9c046789fc07",
   "caveats": "Not full ZIP verification, runtime evidence or published support.",
   "rows": [
     {
       "milestone": 144,
-      "source": "chrome-for-testing-public",
+      "source": "chromium-browser-snapshots",
       "object": {
-        "name": "144.0.7559.133/mac-arm64/chrome-mac-arm64.zip",
-        "generation": "1770072624559827",
-        "size": 168541056,
-        "crc32c": "SiLZdw=="
+        "name": "Mac_Arm/1552476/chrome-mac.zip",
+        "generation": "1764642133009466",
+        "size": 154101580,
+        "crc32c": "3pftvw=="
       },
-      "version": "144.0.7559.133",
+      "version": "144.0.7559.0",
       "evidence": "plist-and-main-header-only"
     },
     {
