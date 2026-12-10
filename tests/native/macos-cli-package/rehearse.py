@@ -26,7 +26,7 @@ def run_cli(path, args, env):
     return subprocess.run([str(path), *args], env=env, stdin=subprocess.DEVNULL,
                           capture_output=True, timeout=5)
 
-def interactive(env, include, send):
+def interactive(env, include, send, text_only=False):
     master, slave = pty.openpty()
     tty.setraw(slave)
     p = subprocess.Popen([str(shim), "feedback"], env=env, stdin=slave, stdout=slave, stderr=slave)
@@ -53,9 +53,13 @@ def interactive(env, include, send):
             return prefix
         expect(b"One-line feedback:")
         os.write(master, b"inert packaged feedback\r")
-        expect(b"Optional local diagnostics to include:")
-        expect(b"Type include to add these lines")
-        os.write(master, b"include\r" if include else b"\r")
+        if text_only:
+            earlier = expect(b"No command history will be attached. Only your feedback text will be sent.")
+            assert b"Optional local diagnostics to include:" not in earlier
+        else:
+            expect(b"Optional local diagnostics to include:")
+            expect(b"Type include to add these lines")
+            os.write(master, b"include\r" if include else b"\r")
         expect(b"Text to send: ")
         rendered = expect(b"Type send to submit it, or press Enter to cancel:")
         # readline may write cursor controls before its own prompt. Remove only
@@ -91,11 +95,6 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     assert update.returncode == 0 and b"Using cached list" in update.stdout
     failed = run_cli(shim, ["open", "fixture-private-selector"], env)
     assert failed.returncode == 1 and b"Error:" in failed.stderr
-    canceled = interactive(env, include=True, send=False)
-    assert not receipt.exists()
-    omitted = interactive(env, include=False, send=True)
-    assert omitted == "inert packaged feedback"
-
     def read_receipt(expected_preview):
         rows = receipt.read_text().strip().splitlines()
         assert len(rows) == 3
@@ -106,6 +105,21 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
         receipt.unlink()
         return feedback["message"]
 
+    if env.get("CHVM_FIXTURE_DENY_HELPER") == "1":
+        canceled = interactive(env, include=False, send=False, text_only=True)
+        assert canceled == "inert packaged feedback" and not receipt.exists()
+        omitted = interactive(env, include=False, send=True, text_only=True)
+        assert omitted == "inert packaged feedback"
+        read_receipt(omitted)
+        assert not initial_timings.exists(), "older host tried to invoke incompatible helper"
+        assert not (home / "command-diagnostics-macos-v1").exists()
+        print("Installed macOS 15 shim ran update/open and text-only feedback with zero helper calls.")
+        sys.exit(0)
+
+    canceled = interactive(env, include=True, send=False)
+    assert not receipt.exists()
+    omitted = interactive(env, include=False, send=True)
+    assert omitted == "inert packaged feedback"
     read_receipt(omitted)
     included = interactive(env, include=True, send=True)
     content = read_receipt(included)

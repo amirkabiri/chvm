@@ -94,7 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: [macos-26, xcode-27]
+        host: [macos-15, macos-26, xcode-27]
     runs-on: ${{ matrix.host }}
     timeout-minutes: 5
     steps:
@@ -124,6 +124,11 @@ jobs:
           helper="$installed/dist/chvm-diagnostics-macos-arm64"
           test -x "$helper"
           (cd "$installed"; shasum -a 256 -c "$RUNNER_TEMP/diag-sealed/installed.sha256")
-          codesign --verify --strict "$helper"
-          test "$(lipo -archs "$helper")" = arm64
+          if [[ "${RUNNER_OS}" == macOS && "${{ matrix.host }}" == macos-15 ]]; then
+            test "$(uname -r | cut -d. -f1)" = 24
+            export CHVM_FIXTURE_DENY_HELPER=1
+          else
+            codesign --verify --strict "$helper"
+            test "$(lipo -archs "$helper")" = arm64
+          fi
           python3 "$GITHUB_WORKSPACE/tests/native/macos-cli-package/rehearse.py" "$installed/dist/cli.cjs" "$destination/node_modules/.bin/chvm" "$(command -v node)"

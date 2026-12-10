@@ -25,6 +25,10 @@ child.spawnSync = function(command, ...args) {
   if (!output || require('node:path').basename(command) !== 'chvm-diagnostics-macos-arm64') {
     return spawn.call(this, command, ...args);
   }
+  if (process.env.CHVM_FIXTURE_DENY_HELPER === '1') {
+    fs.appendFileSync(output, "unexpected helper call\n");
+    throw new Error('fixture forbids running the helper on an older host');
+  }
   const started = process.hrtime.bigint();
   const p = spawn.call(this, command, ...args);
   const ms = Number(process.hrtime.bigint() - started) / 1e6;
