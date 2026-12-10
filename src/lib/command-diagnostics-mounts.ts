@@ -26,17 +26,20 @@ function allowedMounts(table: string, diagnosticDir: string): Set<number> | unde
     const fields = line.split(' ');
     const separator = fields.indexOf('-', 6);
     if (separator < 6 || fields.length !== separator + 4) return undefined;
+    const idField = fields[0];
     const raw = fields[4];
+    const filesystem = fields[separator + 1];
+    if (idField === undefined || raw === undefined || filesystem === undefined) return undefined;
     // mountinfo escapes whitespace and literal backslashes in path fields.
     if (/\\(?!040|011|012|134)/.test(raw)) return undefined;
     const mount = raw.replace(/\\([0-7]{3})/g, (_, key: string) => octal.get(key) ?? '');
     if (!posix.isAbsolute(mount) || posix.normalize(mount) !== mount) return undefined;
     if (mount === '/') root = true;
-    const id = Number(fields[0]);
-    if (!/^[1-9]\d*$/.test(fields[0]) || !Number.isSafeInteger(id)) return undefined;
-    if (supported.has(fields[separator + 1])) local.add(id);
+    const id = Number(idField);
+    if (!/^[1-9]\d*$/.test(idField) || !Number.isSafeInteger(id)) return undefined;
+    if (supported.has(filesystem)) local.add(id);
     if (within(mount, diagnosticDir)) return undefined; // no mounts on the store or individual slots
-    if (within(diagnosticDir, mount) && !supported.has(fields[separator + 1])) return undefined;
+    if (within(diagnosticDir, mount) && !supported.has(filesystem)) return undefined;
   }
   return root ? local : undefined;
 }
