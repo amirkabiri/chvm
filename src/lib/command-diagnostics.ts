@@ -3,7 +3,7 @@ import {
   renameSync, unlinkSync, writeFileSync, type Stats,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { localLinuxDiagnosticPath } from './command-diagnostics-mounts.js';
+import { approvedLinuxDiagnosticMounts, linuxOpenMountId } from './command-diagnostics-mounts.js';
 
 const commandNames = ['update', 'open', 'install', 'uninstall', 'upgrade'] as const;
 const outcomeNames = ['ok', 'launch-dispatched', 'command-failed', 'interrupted'] as const;
@@ -62,14 +62,25 @@ function state(path: string): Stats | undefined {
  * sticky root-owned temporary roots. This does not protect against privileged
  * mount changes, root, or another process running as the same UID.
  */
-function privateDirectory(home: string, create: boolean): string | undefined {
+function directoryMountId(path: string): number | undefined {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY |
+    constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    return linuxOpenMountId(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function privateDirectory(home: string, create: boolean): { path: string; mount: number } | undefined {
   if (process.platform !== 'linux' || !process.getuid || !process.geteuid ||
       !constants.O_NOFOLLOW || !constants.O_NONBLOCK) return;
   const uid = process.getuid();
   if (uid !== process.geteuid()) return;
   const absolute = resolve(home);
   const path = join(absolute, 'command-diagnostics');
-  if (!localLinuxDiagnosticPath(path)) return;
+  const permitted = approvedLinuxDiagnosticMounts(path);
+  if (!permitted) return;
   const lineage = [absolute];
   for (let cursor = absolute; dirname(cursor) !== cursor;) {
     cursor = dirname(cursor);
@@ -77,11 +88,14 @@ function privateDirectory(home: string, create: boolean): string | undefined {
   }
   // Inspect from the root down so a descendant is not resolved through an
   // unchecked directory. On Linux, lstat never treats a symlink as a directory.
+  let mount: number | undefined;
   for (const cursor of lineage.reverse()) {
     const stat = state(cursor);
     if (!stat?.isDirectory() || (stat.uid !== uid && stat.uid !== 0)) return;
     if ((stat.mode & 0o022) && (stat.uid !== 0 || !(stat.mode & 0o1000))) return;
     if (cursor === absolute && stat.uid !== uid) return;
+    mount = directoryMountId(cursor);
+    if (mount === undefined || !permitted.has(mount)) return;
   }
 
   if (create && !state(path)) {
@@ -93,7 +107,8 @@ function privateDirectory(home: string, create: boolean): string | undefined {
     }
   }
   const stat = state(path);
-  if (stat?.isDirectory() && stat.uid === uid && !(stat.mode & 0o077)) return path;
+  if (stat?.isDirectory() && stat.uid === uid && !(stat.mode & 0o077) &&
+      mount !== undefined && directoryMountId(path) === mount) return { path, mount };
   return;
 }
 
@@ -121,18 +136,32 @@ function slots(path: string) {
   });
 }
 
+function openedLocalRecord(fd: number, before: Stats, mount: number): boolean {
+  const info = fstatSync(fd);
+  return linuxOpenMountId(fd) === mount && safeRegular(info) && sameFile(before, info);
+}
+
 // Each pending file is an exclusive lock for one slot. Readers see either the
 // old complete record or the new one. Contention falls through to another
 // slot, without sleeps, blocking lock acquisition, or unbounded file creation.
-function replaceSlot(filename: string, before: Stats | undefined, body?: string): boolean {
+function replaceSlot(filename: string, before: Stats | undefined, mount: number, body?: string): boolean {
   const pending = filename + '.pending';
   let handle: number | undefined;
   let renamed = false;
   try {
     handle = openSync(pending, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL |
       constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+    if (linuxOpenMountId(handle) !== mount) return false;
     const current = state(filename);
     if (!sameFile(before, current) || (current && !safeRegular(current))) return false;
+    if (current) {
+      const currentHandle = openSync(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        if (!openedLocalRecord(currentHandle, current, mount)) return false;
+      } finally {
+        closeSync(currentHandle);
+      }
+    }
     if (body === undefined) {
       if (current) unlinkSync(filename);
       return true;
@@ -162,12 +191,12 @@ export function recordCommandDiagnostic(home: string, row: CommandDiagnostic): v
     const directory = privateDirectory(home, true);
     if (!directory) return;
     const now = Date.now();
-    for (const { filename, before } of slots(directory)) {
+    for (const { filename, before } of slots(directory.path)) {
       // A concurrent writer can create a newer file after our clock snapshot.
       // Only expire genuinely old files; do not confuse newer with expired.
-      if (safeRegular(before) && now - Math.floor(before.mtimeMs) >= ageLimitMs) replaceSlot(filename, before);
+      if (safeRegular(before) && now - Math.floor(before.mtimeMs) >= ageLimitMs) replaceSlot(filename, before, directory.mount);
     }
-    const available = slots(directory).filter(({ before }) => !before || safeRegular(before));
+    const available = slots(directory.path).filter(({ before }) => !before || safeRegular(before));
     available.sort((a, b) => (a.before?.mtimeMs ?? 0) - (b.before?.mtimeMs ?? 0));
     // Build the serialized allowlist ourselves; don't accept hidden fields or a
     // custom toJSON method supplied by another command.
@@ -175,7 +204,7 @@ export function recordCommandDiagnostic(home: string, row: CommandDiagnostic): v
     const body = JSON.stringify({ v, command, outcome, elapsedMs }) + '\n';
     if (Buffer.byteLength(body, 'utf8') > recordLimitBytes) return;
     for (const { filename, before } of available) {
-      if (replaceSlot(filename, before, body)) return;
+      if (replaceSlot(filename, before, directory.mount, body)) return;
     }
   } catch {
     // Missing, insecure, full or failed diagnostics must never change the CLI.
@@ -188,18 +217,17 @@ export function readRecentCommandDiagnostics(home: string): CommandDiagnostic[] 
     if (!directory) return [];
     const now = Date.now();
     const rows: CommandDiagnostic[] = [];
-    const available = slots(directory).sort((a, b) =>
+    const available = slots(directory.path).sort((a, b) =>
       (b.before?.mtimeMs ?? 0) - (a.before?.mtimeMs ?? 0));
     for (const { filename, before } of available) {
       if (!safeRegular(before) || !recent(before, now)) continue;
       let handle: number | undefined;
       try {
         handle = openSync(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-        const info = fstatSync(handle);
-        if (!safeRegular(info) || !sameFile(before, info)) continue;
+        if (!openedLocalRecord(handle, before, directory.mount)) continue;
         const buffer = Buffer.alloc(recordLimitBytes + 1);
         const count = readSync(handle, buffer, 0, buffer.length, 0);
-        if (count !== info.size || count > recordLimitBytes) continue;
+        if (count !== before.size || count > recordLimitBytes) continue;
         const record: unknown = JSON.parse(buffer.subarray(0, count).toString('utf8'));
         if (validRecord(record)) rows.push(record);
       } catch {

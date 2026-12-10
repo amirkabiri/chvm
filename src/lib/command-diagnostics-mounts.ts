@@ -18,44 +18,73 @@ function within(path: string, parent: string): boolean {
 }
 
 /** Check the namespace's mounts before touching the supplied path. */
-export function linuxDiagnosticMountsAllow(table: string, diagnosticDir: string): boolean {
-  if (!table.endsWith('\n') || table.includes('\uFFFD') || !isAbsolute(diagnosticDir)) return false;
+function allowedMounts(table: string, diagnosticDir: string): Set<number> | undefined {
+  if (!table.endsWith('\n') || table.includes('\uFFFD') || !isAbsolute(diagnosticDir)) return undefined;
   let root = false;
+  const local = new Set<number>();
   for (const line of table.slice(0, -1).split('\n')) {
     const fields = line.split(' ');
     const separator = fields.indexOf('-', 6);
-    if (separator < 6 || fields.length !== separator + 4) return false;
+    if (separator < 6 || fields.length !== separator + 4) return undefined;
     const raw = fields[4];
     // mountinfo escapes whitespace and literal backslashes in path fields.
-    if (/\\(?!040|011|012|134)/.test(raw)) return false;
+    if (/\\(?!040|011|012|134)/.test(raw)) return undefined;
     const mount = raw.replace(/\\([0-7]{3})/g, (_, key: string) => octal.get(key) ?? '');
-    if (!isAbsolute(mount) || normalize(mount) !== mount) return false;
+    if (!isAbsolute(mount) || normalize(mount) !== mount) return undefined;
     if (mount === '/') root = true;
-    if (within(mount, diagnosticDir)) return false; // no mounts on the store or individual slots
-    if (within(diagnosticDir, mount) && !supported.has(fields[separator + 1])) return false;
+    const id = Number(fields[0]);
+    if (!/^[1-9]\d*$/.test(fields[0]) || !Number.isSafeInteger(id)) return undefined;
+    if (supported.has(fields[separator + 1])) local.add(id);
+    if (within(mount, diagnosticDir)) return undefined; // no mounts on the store or individual slots
+    if (within(diagnosticDir, mount) && !supported.has(fields[separator + 1])) return undefined;
   }
-  return root;
+  return root ? local : undefined;
+}
+
+
+export function linuxDiagnosticMountsAllow(table: string, diagnosticDir: string): boolean {
+  return allowedMounts(table, diagnosticDir) !== undefined;
+}
+
+function readBoundedProc(path: string, limit: number): string | undefined {
+  const buffer = Buffer.alloc(limit + 1);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    let count = 0;
+    while (count < buffer.length) {
+      const size = readSync(fd, buffer, count, buffer.length - count, null);
+      if (size === 0) break;
+      count += size;
+    }
+    return count <= limit ? buffer.toString('utf8', 0, count) : undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function approvedLinuxDiagnosticMounts(diagnosticDir: string): ReadonlySet<number> | undefined {
+  if (process.platform !== 'linux') return;
+  // procfs generates each record on read; a short read is not necessarily EOF.
+  try {
+    const table = readBoundedProc('/proc/self/mountinfo', tableLimit);
+    return table === undefined ? undefined : allowedMounts(table, diagnosticDir);
+  } catch {
+    return;
+  }
 }
 
 export function localLinuxDiagnosticPath(diagnosticDir: string): boolean {
-  if (process.platform !== 'linux') return false;
-  // procfs generates each record on read; a short read is not necessarily EOF.
-  // Limit total bytes and fail closed for absent or oversized mount tables.
+  return approvedLinuxDiagnosticMounts(diagnosticDir) !== undefined;
+}
+
+/** Verify the opened object, not just its spelled path (ext4 can case-fold). */
+export function linuxOpenMountId(fd: number): number | undefined {
   try {
-    const buffer = Buffer.alloc(tableLimit + 1);
-    const fd = openSync('/proc/self/mountinfo', constants.O_RDONLY | constants.O_NOFOLLOW);
-    try {
-      let count = 0;
-      while (count < buffer.length) {
-        const size = readSync(fd, buffer, count, buffer.length - count, null);
-        if (size === 0) break;
-        count += size;
-      }
-      return count <= tableLimit && linuxDiagnosticMountsAllow(buffer.toString('utf8', 0, count), diagnosticDir);
-    } finally {
-      closeSync(fd);
-    }
+    const status = readBoundedProc('/proc/self/fdinfo/' + fd, 4096);
+    const id = /^mnt_id:\s*([1-9]\d*)$/m.exec(status ?? '')?.[1];
+    const parsed = Number(id);
+    return id !== undefined && Number.isSafeInteger(parsed) ? parsed : undefined;
   } catch {
-    return false;
+    return;
   }
 }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import {
-  chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
+  chmodSync, closeSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync,
   readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import {
   commandDiagnostic, diagnosticExcerpt, recordCommandDiagnostic,
   readRecentCommandDiagnostics, type CommandDiagnostic,
 } from '../../src/lib/command-diagnostics.js';
-import { linuxDiagnosticMountsAllow, localLinuxDiagnosticPath } from '../../src/lib/command-diagnostics-mounts.js';
+import { approvedLinuxDiagnosticMounts, linuxDiagnosticMountsAllow, linuxOpenMountId, localLinuxDiagnosticPath } from '../../src/lib/command-diagnostics-mounts.js';
 import { collectFeedback } from '../../src/commands/feedback.js';
 import { transmitSentry } from '../../src/lib/sentry-telemetry.js';
 
@@ -153,6 +153,22 @@ describe('Linux diagnostic mount gate', () => {
     }
     expect(linuxDiagnosticMountsAllow(root + entry(log, 'ext4'), log)).toBe(false);
     expect(linuxDiagnosticMountsAllow(root + entry(log + '/slot-0.json', 'tmpfs'), log)).toBe(false);
+  });
+
+  localLinux('distinguishes real temporary storage and procfs by opened mount identity', () => {
+    const home = privateHome();
+    const permitted = approvedLinuxDiagnosticMounts(join(home, 'command-diagnostics'));
+    expect(permitted).toBeDefined();
+    const safe = openSync(home, 'r');
+    const other = openSync('/proc', 'r');
+    try {
+      expect(permitted?.has(linuxOpenMountId(safe)!)).toBe(true);
+      expect(linuxOpenMountId(other)).toBeDefined();
+      expect(permitted?.has(linuxOpenMountId(other)!)).toBe(false);
+    } finally {
+      closeSync(other);
+      closeSync(safe);
+    }
   });
 
   it('fails closed on absent, undecodable, truncated, or malformed mount tables', () => {
