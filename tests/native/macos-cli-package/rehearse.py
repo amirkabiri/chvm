@@ -26,7 +26,7 @@ def run_cli(path, args, env):
     return subprocess.run([str(path), *args], env=env, stdin=subprocess.DEVNULL,
                           capture_output=True, timeout=5)
 
-def interactive(env, send):
+def interactive(env, include, send):
     master, slave = pty.openpty()
     tty.setraw(slave)
     p = subprocess.Popen([str(shim), "feedback"], env=env, stdin=slave, stdout=slave, stderr=slave)
@@ -49,17 +49,24 @@ def interactive(env, send):
                 if not chunk or len(pending) > 8192:
                     raise AssertionError("terminal closed before expected prompt")
                 pending += chunk
-            pending = pending.split(value, 1)[1]
+            prefix, pending = pending.split(value, 1)
+            return prefix
         expect(b"One-line feedback:")
         os.write(master, b"inert packaged feedback\r")
         expect(b"Optional local diagnostics to include:")
         expect(b"Type include to add these lines")
-        os.write(master, b"include\r")
-        expect(b"Text to send: inert packaged feedback")
-        expect(b"Type send to submit it")
+        os.write(master, b"include\r" if include else b"\r")
+        expect(b"Text to send: ")
+        rendered = expect(b"Type send to submit it, or press Enter to cancel:")
+        # readline may write cursor controls before its own prompt. Remove only
+        # framing after the terminating line break, never bytes inside the preview.
+        framed = re.fullmatch(rb"([\s\S]*)\n(?:\x1b\[[0-?]*[ -/]*[@-~])*$", rendered)
+        assert framed is not None, "malformed final preview framing"
+        preview = framed.group(1).decode("utf-8", "strict")
         os.write(master, b"send\r" if send else b"\r")
         expect(b"Sentry accepted your feedback." if send else b"Feedback canceled.")
         assert p.wait(timeout=3) == 0
+        return preview
     finally:
         os.close(master)
         if p.poll() is None:
@@ -84,14 +91,25 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     assert update.returncode == 0 and b"Using cached list" in update.stdout
     failed = run_cli(shim, ["open", "fixture-private-selector"], env)
     assert failed.returncode == 1 and b"Error:" in failed.stderr
-    interactive(env, False)
+    canceled = interactive(env, include=True, send=False)
     assert not receipt.exists()
-    interactive(env, True)
-    rows = receipt.read_text().strip().splitlines()
-    assert len(rows) == 3
-    header, item, payload = map(json.loads, rows)
-    assert item == {"type": "feedback"} and header["event_id"] == payload["event_id"]
-    content = payload["contexts"]["feedback"]["message"]
+    omitted = interactive(env, include=False, send=True)
+    assert omitted == "inert packaged feedback"
+
+    def read_receipt(expected_preview):
+        rows = receipt.read_text().strip().splitlines()
+        assert len(rows) == 3
+        header, item, payload = map(json.loads, rows)
+        assert item == {"type": "feedback"} and header["event_id"] == payload["event_id"]
+        feedback = payload["contexts"]["feedback"]
+        assert feedback == {"message": expected_preview, "source": "custom"}
+        receipt.unlink()
+        return feedback["message"]
+
+    read_receipt(omitted)
+    included = interactive(env, include=True, send=True)
+    content = read_receipt(included)
+    assert canceled == included, "preview changed despite the same two unchanged rows"
     pattern = (r"inert packaged feedback\n\nRecent chvm command diagnostics \(newest first\):\n"
                r"- open \| command-failed \| [0-9]+ ms\n- update \| ok \| [0-9]+ ms")
     if not re.fullmatch(pattern, content):
@@ -127,7 +145,8 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     recorded = [r for r in samples if r["status"] == 0 and r["code"] is None]
     assert recorded, "native helper never succeeded"
     print(json.dumps({"nativeCalls": len(samples), "nativeAccepted": len(recorded),
-          "directNativeP95Ms": round(p95([r["durationMs"] for r in samples[2:]]), 2)}))
+          "directNativeP95Ms": round(p95([r["durationMs"] for r in samples[2:]]), 2)}), flush=True)
+    assert len(recorded) == len(samples), "a native write did not finish within the production deadline"
     print(json.dumps({"pairs":len(enabled), "withHelperP95Ms":round(p95(enabled),2),
           "withoutHelperP95Ms":round(p95(disabled),2),
           "pairedDeltaP95Ms":round(p95([a-b for a,b in zip(enabled,disabled)]),2)}))
