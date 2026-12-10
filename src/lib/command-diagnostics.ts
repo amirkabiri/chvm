@@ -41,7 +41,7 @@ export function commandDiagnostic(
   };
 }
 
-function validRecord(input: unknown): input is CommandDiagnostic {
+export function validRecord(input: unknown): input is CommandDiagnostic {
   if (typeof input !== 'object' || !input || Array.isArray(input)) return false;
   const row = input as Record<string, unknown>;
   return Object.keys(row).length === 4 && row.v === 1 &&

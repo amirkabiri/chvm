@@ -1,0 +1,30 @@
+name: macOS diagnostics record protocol
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/diagnostics-record-protocol.yml'
+      - 'src/native/macos/diagnostic-record.h'
+      - 'src/lib/command-diagnostics-native-codec.ts'
+      - 'tests/native/diagnostic-record.c'
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [ubuntu-latest, macos-26]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify bounded C record parser
+        run: |
+          cc -std=c17 -Wall -Wextra -Werror tests/native/diagnostic-record.c -o "$RUNNER_TEMP/record-fixture"
+          "$RUNNER_TEMP/record-fixture"
