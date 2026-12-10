@@ -1,3 +1,4 @@
+import { reportCliError } from '../lib/sentry-telemetry.js';
 /**
  * install command - Install a specific Chromium version
  */
@@ -295,6 +296,8 @@ export async function installCommand(
     await installChromium(version, options);
   } catch (error) {
     console.error(chalk.red(`Error: ${(error as Error).message}`));
+    const report = reportCliError(error, 'install');
+    if (report) await report;
     process.exit(1);
   }
 }
