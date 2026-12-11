@@ -284,3 +284,135 @@ jobs:
           CHVM_RELEASE_VERSION: ${{ needs.stage.outputs.version }}
           CHVM_RELEASE_INTEGRITY: ${{ needs.stage.outputs.integrity }}
         run: node scripts/release/sentry-release-record.mjs published
+
+  recovery-1163-test:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'amirkabiri/chvm' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1670ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - run: node --test scripts/release/recover-stable-1163.test.mjs
+
+  recovery-1163-rehearsal:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      startsWith(github.event.head_commit.message, 'chore: recover sealed stable 1.16.3')
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1670ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: '48783329810'
+          artifact-ids: '16521198767'
+          path: ${{ runner.temp }}/stable-sealed
+          merge-multiple: true
+      - name: Pin the stable npm CLI
+        run: |
+          npm install --global npm@11.6.2 --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund
+          test "$(npm --version)" = '11.6.2'
+          echo "RECOVERY_NPM_CLI=$(readlink -f "$(command -v npm)")" >> "$GITHUB_ENV"
+      - run: node scripts/release/recover-stable-1163.mjs rehearse "$RUNNER_TEMP/stable-sealed"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  recovery-1163-publish:
+    needs: [cli-checks, recovery-1163-rehearsal]
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      startsWith(github.event.head_commit.message, 'chore: recover sealed stable 1.16.3') &&
+      needs.cli-checks.result == 'success' && needs.recovery-1163-rehearsal.result == 'success'
+    concurrency:
+      group: chvm-main-privileged-publisher
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1670ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: '48783329810'
+          artifact-ids: '16521198767'
+          path: ${{ runner.temp }}/stable-sealed
+          merge-multiple: true
+      - name: Pin the stable npm CLI
+        run: |
+          npm install --global npm@11.6.2 --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund
+          test "$(npm --version)" = '11.6.2'
+          echo "RECOVERY_NPM_CLI=$(readlink -f "$(command -v npm)")" >> "$GITHUB_ENV"
+      - id: verify
+        name: Recover exact npm bytes, preserving provenance
+        run: |
+          mkdir -m 700 "$RECOVERY_OUTPUT_DIR"
+          node scripts/release/recover-stable-1163.mjs publish "$RUNNER_TEMP/stable-sealed"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_OUTPUT_DIR: ${{ runner.temp }}/stable-recovered-assets
+      - if: steps.verify.outputs.verified == 'true'
+        name: Create GitHub release on the existing tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RECOVERY_OUTPUT_DIR"
+          gh release create v1.16.3 --repo amirkabiri/chvm --verify-tag --title v1.16.3 \
+            --notes 'The stable update notice repeats while chvm is outdated. See the attached changelog for release details.' \
+            cli.cjs CHANGELOG.md package.json README.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_OUTPUT_DIR: ${{ runner.temp }}/stable-recovered-assets
+
+  recovery-1163-sentry:
+    needs: recovery-1163-publish
+    if: needs.recovery-1163-publish.result == 'success' && vars.CHVM_SENTRY_UPLOAD == 'true'
+    environment: sentry-release
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1670ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - run: node scripts/release/sentry-release-record.mjs published
+        env:
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          CHVM_GITHUB_RELEASE_TOKEN: ${{ github.token }}
+          CHVM_RELEASE_VERSION: '1.16.3'
+          CHVM_RELEASE_INTEGRITY: 'sha512-zeglfZTq7TST0JtKZYKNfdpLDMqo+aFwVJtTT+i9d6h1XSSmI1mUcPlXwGY0wq8cTJv6QBLQH5loexzod+A41g=='
