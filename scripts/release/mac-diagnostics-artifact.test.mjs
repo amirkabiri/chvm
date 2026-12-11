@@ -42,6 +42,9 @@ test('rejects different architectures, missing signature commands and inconsiste
     assert.throws(() => verifyMacDiagnosticsHandoff(meta(hash), source, hash, bytes), expected);
   };
   check(4, 0x01000007, /Apple Silicon/);
+  check(8, 1, /generic ARM64 subtype/);
+  check(8, 2, /generic ARM64 subtype/);
+  check(8, 0x80000002, /generic ARM64 subtype/);
   check(12, 6, /executable/);
   check(16, 0x10000000, /range/);
   check(20, 0xffffff00, /range/);

@@ -5,6 +5,8 @@ bytes before packaging, not Sentry, provenance, or code-signing trust. The
 SHA-256 must come from the expected native build's same-run output, not from a
 field in the downloaded artifact alone.
 
+- Require the generic Mach-O ARM64 subtype (`CPU_SUBTYPE_ARM64_ALL`), not a
+  capability-specific subtype. See [Apple’s Mach constants](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/machine.h).
 - Build on unprivileged Apple Silicon from the exact candidate checkout. Use a
   pinned workflow without publisher credentials. Validate the architecture and
   ad-hoc signature, compute SHA-256, and attest only the known target name.

@@ -17,6 +17,9 @@ export function verifyMacDiagnosticsHandoff(metadata, expectedSource, expectedHa
   // codesign validation and an executable smoke test against these exact bytes.
   assert.equal(bytes.readUInt32LE(0), 0xfeedfacf, 'Expected a thin Mach-O 64-bit file');
   assert.equal(bytes.readUInt32LE(4), 0x0100000c, 'Expected Apple Silicon');
+  // Match the fixture compiler's ordinary arm64 target, not arm64e or a
+  // capability-specific subtype sharing the same CPU type.
+  assert.equal(bytes.readUInt32LE(8), 0, 'Expected the generic ARM64 subtype');
   assert.equal(bytes.readUInt32LE(12), 2, 'Expected a Mach-O executable');
   const commands = bytes.readUInt32LE(16);
   const end = 32 + bytes.readUInt32LE(20);
