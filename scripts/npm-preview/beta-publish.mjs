@@ -48,12 +48,13 @@ export function readPublishRequest(event, env, commit, request) {
   assert.equal(commit.files?.length, 1, 'Release request must be the only change in the commit');
   assert.equal(commit.files[0].filename, requestFile);
   assert.ok(['added','modified'].includes(commit.files[0].status));
-  assert.deepEqual(Object.keys(request).sort(), ['head','integrity','pr','source']);
+  assert.deepEqual(Object.keys(request).sort(), (Object.hasOwn(request, 'attempt') ? ['attempt','head','integrity','pr','source'] : ['head','integrity','pr','source']));
   assert.ok([request.pr, request.source, request.head, request.integrity].every(s => typeof s === 'string' && s.trim() === s));
   assert.match(request.pr, idPattern);
   assert.match(request.source, idPattern);
   assert.match(request.head, shaPattern);
   assert.match(request.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/);
+  if (Object.hasOwn(request, 'attempt')) assert.match(request.attempt, /^[2-9]$/, 'Expected a bounded, explicit retry ordinal');
   return { ...request, repoId };
 }
 
@@ -114,7 +115,7 @@ async function active(request, id, event, env, gh) {
 export function npmArgs(cli, path, tag, config, global, dry) {
   assert.equal(tag, tag.trim(), 'Unexpected whitespace in preview tag');
   assert.match(tag, /^pr-[1-9][0-9]{0,14}-g[a-f0-9]{40}$/);
-  const argv = [cli, 'publish', path, '--tag', tag, '--ignore-scripts', '--registry', registry,
+  const argv = [cli, 'publish', path, '--tag', tag, '--ignore-scripts', '--access', 'public', '--registry', registry,
     '--userconfig', config, '--globalconfig', global, '--json', '--fetch-retries=0', '--fetch-timeout=30000'];
   if (dry) argv.push('--dry-run', '--offline');
   return argv;
@@ -160,13 +161,29 @@ async function diagnoseAuth(env) {
   console.log('npm accepted the binding and returned a scoped token; token discarded, no package write.');
 }
 
-export function npmFailureCode(stdout) {
+export function npmFailureCode(stdout, stderr = '') {
   try {
     const value = JSON.parse(String(stdout));
     const code = value?.error?.code;
-    return typeof code === 'string' && /^E[A-Z0-9_]{2,30}$/.test(code) && code === code.trim()
-      ? code : 'UNKNOWN';
-  } catch { return 'UNKNOWN'; }
+    if (typeof code === 'string' && /^E[A-Z0-9_]{2,30}$/.test(code) && code === code.trim()) return code;
+  } catch { /* Fall back to npm's plain error code, not the message. */ }
+  return /(?:^|\n)npm (?:error|ERR!) code (E[A-Z0-9_]{2,30})(?:\r?\n|$)/.exec(String(stderr))?.[1] ?? 'UNKNOWN';
+}
+
+export function npmFailureCategory(stdout, stderr) {
+  // Only fixed output labels are allowed; npm's messages may contain auth material.
+  const data = String(stdout).slice(0, 65536) + '\n' + String(stderr).slice(0, 65536);
+  const tests = [
+    [/(?:sigstore|fulcio|rekor|provenance)/i, 'provenance/signing'],
+    [/(?:already|previously) published|cannot publish over/i, 'version collision'],
+    [/access.*public|unscoped|private package/i, 'package visibility'],
+    [/one.time password|two.factor|otp/i, '2FA policy'],
+    [/invalid token|not logged in|requires you to be logged in|ENEEDAUTH|OIDC/i, 'authentication'],
+    [/forbidden|permission|not allowed|denied/i, 'authorization'],
+    [/ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENETUNREACH|ENOTFOUND/i, 'network'],
+    [/unknown option|invalid argument|not a function|unexpected token/i, 'CLI usage or parser'],
+  ];
+  return tests.find(([pattern]) => pattern.test(data))?.[1] ?? 'unclassified';
 }
 
 async function main() {
@@ -245,6 +262,6 @@ async function main() {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)
   main().catch(error => {
-    console.error(error?.status !== undefined ? 'npm command failed (' + npmFailureCode(error.stdout) + '); inspect registry before retrying' : String(error.message).split('\n')[0]);
+    console.error(error?.status !== undefined ? 'npm command failed (' + npmFailureCode(error.stdout, error.stderr) + '; ' + npmFailureCategory(error.stdout, error.stderr) + '); inspect registry before retrying' : String(error.message).split('\n')[0]);
     process.exitCode = 1;
   });
