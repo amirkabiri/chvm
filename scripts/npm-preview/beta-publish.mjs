@@ -94,6 +94,14 @@ export function npmArgs(cli, path, tag, config, global, dry) {
   return argv;
 }
 
+export function verifyNpmReceipt(json, id, integrity) {
+  const result = json.chvm ?? json;
+  if (json.chvm) assert.deepEqual(Object.keys(json), ['chvm']);
+  assert.equal(result.name, id.name);
+  assert.equal(result.version, id.version);
+  assert.equal(result.integrity, integrity);
+}
+
 async function main() {
   const [mode, folder] = process.argv.slice(2), env = process.env;
   assert.ok(['admit', 'rehearse', 'publish'].includes(mode));
@@ -143,9 +151,7 @@ async function main() {
     const result = JSON.parse(execFileSync(process.execPath, npmArgs(cli, path, id.tag, config, global, dry), {
       cwd: scratch, env: childEnv, encoding: 'utf8', timeout: 90_000, stdio: ['ignore', 'pipe', 'pipe'],
     }));
-    assert.equal(result.name, id.name);
-    assert.equal(result.version, id.version);
-    assert.equal(result.integrity, request.integrity);
+    verifyNpmReceipt(result, id, request.integrity);
     console.log(`${dry ? 'Verified direct npm publish dry run' : 'npm acknowledged exact beta'}: ${id.version} ${id.tag} ${request.integrity}`);
     if (!dry) {
       for (let attempt = 0; attempt < 30; attempt++) {

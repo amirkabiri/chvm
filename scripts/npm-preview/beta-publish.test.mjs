@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { npmArgs, verifySource } from './beta-publish.mjs';
+import { npmArgs, verifySource, verifyNpmReceipt } from './beta-publish.mjs';
 const tag = 'pr-290-g' + 'a'.repeat(40);
 test('direct publish uses only an explicit exact preview tag and never runs scripts', () => {
   const args = npmArgs('/tool/npm-cli.js', '/scratch/sealed.tgz', tag, '/config', '/global', false);
@@ -32,4 +32,11 @@ test('accepts only the reviewed successful artifact run and refuses ambiguous ev
   assert.throws(() => verifySource(request, run, jobs.slice(1), [descriptor]));
   assert.throws(() => verifySource(request, run, jobs, [{ ...descriptor, name: 'sealed-pr-preview-candidate' }]));
   assert.throws(() => verifySource(request, run, jobs, [descriptor, descriptor]));
+});
+
+test('accepts the pinned npm JSON envelope and rejects another archive', () => {
+  const id = { name: 'chvm', version: '1.12.1-beta.pr290.g' + 'a'.repeat(40) };
+  const receipt = { ...id, integrity: 'sha512-expected' };
+  assert.doesNotThrow(() => verifyNpmReceipt({ chvm: receipt }, id, receipt.integrity));
+  assert.throws(() => verifyNpmReceipt({ chvm: { ...receipt, integrity: 'other' } }, id, receipt.integrity));
 });
