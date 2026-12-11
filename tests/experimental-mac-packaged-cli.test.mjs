@@ -31,3 +31,16 @@ test('open does not reinterpret unsupported revisions or forward extra flags',()
   assert.equal(extra.status,1,extra.stderr);
   assert.match(extra.stderr,/too many arguments/i);
 });
+
+test('the built CLI resolves representative reviewed milestones before refusing online use', () => {
+  for (const selector of ['M50', 'M58', 'M75', 'M91', 'M92', 'M144', 'M159']) {
+    const p = call('research', 'open-mac', selector, ...options);
+    assert.equal(p.status, 1, p.stderr);
+    assert.match(p.stderr, /disconnected disposable macOS guest/);
+  }
+  for (const selector of ['M49', 'M93', 'M143', 'M160', 'M50\n']) {
+    const p = call('research', 'open-mac', selector, ...options);
+    assert.equal(p.status, 1, p.stderr);
+    assert.match(p.stderr, /only exact revisions or M-prefixed milestones/);
+  }
+});

@@ -38,8 +38,11 @@ test('requires actual translation check for Intel only', { skip }, async t => {
   const { stage, uid, trial, dispatched } = await fixture(t);
   trial.canRunTranslated = async () => false;
   await assert.rejects(dispatchOwnedMacTrial(stage, '378085', uid, trial), /Rosetta/);
+  await assert.rejects(dispatchOwnedMacTrial(stage, '870776', uid, trial), /Rosetta/);
+  await assert.rejects(dispatchOwnedMacTrial(stage, 'M92', uid, trial), /exact revision/);
   assert.equal(dispatched.length, 0);
   assert.equal((await dispatchOwnedMacTrial(stage, '882387', uid, trial)).result, 'dispatch-only');
+  assert.equal((await dispatchOwnedMacTrial(stage, '1552476', uid, trial)).result, 'dispatch-only');
 });
 test('disconnect must hold before dispatch and wrong app path never launches', { skip }, async t => {
   const { stage, uid, trial, dispatched } = await fixture(t);

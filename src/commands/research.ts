@@ -45,11 +45,11 @@ export function registerResearchCommand(program: Command): void {
   const research = program.command('research')
     .description('Isolated local testing with one opt-in historical Chromium snapshot');
   for (const open of [false, true]) {
-    research.command(open ? 'open-mac <revision>' : 'stage-mac <revision>')
+    research.command(open ? 'open-mac <pin>' : 'stage-mac <pin>')
       .description(open
         ? 'Stage and request a GUI launch of one pinned browser in a disconnected guest'
         : 'Stage an experimental Apple Silicon snapshot from a local ZIP without launching it')
-      .requiredOption('--archive <path>', 'Absolute path to the exact pinned official Chromium ZIP')
+      .requiredOption('--archive <path>', 'Absolute path to the exact pinned official Chromium ZIP (use a reviewed revision or M-prefixed milestone)')
       .requiredOption('--python <path>', 'Absolute path to an existing trusted Python 3.11+ executable')
       .option('--offline-guest', 'Confirm this is a disposable macOS guest with no network adapter')
       .allowExcessArguments(false)

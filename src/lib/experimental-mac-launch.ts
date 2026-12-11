@@ -4,12 +4,12 @@ import { isIP } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
+import { findAppleSiliconTrialPin } from './apple-silicon-trial-pin.js';
 import type { StagedMacTrial } from './experimental-mac-staging.js';
 import { verifyExperimentalMacStagePath } from './experimental-mac-stage-path.js';
 
 const exec = promisify(execFile);
 const systemEnvironment = { PATH: '/usr/bin:/bin', LC_ALL: 'C' };
-type TrialRevision = '378085' | '882387';
 type NetworkAddress = { internal: boolean; address: string };
 type Dispatch = (executable: '/usr/bin/open', args: string[]) => Promise<unknown>;
 
@@ -23,7 +23,7 @@ function checkTrialNetwork(addresses: NetworkAddress[]): void {
 
 export async function dispatchOwnedMacTrial(
   stage: { parent: string; bundle: string },
-  revision: TrialRevision,
+  revision: string,
   uid: number,
   trial: {
     offlineGuest: boolean;
@@ -36,11 +36,12 @@ export async function dispatchOwnedMacTrial(
   if (!trial.offlineGuest || !trial.nativeAppleSilicon) {
     throw new Error('Use native ARM64 Node inside a disconnected disposable macOS guest.');
   }
-  if (revision !== '378085' && revision !== '882387') {
+  const pin = findAppleSiliconTrialPin(revision);
+  if (!pin || pin.revision !== revision) {
     throw new Error('The launch proof has no pin for this exact revision.');
   }
   checkTrialNetwork(trial.addresses());
-  if (revision === '378085' && !(await trial.canRunTranslated())) {
+  if (pin.architecture === 'x86_64' && !(await trial.canRunTranslated())) {
     throw new Error('Rosetta did not pass an Intel execution check.');
   }
   const bundle = await verifyExperimentalMacStagePath(stage.parent, stage.bundle, uid);
