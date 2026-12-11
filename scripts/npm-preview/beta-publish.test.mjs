@@ -64,3 +64,12 @@ test('requires an owner push that changes only the reviewed request manifest', (
   assert.equal(readPublishRequest(event,env,commit,{...request,attempt:'2'}).attempt,'2');
   assert.throws(()=>readPublishRequest(event,env,commit,{...request,attempt:'2\n'}));
 });
+
+test('classifies the signing service failure without exposing the response body', () => {
+  const code = 'TLOG_CREATE_ENTRY_ERROR';
+  const raw = 'npm error code ' + code + '\n' +
+    'npm error error creating tlog entry - (500) unexpected result from transparency log';
+  assert.equal(npmFailureCode('', raw), code);
+  assert.equal(npmFailureCode(JSON.stringify({ error: { code, detail: 'not logged' } })), code);
+  assert.equal(npmFailureCategory('', raw), 'provenance/signing');
+});
