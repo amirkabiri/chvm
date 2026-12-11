@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { withAppleSiliconPreview, appleSiliconHostPin } from '../src/lib/apple-silicon-host-catalog.js';
+import { withAppleSiliconPreview, appleSiliconHostPin, appleSiliconHostPreviewEnabled } from '../src/lib/apple-silicon-host-catalog.js';
 import { resolveVersion } from '../src/lib/chromium-selector.js';
 
 test('normal Apple Silicon selectors cover all reviewed milestones with an empty cache', () => {
@@ -22,4 +22,12 @@ test('keeps existing ordinary catalog labels and other platforms unchanged', () 
   assert.equal(entries.length, 110);
   assert.equal(resolveVersion('138', entries), cached[0]);
   assert.equal(cached.length, 1);
+});
+
+test('only an immutable PR beta enables the Apple Silicon catalog overlay', () => {
+  const beta = '1.12.1-beta.pr316.g' + 'a'.repeat(40);
+  assert.equal(appleSiliconHostPreviewEnabled(true, beta), true);
+  assert.equal(appleSiliconHostPreviewEnabled(false, beta), false);
+  assert.equal(appleSiliconHostPreviewEnabled(true, '1.16.3'), false);
+  assert.equal(appleSiliconHostPreviewEnabled(true, '1.16.3-beta'), false);
 });

@@ -1,8 +1,15 @@
+import packageJson from '../../package.json';
 import { listAppleSiliconTrialPins, findAppleSiliconTrialPin } from './apple-silicon-trial-pin.js';
 import type { CachedChromiumVersion } from './storage.js';
 
 export interface HostPreviewEntry extends CachedChromiumVersion {
   readonly appleSiliconPreview?: true;
+}
+
+export function appleSiliconHostPreviewEnabled(
+  nativeAppleSilicon: boolean, version: string = packageJson.version,
+): boolean {
+  return nativeAppleSilicon && /^\d+\.\d+\.\d+-beta\.pr[1-9]\d*\.g[a-f0-9]{40}$/.test(version);
 }
 
 const major = (version: string): number => Number(version.split('.')[0]);

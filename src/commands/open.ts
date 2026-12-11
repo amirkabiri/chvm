@@ -18,7 +18,7 @@ import { prepareVersionToOpen } from '../lib/prepare-open.js';
 import { installChromium } from './install.js';
 import { findSelectedSnapshotLaunch } from '../lib/installed-executable.js';
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
-import { withAppleSiliconPreview, appleSiliconHostPin } from '../lib/apple-silicon-host-catalog.js';
+import { appleSiliconHostPreviewEnabled, withAppleSiliconPreview, appleSiliconHostPin } from '../lib/apple-silicon-host-catalog.js';
 import { canRunIntelMacPreview } from '../lib/experimental-mac-launch.js';
 
 export interface OpenCommandOptions {
@@ -70,7 +70,7 @@ export async function openCommand(
     const versionToOpen = await prepareVersionToOpen(
       version,
       installed,
-      async () => withAppleSiliconPreview(await readAvailableVersions(chvmHome), isMacOSArm()),
+      async () => withAppleSiliconPreview(await readAvailableVersions(chvmHome), appleSiliconHostPreviewEnabled(isMacOSArm())),
       async (selector, installOptions) => {
         console.log(chalk.blue(`${selector} not installed. Installing...`));
         return installChromium(selector, installOptions ?? {});
@@ -82,7 +82,7 @@ export async function openCommand(
     const { canonicalHome, directory, executablePath } = await findSelectedSnapshotLaunch(
       versionToOpen, await readSnapshots(), chvmHome
     );
-    const preview = isMacOSArm() ? appleSiliconHostPin(versionToOpen.version, versionToOpen.revision) : undefined;
+    const preview = appleSiliconHostPreviewEnabled(isMacOSArm()) ? appleSiliconHostPin(versionToOpen.version, versionToOpen.revision) : undefined;
     if (isMacOSArm()) await verifyMacBundleEntry(directory);
     if (preview && options.disableCors) throw new Error('Preview Chromium must retain normal browser security.');
     if (preview?.architecture === 'x86_64' && !(await canRunIntelMacPreview())) {
