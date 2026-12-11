@@ -66,16 +66,7 @@ export async function openStagedMacTrial(
     offlineGuest,
     nativeAppleSilicon: process.platform === 'darwin' && process.arch === 'arm64',
     addresses: () => Object.values(networkInterfaces()).flatMap(entries => entries ?? []),
-    async canRunTranslated() {
-      try {
-        const { stdout } = await exec('/usr/bin/arch', ['-x86_64', '/usr/sbin/sysctl', '-in', 'sysctl.proc_translated'], {
-          env: systemEnvironment, cwd: '/', shell: false, timeout: 5_000, maxBuffer: 1024,
-        });
-        return stdout.trim() === '1';
-      } catch {
-        return false;
-      }
-    },
+    canRunTranslated: canRunIntelMacPreview,
     async dispatch(executable, args) {
       try {
         await exec(executable, args, {
@@ -86,4 +77,15 @@ export async function openStagedMacTrial(
       }
     },
   });
+}
+
+export async function canRunIntelMacPreview(): Promise<boolean> {
+  try {
+    const { stdout } = await exec('/usr/bin/arch', ['-x86_64', '/usr/sbin/sysctl', '-in', 'sysctl.proc_translated'], {
+      env: systemEnvironment, cwd: '/', shell: false, timeout: 5_000, maxBuffer: 1024,
+    });
+    return stdout.trim() === '1';
+  } catch {
+    return false;
+  }
 }
