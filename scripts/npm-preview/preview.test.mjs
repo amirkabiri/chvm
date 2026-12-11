@@ -219,3 +219,15 @@ test('real npm stage dry-run consumes the same bytes, with an explicit non-lates
   assert.equal(result.integrity, integrity);
   assert.equal(result.stageId, undefined);
 });
+
+test('an owner main push may only request an artifact for the exact reviewed head', async () => {
+  const { validateArtifactPush } = await import('./preview.mjs');
+  const pr = '316', head = 'a'.repeat(40), before = 'b'.repeat(40), after = 'c'.repeat(40);
+  const env = {GITHUB_EVENT_NAME:'push', GITHUB_REPOSITORY:'amirkabiri/chvm', GITHUB_REF:'refs/heads/main', GITHUB_REPOSITORY_ID:'12', GITHUB_REPOSITORY_OWNER_ID:'4', GITHUB_ACTOR_ID:'4', GITHUB_SHA:after};
+  const event = {repository:{full_name:'amirkabiri/chvm',id:12,owner:{id:4}},sender:{id:4},ref:env.GITHUB_REF,before,after,forced:false,deleted:false,head_commit:{message:'chore: prepare artifact for npm beta #' + pr + ' ' + head}};
+  const commit = {sha:after,parents:[{sha:before}],files:[{filename:'.github/npm-preview-build-request.json',status:'added'}]};
+  assert.deepEqual(validateArtifactPush(event,env,commit,{pr,head}),{pr,head});
+  assert.throws(()=>validateArtifactPush(event,env,commit,{pr,head,mode:'stage'}));
+  assert.throws(()=>validateArtifactPush({...event,sender:{id:5}},env,commit,{pr,head}));
+  assert.throws(()=>validateArtifactPush(event,env,{...commit,files:[...commit.files,{filename:'package.json'}]},{pr,head}));
+});

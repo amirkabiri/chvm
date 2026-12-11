@@ -108,7 +108,32 @@ try {
         npm(['exec', '--offline', '--yes=false', '--', 'chvm', ...args], consumer, { CHVM_HOME: home });
       assert.equal(run('--version').trim(), expectedVersion);
       assert.match(run('--help'), /Usage: chvm/);
-      assert.deepEqual(parse(run('ls', '--json')), { available: [], installed: {} });
+      const listing = parse(run('ls', '--json'));
+      const reviewedMacHostBeta = process.platform === 'darwin' && process.arch === 'arm64' &&
+        expectedVersion === '1.12.1-beta.pr316.g036f2d1bc87d8b1a8b9ff6ec51eef277e2f9367c';
+      if (reviewedMacHostBeta) {
+        // The reviewed host beta embeds a catalog even when its local cache is empty.
+        assert.deepEqual(Object.keys(listing).sort(), ['available', 'installed']);
+        assert.deepEqual(listing.installed, {});
+        assert.ok(Array.isArray(listing.available));
+        assert.equal(listing.available.length, 110);
+        for (const [index, entry] of listing.available.entries()) {
+          assert.deepEqual(Object.keys(entry).sort(),
+            ['appleSiliconPreview', 'channel', 'chromium_main_branch_position', 'version']);
+          assert.match(entry.version, /^\d+(?:\.\d+){3}$/);
+          assert.equal(Number(entry.version.split('.')[0]), 159 - index);
+          assert.equal(entry.appleSiliconPreview, true);
+          assert.equal(entry.channel, 'Preview');
+          assert.ok(Number.isSafeInteger(entry.chromium_main_branch_position));
+          assert.ok(entry.chromium_main_branch_position > 0);
+        }
+        for (const [index, version, revision] of [[109, '50.0.2661.0', 378085], [67, '92.0.4506.0', 882387]]) {
+          assert.equal(listing.available[index].version, version);
+          assert.equal(listing.available[index].chromium_main_branch_position, revision);
+        }
+      } else {
+        assert.deepEqual(listing, { available: [], installed: {} });
+      }
       console.log(`Verified installed chvm@${expectedVersion} in ${label}`);
     }
   }

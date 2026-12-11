@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { npmArgs, verifySource, verifyNpmReceipt, npmFailureCode, npmFailureCategory, readPublishRequest } from './beta-publish.mjs';
+import { npmArgs, verifySource, verifyNpmReceipt, reconciliationReceipt, npmFailureCode, npmFailureCategory, readPublishRequest } from './beta-publish.mjs';
 const tag = 'pr-290-g' + 'a'.repeat(40);
 test('direct publish uses only an explicit exact preview tag and never runs scripts', () => {
   const args = npmArgs('/tool/npm-cli.js', '/scratch/sealed.tgz', tag, '/config', '/global', false);
@@ -32,6 +32,22 @@ test('accepts only the reviewed successful artifact run and refuses ambiguous ev
   assert.throws(() => verifySource(request, run, jobs.slice(1), [descriptor]));
   assert.throws(() => verifySource(request, run, jobs, [{ ...descriptor, name: 'sealed-pr-preview-candidate' }]));
   assert.throws(() => verifySource(request, run, jobs, [descriptor, descriptor]));
+  const host = { pr: '316', head: '036f2d1bc87d8b1a8b9ff6ec51eef277e2f9367c', source: '48869522232', repoId };
+  const push = { ...run, id: Number(host.source), event: 'push',
+    head_sha: '5193cab38cc770c5fd88349c6ac352fbf892b8e0',
+    display_title: 'chore: prepare artifact for npm beta #316 ' + host.head + '\n\nRead-only package verification.' };
+  const hostJobs = jobs.map(job => job.name === 'Consume exact package on macos-15'
+    ? { ...job, name: 'Consume exact package on macos-latest' } : job);
+  assert.throws(() => verifySource(host, push, jobs, [descriptor]));
+  assert.equal(verifySource(host, push, hostJobs, [descriptor]), '4567');
+  assert.throws(() => verifySource(host, { ...push, head_sha: run.head_sha }, hostJobs, [descriptor]));
+  assert.throws(() => verifySource(host, { ...push, event: 'workflow_dispatch' }, hostJobs, [descriptor]));
+  assert.throws(() => verifySource(host, { ...push, display_title: 'wrong title\n' + push.display_title }, hostJobs, [descriptor]));
+  assert.throws(() => verifySource({ ...host, head }, push, hostJobs, [descriptor]));
+  assert.throws(() => verifySource({ ...host, source }, { ...push, id: Number(source) }, hostJobs, [descriptor]));
+  assert.throws(() => verifySource(host, { ...push, conclusion: 'failure' }, hostJobs, [descriptor]));
+  assert.throws(() => verifySource(host, push, hostJobs.map(job => job.name === 'Protected npm staging'
+    ? { ...job, conclusion: 'success' } : job), [descriptor]));
 });
 
 test('accepts the pinned npm JSON envelope and rejects another archive', () => {
@@ -72,4 +88,21 @@ test('classifies the signing service failure without exposing the response body'
   assert.equal(npmFailureCode('', raw), code);
   assert.equal(npmFailureCode(JSON.stringify({ error: { code, detail: 'not logged' } })), code);
   assert.equal(npmFailureCategory('', raw), 'provenance/signing');
+});
+
+test('records only bounded reconciliation identifiers and the pre-publish stable tag', () => {
+  const id = { pr: '316', head: 'a'.repeat(40), main: 'b'.repeat(40), run: '2222', token: 'never-recorded' };
+  const integrity = 'sha512-' + 'Q'.repeat(86) + '==';
+  const result = reconciliationReceipt(id, integrity, '1.16.3', '3333');
+  assert.deepEqual(result, {
+    state: 'accepted-public-verification-pending', pr: id.pr, head: id.head,
+    sourceCommit: id.main, sourceRun: '2222', artifact: '3333',
+    version: '1.12.1-beta.pr316.g' + id.head, tag: 'pr-316-g' + id.head,
+    integrity, stableLatestBeforePublish: '1.16.3',
+  });
+  for (const values of [[id, 'invalid', '1.16.3', '3333'],
+    [id, integrity, '1.16.3\nunexpected', '3333'],
+    [id, integrity, '1.16.3', '3333\nunexpected']]) {
+    assert.throws(() => reconciliationReceipt(...values));
+  }
 });
