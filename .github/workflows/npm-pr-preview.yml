@@ -213,6 +213,9 @@ jobs:
           SEALED: ${{ runner.temp }}/pr-sealed
         run: |
           set -euo pipefail
+          if [[ "$RUNNER_OS" == "macOS" && "$GITHUB_EVENT_NAME" == "push" ]]; then
+            node -e 'require("node:assert/strict").equal(process.arch, "arm64", "Preview requires an Apple Silicon Mac runner")'
+          fi
           node scripts/npm-preview/preview.mjs inspect "$SEALED"
           version="$(node -p "require(process.argv[1]).version" "$SEALED/preview.json")"
           npm run test:pack -- "$SEALED/preview.tgz" "$version" "$PREVIEW_INTEGRITY"
