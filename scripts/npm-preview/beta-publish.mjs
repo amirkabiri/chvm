@@ -11,6 +11,13 @@ const repo = 'amirkabiri/chvm';
 const registry = 'https://registry.npmjs.org';
 const sourceWorkflow = 447734246;
 const trustedSourceCommit = '5817e33f4488d960cdce053eaee6e597b6d5f48b';
+// Only this reviewed read-only owner push is eligible for the host preview.
+const reviewedHostArtifact = Object.freeze({
+  pr: '316',
+  head: '036f2d1bc87d8b1a8b9ff6ec51eef277e2f9367c',
+  run: '48858913705',
+  commit: '7884bd1f3d690414b627881d7de2cfb7bf38229f',
+});
 const requiredJobs = [
   'Verify the reviewed exact PR head',
   'Build the reviewed PR in an unprivileged job',
@@ -61,12 +68,19 @@ export function readPublishRequest(event, env, commit, request) {
 export function verifySource(request, run, jobs, artifacts) {
   assert.equal(String(run.id), request.source);
   assert.equal(run.workflow_id, sourceWorkflow);
-  assert.equal(run.event, 'workflow_dispatch');
   assert.equal(run.head_branch, 'main');
-  assert.equal(run.head_sha, trustedSourceCommit, 'Source workflow revision is not yet admitted');
   assert.equal(String(run.repository?.id), request.repoId);
   assert.equal(run.path, '.github/workflows/npm-pr-preview.yml');
-  assert.equal(run.display_title, `npm PR preview #${request.pr} ${request.head} artifact`);
+  if (run.event === 'push') {
+    const { pr, head, run: source, commit } = reviewedHostArtifact;
+    assert.deepEqual([request.pr, request.head, request.source, run.head_sha],
+      [pr, head, source, commit], 'Owner-push source is not the reviewed host beta run');
+    assert.equal(run.display_title?.split('\n')[0], `chore: prepare artifact for npm beta #${pr} ${head}`);
+  } else {
+    assert.equal(run.event, 'workflow_dispatch');
+    assert.equal(run.head_sha, trustedSourceCommit, 'Source workflow revision is not yet admitted');
+    assert.equal(run.display_title, `npm PR preview #${request.pr} ${request.head} artifact`);
+  }
   assert.equal(run.status, 'completed');
   assert.equal(run.conclusion, 'success');
   assert.equal(run.run_attempt, 1);

@@ -32,6 +32,19 @@ test('accepts only the reviewed successful artifact run and refuses ambiguous ev
   assert.throws(() => verifySource(request, run, jobs.slice(1), [descriptor]));
   assert.throws(() => verifySource(request, run, jobs, [{ ...descriptor, name: 'sealed-pr-preview-candidate' }]));
   assert.throws(() => verifySource(request, run, jobs, [descriptor, descriptor]));
+  const host = { pr: '316', head: '036f2d1bc87d8b1a8b9ff6ec51eef277e2f9367c', source: '48858913705', repoId };
+  const push = { ...run, id: Number(host.source), event: 'push',
+    head_sha: '7884bd1f3d690414b627881d7de2cfb7bf38229f',
+    display_title: 'chore: prepare artifact for npm beta #316 ' + host.head + '\n\nRead-only package verification.' };
+  assert.equal(verifySource(host, push, jobs, [descriptor]), '4567');
+  assert.throws(() => verifySource(host, { ...push, head_sha: run.head_sha }, jobs, [descriptor]));
+  assert.throws(() => verifySource(host, { ...push, event: 'workflow_dispatch' }, jobs, [descriptor]));
+  assert.throws(() => verifySource(host, { ...push, display_title: 'wrong title\n' + push.display_title }, jobs, [descriptor]));
+  assert.throws(() => verifySource({ ...host, head }, push, jobs, [descriptor]));
+  assert.throws(() => verifySource({ ...host, source }, { ...push, id: Number(source) }, jobs, [descriptor]));
+  assert.throws(() => verifySource(host, { ...push, conclusion: 'failure' }, jobs, [descriptor]));
+  assert.throws(() => verifySource(host, push, jobs.map(job => job.name === 'Protected npm staging'
+    ? { ...job, conclusion: 'success' } : job), [descriptor]));
 });
 
 test('accepts the pinned npm JSON envelope and rejects another archive', () => {
