@@ -85,24 +85,127 @@ for before, after in changes:
 (root / "profile.c").write_text(source)
 PY
 xcrun clang -std=c17 -Os -Wall -Wextra -Werror -I src/native/macos "$root/profile.c" -o "$root/profile"
-mkdir -m 700 "$root/profile-home"
-for i in {1..48}; do
-  printf '1\tupdate\tok\t100\n' | "$root/profile" write-v1 "$root/profile-home" 2>> "$root/profile-times"
+cat > "$root/control.c" <<'C'
+#include <unistd.h>
+#include "diagnostic-record.h"
+
+int main(void) {
+  char record[CHVM_MAX_WIRE_RECORD + 1];
+  size_t used = 0;
+  while (used < sizeof(record)) {
+    ssize_t n = read(STDIN_FILENO, record + used, sizeof(record) - used);
+    if (n < 0) return 2;
+    if (n == 0) break;
+    used += (size_t)n;
+  }
+  return chvm_valid_wire_record(record, used) ? 0 : 2;
+}
+C
+xcrun clang -std=c17 -Os -Wall -Wextra -Werror -I src/native/macos "$root/control.c" -o "$root/control"
+for fixture in profile control; do
+  /usr/bin/codesign --force --sign - "$root/$fixture"
+  /usr/bin/codesign --verify --strict "$root/$fixture"
 done
-python3 - "$root/profile-times" <<'PY'
-import csv
+
+python3 - "$root" <<'PY'
 import json
 import math
+from pathlib import Path
+import statistics
+import subprocess
 import sys
+import time
 
-with open(sys.argv[1], newline="") as data:
-    rows = [tuple(map(float, row)) for row in csv.reader(data)]
-assert len(rows) == 48 and all(len(row) == 4 for row in rows)
-assert all(math.isfinite(n) and n >= 0 for row in rows for n in row)
+root = Path(sys.argv[1])
+record = b"1\tupdate\tok\t100\n"
+count = 36
+cases = ("fresh", "oneRow", "fullRing")
 names = ("admissionAndLock", "selectionAndStage", "flush", "revalidationAndRename")
-print(json.dumps({
-    "fullRingSamples": 32,
-    "profileStageP95Ms": {name: round(sorted(column)[30], 3)
-                         for name, column in zip(names, zip(*rows[16:]))},
-}))
+samples = {case: [] for case in cases}
+
+
+def run(binary, home):
+    start = time.perf_counter_ns()
+    result = subprocess.run(
+        [root / binary, "write-v1", home],
+        input=record, capture_output=True, timeout=2, check=False,
+    )
+    elapsed_ms = (time.perf_counter_ns() - start) / 1_000_000
+    assert result.stdout == b""
+    return elapsed_ms, result
+
+
+def new_home(name):
+    home = root / name
+    home.mkdir(mode=0o700)
+    return home
+
+
+def seed(home, count):
+    for _ in range(count):
+        _, result = run("helper", home)
+        assert result.returncode == 0 and result.stderr == b""
+
+
+full = new_home("full")
+seed(full, 16)
+for index in range(count):
+    homes = {
+        "fresh": new_home(f"fresh-{index}"),
+        "oneRow": new_home(f"one-{index}"),
+        "fullRing": full,
+    }
+    seed(homes["oneRow"], 1)
+    for offset in range(len(cases)):
+        case = cases[(index + offset) % len(cases)]
+        home = homes[case]
+        order = ("control", "profile") if (index + offset) % 2 == 0 else ("profile", "control")
+        pair = {binary: run(binary, home) for binary in order}
+        control_ms, control = pair["control"]
+        profile_ms, profile = pair["profile"]
+        assert control.returncode == 0 and control.stderr == b""
+        if profile.returncode != 0:
+            assert profile.stderr == b""
+            samples[case].append((control_ms, profile_ms, None))
+            continue
+        values = tuple(map(float, profile.stderr.decode("ascii").strip().split(",")))
+        assert len(values) == len(names) and all(math.isfinite(n) and n >= 0 for n in values)
+        samples[case].append((control_ms, profile_ms, values))
+
+    if index % 12 == 11:
+        # Read through the uninstrumented helper to check that the synthetic
+        # full ring remains valid; this isn't a timed write measurement.
+        result = subprocess.run(
+            [root / "helper", "read-v1", full],
+            capture_output=True, timeout=2, check=False,
+        )
+        assert result.returncode == 0 and result.stderr == b""
+        assert result.stdout == record * 16
+
+
+def summarize(values):
+    ordered = sorted(values)
+    return {
+        "p50": round(statistics.median(ordered), 3),
+        "p95": round(ordered[math.ceil(len(ordered) * 0.95) - 1], 3),
+    }
+
+
+for case in cases:
+    rows = samples[case]
+    assert len(rows) == count
+    completed = [row for row in rows if row[2] is not None]
+    assert completed
+    print(json.dumps({
+        "case": case,
+        "attempts": len(rows),
+        "completed": len(completed),
+        "inertProcessAndPipeMs": summarize([row[0] for row in rows]),
+        "wholeSuccessfulWriteMs": summarize([row[1] for row in completed]),
+        "perPairDeltaMs": summarize([row[1] - row[0] for row in completed]),
+        "writePhaseMs": {
+            name: summarize([row[2][index] for row in completed])
+            for index, name in enumerate(names)
+        },
+    }))
 PY
