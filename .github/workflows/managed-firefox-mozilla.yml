@@ -26,7 +26,7 @@ jobs:
       github.repository == 'amirkabiri/chvm' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
-    name: Managed Firefox ${{ matrix.version }} via the packed CLI (Ubuntu 22.04 x64)
+    name: Managed Firefox ${{ matrix.version }} via the packed CLI (Ubuntu 24.04 x64)
     strategy:
       fail-fast: false
       matrix:
@@ -44,7 +44,7 @@ jobs:
       FX_VERSION: ${{ matrix.version }}
       FX_BUILD_ID: ${{ matrix['build-id'] }}
       FX_SHA256: ${{ matrix.sha256 }}
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -61,8 +61,12 @@ jobs:
       - run: pnpm build
       - name: Install runtime and test dependencies
         run: |
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" -ne 0
+          . /etc/os-release
+          printf 'Stock runner: %s; image: %s; kernel: %s\n' "$PRETTY_NAME" "${ImageVersion:-unknown}" "$(uname -r)"
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libgtk-3-0 libdbus-glib-1-2 libasound2 python3-pil xz-utils
+          sudo apt-get install --yes --no-install-recommends libgtk-3-0t64 libdbus-glib-1-2 libasound2t64 python3-pil xz-utils
       - name: Pack, install, and locate the verified Mozilla build
         shell: bash
         run: |
