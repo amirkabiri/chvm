@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { npmArgs, verifySource, verifyNpmReceipt, npmFailureCode, readPublishRequest } from './beta-publish.mjs';
+import { npmArgs, verifySource, verifyNpmReceipt, npmFailureCode, npmFailureCategory, readPublishRequest } from './beta-publish.mjs';
 const tag = 'pr-290-g' + 'a'.repeat(40);
 test('direct publish uses only an explicit exact preview tag and never runs scripts', () => {
   const args = npmArgs('/tool/npm-cli.js', '/scratch/sealed.tgz', tag, '/config', '/global', false);
@@ -44,6 +44,8 @@ test('accepts the pinned npm JSON envelope and rejects another archive', () => {
 test('prints only a safe npm error code, not credential text', () => {
   assert.equal(npmFailureCode(JSON.stringify({ error: {code:'ENEEDAUTH', detail:'sensitive text'} })), 'ENEEDAUTH');
   assert.equal(npmFailureCode(JSON.stringify({ error: {code:'ENOENT\n'} })), 'UNKNOWN');
+  assert.equal(npmFailureCode('unexpected stdout', 'npm error code E403\n' + 'sensitive test fixture'), 'E403');
+  assert.equal(npmFailureCategory('', 'npm error provenance denied sensitive test fixture'), 'provenance/signing');
   assert.equal(npmFailureCode('unexpected stderr'), 'UNKNOWN');
 });
 
@@ -59,4 +61,6 @@ test('requires an owner push that changes only the reviewed request manifest', (
   assert.throws(()=>readPublishRequest(event,env,{...commit,files:[...commit.files,{filename:'src/cli.ts'}]},request));
   assert.throws(()=>readPublishRequest(event,env,{...commit,parents:[]},request));
   assert.throws(()=>readPublishRequest(event,env,commit,{...request,tag:'latest'}));
+  assert.equal(readPublishRequest(event,env,commit,{...request,attempt:'2'}).attempt,'2');
+  assert.throws(()=>readPublishRequest(event,env,commit,{...request,attempt:'2\n'}));
 });

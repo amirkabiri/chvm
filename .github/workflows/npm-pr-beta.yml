@@ -107,8 +107,8 @@ jobs:
           merge-multiple: true
       - name: Install the pinned npm CLI
         run: |
-          npm install --global npm@11.21.3 --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund
-          test "$(npm --version)" = '11.21.3'
+          npm install --global npm@11.6.2 --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund
+          test "$(npm --version)" = '11.6.2'
           echo "BETA_NPM_CLI=$(readlink -f "$(command -v npm)")" >> "$GITHUB_ENV"
       - run: node scripts/npm-preview/beta-publish.mjs rehearse "$RUNNER_TEMP/beta-sealed"
         env:
@@ -145,8 +145,8 @@ jobs:
           merge-multiple: true
       - name: Install the pinned npm CLI
         run: |
-          npm install --global npm@11.21.3 --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund
-          test "$(npm --version)" = '11.21.3'
+          npm install --global npm@11.6.2 --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund
+          test "$(npm --version)" = '11.6.2'
           echo "BETA_NPM_CLI=$(readlink -f "$(command -v npm)")" >> "$GITHUB_ENV"
       - run: node scripts/npm-preview/beta-publish.mjs publish "$RUNNER_TEMP/beta-sealed"
         env:
