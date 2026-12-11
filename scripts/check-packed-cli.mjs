@@ -120,14 +120,8 @@ try {
         for (const [index, entry] of listing.available.entries()) {
           assert.deepEqual(Object.keys(entry).sort(),
             ['appleSiliconPreview', 'channel', 'chromium_main_branch_position', 'version']);
-          assert.match(entry.version, new RegExp('^' + (159 - index) + '(?:\\.\\d+){3}
-      console.log(`Verified installed chvm@${expectedVersion} in ${label}`);
-    }
-  }
-} finally {
-  rmSync(scratch, { recursive: true, force: true });
-}
-));
+          assert.match(entry.version, /^\d+(?:\.\d+){3}$/);
+          assert.equal(Number(entry.version.split('.')[0]), 159 - index);
           assert.equal(entry.appleSiliconPreview, true);
           assert.equal(entry.channel, 'Preview');
           assert.ok(Number.isSafeInteger(entry.chromium_main_branch_position));
