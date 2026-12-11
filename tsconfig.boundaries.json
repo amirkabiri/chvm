@@ -6,10 +6,13 @@
     "exactOptionalPropertyTypes": true
   },
   "include": [
+    "src/lib/browser-startup-observation.ts",
     "src/lib/cached-chromium-catalog.ts",
     "src/lib/chromium-catalog-target.ts",
     "src/lib/chromium-locator-registry.ts",
     "src/lib/chromium-selector.ts",
+    "src/lib/command-diagnostics-mounts.ts",
+    "src/lib/command-diagnostics.ts",
     "src/lib/crc32c.ts",
     "src/lib/firefox-tar-inventory.ts",
     "src/lib/historical-host.ts",

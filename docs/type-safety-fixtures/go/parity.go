@@ -41,6 +41,9 @@ func verify(raw []byte) (kind, detail string) {
 		return "invalid-registry", "malformed-json"
 	}
 	row := entries["108.0.5306.0"]
+	if row == nil {
+		return "invalid-registry", "missing-record"
+	}
 	for k := range row {
 		if k != "revision" && asciiFold(k) == "revision" {
 			return "invalid-registry", "required-field-spelling"

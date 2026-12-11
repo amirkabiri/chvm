@@ -8,6 +8,12 @@ The command recognizes npm, pnpm and Yarn Classic global installs, and eligible 
 
 Older pnpm versions can reject global upgrades if their virtual store is reached through a symlinked directory. If pnpm reports a global virtual-store mismatch, resolve it with pnpm before retrying. chvm does not rewrite or relocate the pnpm store.
 
+### Optional release notice
+
+In an interactive terminal, bare `chvm`, `chvm install`, and `chvm update` can check npm’s public `chvm` latest tag in the background, at most once every 10 minutes per chvm home. Only bare `chvm` can show a cached newer version on stderr, once per release and for up to 24 hours after the check. It never upgrades automatically or waits for the registry. The lookup uses the normal proxy and TLS settings and sends no CLI arguments or installed version.
+
+Set `CHVM_DISABLE_UPDATE_CHECK=1` to disable the check and notice. CI, redirected streams, `install --quiet`, help/version, `which`, `detect`, listings, and `upgrade` do not use this background check.
+
 ## Install one desktop Chromium snapshot
 
 The package requires Node.js 20 or newer. For a new setup, use a [maintained Node.js LTS release](https://nodejs.org/en/about/previous-releases). The commands work in a terminal on Apple Silicon macOS or Windows x64, including PowerShell.
@@ -15,9 +21,9 @@ The package requires Node.js 20 or newer. For a new setup, use a [maintained Nod
 On Apple Silicon, run `node -p process.arch` in the same terminal. It should print `arm64`. If it prints `x64` or chvm reports `Unsupported platform: darwin x64`, select a native Apple Silicon Node.js build in that terminal and retry. [Native and translated Node were checked separately](https://github.com/amirkabiri/chvm/pull/154).
 
 ```text
-npx --yes chvm@1.11.6 update
-npx --yes chvm@1.11.6 install 1465706
-npx --yes chvm@1.11.6 which 1465706
+npx --yes chvm@1.16.1 update
+npx --yes chvm@1.16.1 install 1465706
+npx --yes chvm@1.16.1 which 1465706
 ```
 
 Revision `1465706` is labeled `138.0.7204.185` in the catalog. The binary reports Chromium `138.0.7204.0`. [The published quickstart check](https://github.com/amirkabiri/chvm/actions/workflows/published-desktop-quickstart.yml) verifies the pinned npm package, runs these commands on both hosts with Node.js 20.20.2, and renders a loopback page headlessly. A [separate native GUI smoke](https://github.com/amirkabiri/chvm/actions/runs/47525217723) verified `chvm open` for this revision on both platforms. Use chvm 1.5.2 or newer for the tested launcher.
@@ -125,10 +131,26 @@ chvm which 153.9.0esr --provider firefox-mozilla
 | `chvm which <version> [--json]`        | Print the executable path of an exact installed build |
 | `chvm open <version> [--disable-cors]` | Open a version (auto-installs if needed)                       |
 | `chvm uninstall <version> [--force]`   | Remove a managed Chromium snapshot and its chvm profile |
+| `chvm feedback`                        | Preview and optionally send feedback to the chvm maintainer |
+
+### Send feedback and choose what to include
+
+Run `chvm feedback` in an interactive terminal. Enter one line about what happened. Leave out secrets, personal details, and private URLs or paths.
+
+- If recent command history is available, chvm shows the exact excerpt. Type `include` to attach it or press Enter to leave it out.
+- Check **Text to send**. Type `send` to submit to Sentry for the chvm maintainer, or press Enter to cancel. Nothing is submitted without that confirmation.
+
+Since 1.16.0, chvm can keep up to 16 local command results on verified Linux ext4 or tmpfs paths. The attachment only uses results from the last 24 hours and contains command names, rounded times, and generic outcomes for `update`, `open`, `install`, `uninstall`, and `upgrade`. It does not contain command arguments, browser output, URLs, paths, or environment variables. A successful `open` row only means the CLI handed off the launch. macOS, Windows, and Linux paths that fail the storage checks use text-only feedback.
+
+Automatic error reporting is separate and off by default. Set `CHVM_ERROR_REPORTING=1` to opt in. If an HTTPS proxy is selected for Sentry, chvm does not submit feedback or automatic error reports through it.
 
 ### Find an exact Chromium snapshot
 
 `chvm ls` shows the full catalog label and snapshot revision. `* installed` means the recorded revision matches the catalog; if they differ, the table shows the recorded revision separately. Use `chvm which <revision>` to locate an installed executable. If more than one receipt matches, use the exact four-part label.
+
+### `HTTP request failed` on Node.js 26
+
+If `chvm update` fails and `chvm --version` is older than 1.12.2, update chvm with the same package manager you used to install it. Then retry `chvm update --force`. Version 1.12.2 fixed a Node.js 26 HTTP compatibility problem. If the error persists on a newer release, check the proxy settings below.
 
 ### Damaged snapshot catalog
 

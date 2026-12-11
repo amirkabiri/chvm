@@ -28,7 +28,7 @@ function checked(raw) {
   return { kind: 'exact', revision: row.revision };
 }
 for (const f of fixtures) {
-  const unchecked = JSON.parse(f.registry)[label].revision ?? null;
+  const unchecked = JSON.parse(f.registry)?.[label]?.revision ?? null;
   const result = checked(f.registry);
   console.log(f.id, 'native=', unchecked, 'checked=', JSON.stringify(result));
   assert.deepEqual(result, f.want);

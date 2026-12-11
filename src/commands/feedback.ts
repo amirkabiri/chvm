@@ -1,11 +1,20 @@
 import { createInterface } from 'node:readline';
 import type { Command } from 'commander';
 import { sendFeedback, sentryProxySelected } from '../lib/sentry-telemetry.js';
+import { diagnosticExcerpt, readRecentCommandDiagnostics, type CommandDiagnostic } from '../lib/command-diagnostics.js';
+import { getChvmHome } from '../lib/storage.js';
+
+// Leave headroom under Sentry's default 4096 feedback-message limit, regardless
+// of whether the receiving server counts characters or encoded bytes.
+const messageLimitBytes = 3800;
+const excerptLimitBytes = 900;
+const separator = '\n\n';
 
 interface FeedbackIO {
   interactive: boolean;
   proxySelected?: boolean;
   ask: (prompt: string) => Promise<string | undefined>;
+  recent?: () => CommandDiagnostic[];
   write: (line: string) => void;
   send: (message: string) => Promise<boolean>;
 }
@@ -26,17 +35,39 @@ export async function collectFeedback(io: FeedbackIO): Promise<boolean> {
     return true;
   }
   const input = answer.trim();
-  if (!input || input.length > 2000 || /[\p{C}\p{Zl}\p{Zp}]/u.test(input)) {
-    io.write('Use 1–2,000 plain-text characters on one line. Nothing was sent.');
+  if (!input || input.length > 2000 || Buffer.byteLength(input, 'utf8') > messageLimitBytes || /[\p{C}\p{Zl}\p{Zp}]/u.test(input)) {
+    io.write('Use 1–2,000 plain-text characters (at most 3,800 UTF-8 bytes) on one line. Nothing was sent.');
     return false;
   }
-  io.write('Text to send: ' + input);
+  let message = input;
+  const budget = Math.min(excerptLimitBytes,
+    messageLimitBytes - Buffer.byteLength(input, 'utf8') - Buffer.byteLength(separator, 'utf8'));
+  let excerpt = '';
+  if (budget > 0 && io.recent) {
+    try {
+      excerpt = diagnosticExcerpt(io.recent(), budget);
+    } catch {
+      // Diagnostic history may be absent or inaccessible. Keep text-only feedback.
+    }
+  }
+  if (excerpt) {
+    io.write('Optional local diagnostics to include:\n' + excerpt);
+    const choice = await io.ask('Type include to add these lines, or press Enter to leave them out: ');
+    if (choice === undefined) {
+      io.write('Feedback canceled. Nothing was sent.');
+      return true;
+    }
+    if (choice === 'include') message += separator + excerpt;
+  } else {
+    io.write('No command history will be attached. Only your feedback text will be sent.');
+  }
+  io.write('Text to send: ' + message);
   const confirmation = await io.ask('Type send to submit it, or press Enter to cancel: ');
   if (confirmation !== 'send') {
     io.write('Feedback canceled. Nothing was sent.');
     return true;
   }
-  if (!(await io.send(input))) {
+  if (!(await io.send(message))) {
     io.write('Could not confirm submission to Sentry. Feedback may not have been received.');
     return false;
   }
@@ -59,6 +90,7 @@ export function registerFeedbackCommand(program: Command): void {
         const ok = await collectFeedback({
           interactive,
           proxySelected: sentryProxySelected(),
+          recent: () => readRecentCommandDiagnostics(getChvmHome()),
           write: line => process.stdout.write(line + '\n'),
           send: sendFeedback,
           ask: prompt => new Promise(resolve => {

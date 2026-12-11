@@ -1,0 +1,56 @@
+name: Strict registry parser research
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/research-registry-parser-parity.yml'
+      - 'docs/type-safety-fixtures/registry-parser-parity.json'
+      - 'docs/type-safety-fixtures/node/**'
+      - 'docs/type-safety-fixtures/go/**'
+      - 'docs/type-safety-fixtures/rust/**'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: docs/type-safety-fixtures
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.20.2'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Node raw registry control
+        run: |
+          cd node
+          node --version
+          npm ci --ignore-scripts --no-audit --no-fund
+          node parity.mjs
+      - name: Go raw registry control
+        env:
+          GOTELEMETRY: 'off'
+          GOTOOLCHAIN: local
+          GOPROXY: 'off'
+        run: |
+          cd go
+          go version
+          go run parity.go
+      - name: Rust raw registry control
+        run: |
+          cd rust
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 --version
+          cargo +1.100.1 fetch --locked
+          cargo +1.100.1 run --offline --locked

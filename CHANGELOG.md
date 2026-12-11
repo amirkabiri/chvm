@@ -1,3 +1,40 @@
+## [1.16.2](https://github.com/amirkabiri/chvm/compare/v1.16.1...v1.16.2) (2026-12-10)
+
+### 🐛 Bug Fixes
+
+* make text-only feedback explicit ([#281](https://github.com/amirkabiri/chvm/issues/281)) ([2d3ba13](https://github.com/amirkabiri/chvm/commit/2d3ba13c100d73cbdc0a782de333caf1276287db))
+
+### 📚 Documentation
+
+* move the desktop quickstart past the Node 26 download fix ([#263](https://github.com/amirkabiri/chvm/issues/263)) ([32277e3](https://github.com/amirkabiri/chvm/commit/32277e33eef591120d1252dc3b79f0b00be8ba6d))
+
+### ✅ Tests
+
+* cover missing and empty records across parser probes ([#275](https://github.com/amirkabiri/chvm/issues/275)) ([54489c9](https://github.com/amirkabiri/chvm/commit/54489c9df3b80f03d15223fca12666c47e197989))
+* isolate Windows diagnostics JSON from stock Edge ([#267](https://github.com/amirkabiri/chvm/issues/267)) ([1d7ec52](https://github.com/amirkabiri/chvm/commit/1d7ec52548177cfb99d7043c5cf585dd3a792180))
+
+## [1.16.1](https://github.com/amirkabiri/chvm/compare/v1.16.0...v1.16.1) (2026-12-10)
+
+### 📚 Documentation
+
+* explain feedback and optional diagnostic history ([#260](https://github.com/amirkabiri/chvm/issues/260)) ([a618216](https://github.com/amirkabiri/chvm/commit/a618216c9d3742b78771267bbc7683fdac9b38b5))
+
+## [1.16.0](https://github.com/amirkabiri/chvm/compare/v1.15.0...v1.16.0) (2026-12-10)
+
+### ✨ Features
+
+* attach optional private command history to feedback on Linux ([efb0b37](https://github.com/amirkabiri/chvm/commit/efb0b37bc2097c96dfdfc8e45ef3f30364fc62fe)), closes [#252](https://github.com/amirkabiri/chvm/issues/252)
+
+## [1.15.0](https://github.com/amirkabiri/chvm/compare/v1.14.0...v1.15.0) (2026-12-10)
+
+### ✨ Features
+
+* show cached chvm updates without blocking the CLI ([425e389](https://github.com/amirkabiri/chvm/commit/425e389901da80d3f79c614df21417a70585ff9b))
+
+### 👷 CI/CD
+
+* add opt-in npm previews for reviewed pull requests ([3d076e0](https://github.com/amirkabiri/chvm/commit/3d076e01384248511d5ffac27b2a10eb0c03e6bf))
+
 ## [1.14.0](https://github.com/amirkabiri/chvm/compare/v1.13.0...v1.14.0) (2026-12-10)
 
 ### ✨ Features
