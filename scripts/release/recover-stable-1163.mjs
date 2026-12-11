@@ -17,10 +17,11 @@ const sourceRun = '48783329810';
 const artifactId = '16521198767';
 const integrity = 'sha512-zeglfZTq7TST0JtKZYKNfdpLDMqo+aFwVJtTT+i9d6h1XSSmI1mUcPlXwGY0wq8cTJv6QBLQH5loexzod+A41g==';
 const manifestPath = '.github/npm-stable-1163-recovery.json';
+const finalizePath = '.github/npm-stable-1163-finalize.json';
 const hex = /^[a-f0-9]{40}$/;
 const request = { version, tagSha, sourceSha, sourceRun, artifactId, integrity };
 
-export function validateRecovery(event, env, commit, manifest, tagRef) {
+export function validateRecovery(event, env, commit, manifest, tagRef, finalize = false) {
   assert.equal(env.GITHUB_REPOSITORY, repo);
   assert.equal(env.GITHUB_REF, 'refs/heads/main');
   assert.equal(env.GITHUB_EVENT_NAME, 'push');
@@ -39,7 +40,7 @@ export function validateRecovery(event, env, commit, manifest, tagRef) {
   assert.equal(commit.sha, env.GITHUB_SHA);
   assert.deepEqual(commit.parents.map(p => p.sha), [event.before]);
   assert.equal(commit.files?.length, 1);
-  assert.equal(commit.files[0].filename, manifestPath);
+  assert.equal(commit.files[0].filename, finalize ? finalizePath : manifestPath);
   assert.equal(commit.files[0].status, 'added');
   assert.deepEqual(manifest, request);
   assert.equal(tagRef.ref, 'refs/tags/' + tag);
@@ -85,9 +86,28 @@ async function get(url, token) {
   return x.json();
 }
 
+async function verifyAndExtract(folder, bytes, env) {
+  const meta = await get(registry + '/chvm/' + version);
+  assert.equal(meta.dist.integrity, integrity);
+  assert.equal(meta.dist.tarball, registry + '/chvm/-/chvm-' + version + '.tgz');
+  const response = await fetch(meta.dist.tarball, { redirect: 'error', signal: AbortSignal.timeout(12_000) });
+  assert.equal(response.status, 200);
+  assert.ok(Buffer.from(await response.arrayBuffer()).equals(bytes), 'Public stable bytes differ');
+  const output = resolve(env.RECOVERY_OUTPUT_DIR);
+  const members = ['dist/cli.cjs','CHANGELOG.md','package.json','README.md'];
+  for (const name of members) {
+    const b = execFileSync('tar', ['-xOf', join(folder, 'release-candidate.tgz'), 'package/' + name], { maxBuffer: 4 * 1024 * 1024 });
+    const file = name.split('/').at(-1);
+    writeFileSync(join(output, file), b, { flag: 'wx' });
+  }
+  appendFileSync(env.GITHUB_OUTPUT, 'verified=true\n');
+  console.log('Public registry tarball matches the original 1.16.3 sealed bytes.');
+}
+
 async function main() {
   const env = process.env, [mode, folder] = process.argv.slice(2);
-  assert.ok(['rehearse', 'publish'].includes(mode));
+  assert.ok(['rehearse', 'publish', 'finalize'].includes(mode));
+  const finalize = mode === 'finalize';
   const event = JSON.parse(regular(env.GITHUB_EVENT_PATH, 256 * 1024));
   assert.match(env.GITHUB_SHA ?? '', hex);
   assert.ok(env.GH_TOKEN);
@@ -96,7 +116,7 @@ async function main() {
     gh('commits/' + env.GITHUB_SHA), gh('git/ref/tags/' + tag), gh('actions/runs/' + sourceRun),
     gh('actions/runs/' + sourceRun + '/artifacts?per_page=100'),
   ]);
-  validateRecovery(event, env, commit, JSON.parse(regular(manifestPath, 2048)), ref);
+  validateRecovery(event, env, commit, JSON.parse(regular(finalize ? finalizePath : manifestPath, 2048)), ref, finalize);
   assert.equal(String(run.id), sourceRun);
   assert.equal(run.head_sha, sourceSha);
   assert.equal(run.path, '.github/workflows/release.yml');
@@ -104,6 +124,12 @@ async function main() {
   const sealed = a.artifacts.filter(x => String(x.id) === artifactId && x.name === 'shadow-release-candidate' && !x.expired);
   assert.equal(sealed.length, 1);
   const bytes = checkedTar(resolve(folder));
+  if (finalize) {
+    assert.ok(!env.ACTIONS_ID_TOKEN_REQUEST_TOKEN && !env.ACTIONS_ID_TOKEN_REQUEST_URL, 'Finalization must not have npm OIDC');
+    assert.equal(registryState(await get(registry + '/chvm')), 'exact', 'Exact public stable artifact is required');
+    await verifyAndExtract(folder, bytes, env);
+    return;
+  }
   const dry = mode === 'rehearse';
   const cli = env.RECOVERY_NPM_CLI;
   assert.match(cli ?? '', /\/npm\/bin\/npm-cli\.js$/);
@@ -147,21 +173,7 @@ async function main() {
       if (state !== 'exact') await new Promise(r => setTimeout(r, 3000));
     }
     assert.equal(state, 'exact', 'Exact registry result pending; do not republish');
-    const meta = await get(registry + '/chvm/' + version);
-    assert.equal(meta.dist.integrity, integrity);
-    assert.equal(meta.dist.tarball, registry + '/chvm/-/chvm-' + version + '.tgz');
-    const response = await fetch(meta.dist.tarball, { redirect: 'error', signal: AbortSignal.timeout(12_000) });
-    assert.equal(response.status, 200);
-    assert.ok(Buffer.from(await response.arrayBuffer()).equals(bytes), 'Public stable bytes differ');
-    const output = resolve(env.RECOVERY_OUTPUT_DIR);
-    const members = ['dist/cli.cjs','CHANGELOG.md','package.json','README.md'];
-    for (const name of members) {
-      const b = execFileSync('tar', ['-xOf', tar, 'package/' + name], { maxBuffer: 4 * 1024 * 1024 });
-      const file = name.split('/').at(-1);
-      writeFileSync(join(output, file), b, { flag: 'wx' });
-    }
-    appendFileSync(env.GITHUB_OUTPUT, 'verified=true\n');
-    console.log('Public registry tarball matches the original 1.16.3 sealed bytes.');
+    await verifyAndExtract(folder, bytes, env);
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
