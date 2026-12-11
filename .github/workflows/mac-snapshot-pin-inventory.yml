@@ -1,0 +1,38 @@
+name: Mac snapshot pin inventory
+on:
+  push:
+    branches: [docs/historical-mac-offline-trial]
+    paths:
+      - '.github/workflows/mac-snapshot-pin-inventory.yml'
+      - 'scripts/inspect-pinned-mac-bundle.py'
+      - 'scripts/review-mac-archive-shard.mts'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'amirkabiri/chvm'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        shard: [intel-50-60, intel-61-71, intel-72-82, intel-83-91, native-144-151, native-152-159]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify full pinned snapshots without extracting or launching them
+        env:
+          REVIEW_SHARD: ${{ matrix.shard }}
+        run: node --import tsx scripts/review-mac-archive-shard.mts "$REVIEW_SHARD"
