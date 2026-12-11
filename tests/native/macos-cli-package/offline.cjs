@@ -30,8 +30,17 @@ child.spawnSync = function(command, ...args) {
     throw new Error('fixture forbids running the helper on an older host');
   }
   const started = process.hrtime.bigint();
-  const p = spawn.call(this, command, ...args);
+  const operation = args[0]?.[0];
+  const stall = process.env.CHVM_FIXTURE_STALL_HELPER === operation;
+  // Exercise the real spawnSync deadline and signal on a harmless process
+  // without changing the sealed helper, its signature, or production options.
+  const p = stall
+    ? spawn.call(this, '/bin/sleep', ['2'], args[1])
+    : spawn.call(this, command, ...args);
   const ms = Number(process.hrtime.bigint() - started) / 1e6;
-  fs.appendFileSync(output, JSON.stringify({ durationMs: ms, operation: args[0]?.[0], status: p.status, code: p.error?.code ?? null }) + '\n');
+  fs.appendFileSync(output, JSON.stringify({
+    durationMs: ms, operation, status: p.status, code: p.error?.code ?? null,
+    ...(stall ? { signal: p.signal, deadlineMs: args[1]?.timeout } : {}),
+  }) + '\n');
   return p;
 };

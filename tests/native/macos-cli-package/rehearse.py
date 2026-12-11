@@ -135,6 +135,36 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     print(json.dumps({"initialNativeCalls": [json.loads(line) for line in initial_timings.read_text().splitlines()]}))
     assert "fixture-private-selector" not in content and str(home) not in content
 
+    def stall_summary(path, expected_op, normal_deadline_ms):
+        samples = [json.loads(line) for line in path.read_text().splitlines()]
+        assert len(samples) == 1, "expected only one stalled helper call"
+        sample = samples[0]
+        assert sample["operation"] == expected_op
+        assert sample["status"] is None and sample["code"] == "ETIMEDOUT"
+        assert sample["signal"] == "SIGKILL"
+        assert sample["deadlineMs"] == normal_deadline_ms
+        # Verify real termination well before the fixture's two-second sleep.
+        # The loose ceiling avoids mistaking scheduled runner jitter for a regression.
+        assert normal_deadline_ms - 5 <= sample["durationMs"] < 1000
+        return sample
+
+    write_samples = root / "stalled-write"
+    write_env = {**env, "CHVM_FIXTURE_HELPER_TIMES": str(write_samples),
+                 "CHVM_FIXTURE_STALL_HELPER": "write-v1"}
+    stalled_open = run_cli(shim, ["open", "fixture-private-selector"], write_env)
+    assert (stalled_open.returncode, stalled_open.stdout, stalled_open.stderr) == (
+        failed.returncode, failed.stdout, failed.stderr)
+    assert not receipt.exists()
+
+    read_samples = root / "stalled-read"
+    read_env = {**env, "CHVM_FIXTURE_HELPER_TIMES": str(read_samples),
+                "CHVM_FIXTURE_STALL_HELPER": "read-v1"}
+    fallback = interactive(read_env, include=False, send=True, text_only=True)
+    assert fallback == "inert packaged feedback"
+    read_receipt(fallback)
+    print(json.dumps({"stalledWrite": stall_summary(write_samples, "write-v1", 45),
+                      "stalledRead": stall_summary(read_samples, "read-v1", 125)}), flush=True)
+
     baseline_dir = root / "baseline"
     baseline_dir.mkdir(mode=0o700)
     baseline = baseline_dir / "cli.cjs"
