@@ -10,7 +10,7 @@ Older pnpm versions can reject global upgrades if their virtual store is reached
 
 ### Optional release notice
 
-In an interactive terminal, bare `chvm`, `chvm install`, and `chvm update` can check npm’s public `chvm` latest tag in the background, at most once every 10 minutes per chvm home. Only bare `chvm` can show a cached newer version on stderr, once per release and for up to 24 hours after the check. It never upgrades automatically or waits for the registry. The lookup uses the normal proxy and TLS settings and sends no CLI arguments or installed version.
+In an interactive terminal, bare `chvm`, `chvm install`, and `chvm update` can check npm’s public `chvm` latest tag in the background, at most once every 10 minutes per chvm home. Each bare `chvm` invocation shows a cached newer version on stderr while your installation is behind and the check is less than 24 hours old. It never upgrades automatically or waits for the registry. The lookup uses the normal proxy and TLS settings and sends no CLI arguments or installed version.
 
 Set `CHVM_DISABLE_UPDATE_CHECK=1` to disable the check and notice. CI, redirected streams, `install --quiet`, help/version, `which`, `detect`, listings, and `upgrade` do not use this background check.
 
