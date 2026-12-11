@@ -36,7 +36,7 @@ def inspect(f, milestone, architecture):
         entries = z.infolist()
         check(1 <= len(entries) <= 4096 and all(0 <= e.file_size <= 384 * 1024**2 for e in entries)
               and sum(e.file_size for e in entries) <= 1024**3, "Archive exceeds inventory limits")
-        index, folded, links, mode0777, missing = {}, set(), {}, [], set()
+        index, folded, links, mode0777, missing, unexpected_modes = {}, set(), {}, [], set(), {}
         for entry in entries:
             check(entry.orig_filename == entry.filename, "Truncated member name")
             name = entry.filename.removesuffix("/")
@@ -50,8 +50,11 @@ def inspect(f, milestone, architecture):
                   and entry.is_dir() == (kind == stat.S_IFDIR)
                   and not mode & 0o7000, "Unsupported ZIP member type or permission")
             if kind == stat.S_IFREG:
-                check(mode & 0o777 in (0o644, 0o755, 0o777), "Unsupported regular member mode")
-                if mode & 0o777 == 0o777:
+                permissions = mode & 0o777
+                if permissions not in (0o644, 0o755, 0o777):
+                    mode_name = format(permissions, "03o")
+                    unexpected_modes.setdefault(mode_name, []).append(name)
+                if permissions == 0o777:
                     mode0777.append(name)
             if kind == stat.S_IFLNK:
                 check(0 < entry.file_size <= 128, "Oversized symbolic link")
@@ -61,6 +64,11 @@ def inspect(f, milestone, architecture):
             index[name] = (entry, kind, mode)
             for j in range(1, len(components)):
                 missing.add("/".join(components[:j]))
+        if unexpected_modes:
+            raise InventoryError("Unsupported regular member mode", [], {
+                mode: {"count": len(names), "examples": sorted(names)[:4]}
+                for mode, names in sorted(unexpected_modes.items())
+            })
         missing.difference_update(index)
         for name in sorted(missing):
             check(name.lower() not in folded, "Case-conflicting implicit parent")
@@ -125,6 +133,7 @@ if __name__ == "__main__":
             print(json.dumps(inspect(f,milestone,architecture), separators=(",", ":")))
     except InventoryError as err:
         print(json.dumps({"inventoryFailure": err.args[0],
-                          "frameworkCandidates": err.args[1] if len(err.args) > 1 else []}))
+                          "frameworkCandidates": err.args[1] if len(err.args) > 1 else [],
+                          "unexpectedModes": err.args[2] if len(err.args) > 2 else {}}))
     except (ValueError, OSError, TypeError, AttributeError, zipfile.BadZipFile) as err:
         print(json.dumps({"inventoryFailure": type(err).__name__}))

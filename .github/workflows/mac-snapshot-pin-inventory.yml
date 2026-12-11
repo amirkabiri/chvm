@@ -17,9 +17,9 @@ jobs:
     timeout-minutes: 16
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 3
       matrix:
-        shard: [ordinary-93-98, ordinary-99-104, ordinary-105-110, ordinary-111-116, ordinary-117-122, ordinary-123-128, ordinary-129-134, ordinary-135-140, ordinary-141-143]
+        shard: [diagnose-115-116, diagnose-117-122, diagnose-123-125]
     steps:
       - uses: actions/checkout@v4
         with:

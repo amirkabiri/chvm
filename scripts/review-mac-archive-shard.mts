@@ -18,6 +18,7 @@ const batches: Record<string, [number, number]> = {
   'ordinary-93-98': [93,98], 'ordinary-99-104': [99,104], 'ordinary-105-110': [105,110],
   'ordinary-111-116': [111,116], 'ordinary-117-122': [117,122], 'ordinary-123-128': [123,128],
   'ordinary-129-134': [129,134], 'ordinary-135-140': [135,140], 'ordinary-141-143': [141,143],
+  'diagnose-115-116': [115,116], 'diagnose-117-122': [117,122], 'diagnose-123-125': [123,125],
 };
 if (!Object.hasOwn(batches, shard)) throw new Error('Invalid archive review shard.');
 const [from, to] = batches[shard];
@@ -85,7 +86,15 @@ for (let milestone = from; milestone <= to; milestone++) {
         ? inventory.frameworkCandidates.filter((x: unknown) => typeof x === 'string' &&
           /^chrome-mac\/Chromium\.app\/Contents\/[ -~]{1,240}\/Chromium Framework$/.test(x)).slice(0,4)
         : [];
-      rows.push({milestone, object:pin.name, status:'unverified', stage, reason:inventory.inventoryFailure, frameworkCandidates});
+      const unexpectedModes = Object.entries(inventory.unexpectedModes ?? {}).flatMap(([mode, detail]) => {
+        if (!/^[0-7]{3}$/.test(mode) || !detail || typeof detail !== 'object' ||
+            !('count' in detail) || !Number.isSafeInteger(detail.count) ||
+            !('examples' in detail) || !Array.isArray(detail.examples)) return [];
+        return [{ mode, count: detail.count, examples: detail.examples.filter((x: unknown) =>
+          typeof x === 'string' && /^chrome-mac\/Chromium\.app\/[ -~]{1,250}$/.test(x)).slice(0,4) }];
+      }).slice(0,16);
+      rows.push({milestone, object:pin.name, status:'unverified', stage,
+        reason:inventory.inventoryFailure, frameworkCandidates, unexpectedModes});
       continue;
     }
     // A release tag can point to a .0 Chromium snapshot, not the branded release patch.
