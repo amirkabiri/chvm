@@ -40,7 +40,11 @@ for (let milestone = from; milestone <= to; milestone++) {
       prefix === 'Mac' ? 'x86_64' : 'arm64'], {timeout:90_000, maxBuffer:128 * 1024});
     const inventory = JSON.parse(stdout);
     if (typeof inventory.inventoryFailure === 'string' && /^[A-Za-z0-9 _-]{1,80}$/.test(inventory.inventoryFailure)) {
-      rows.push({milestone, object:pin.name, status:'unverified', stage, reason:inventory.inventoryFailure});
+      const frameworkCandidates = Array.isArray(inventory.frameworkCandidates)
+        ? inventory.frameworkCandidates.filter((x: unknown) => typeof x === 'string' &&
+          /^chrome-mac\/Chromium\.app\/Contents\/[ -~]{1,240}\/Chromium Framework$/.test(x)).slice(0,4)
+        : [];
+      rows.push({milestone, object:pin.name, status:'unverified', stage, reason:inventory.inventoryFailure, frameworkCandidates});
       continue;
     }
     const alreadyObserved = prefix === 'Mac' ? source.plistVersion : source.version;

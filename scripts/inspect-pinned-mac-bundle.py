@@ -85,11 +85,20 @@ def inspect(f, milestone, architecture):
         version = p.get("CFBundleShortVersionString")
         check(isinstance(version,str) and re.fullmatch(fr"{milestone}\.[0-9]+\.[0-9]+\.[0-9]+",version)
               and p.get("CFBundleExecutable") == "Chromium", "Wrong bundle version or executable")
-        # Two official layout families use the same leaf within a versioned framework.
-        candidates = [FW + f"/Versions/{version}/Chromium Framework",
-                      APP + f"/Contents/Versions/{version}/Chromium Framework.framework/Chromium Framework"]
-        available = [n for n in candidates if n in index and index[n][1] == stat.S_IFREG]
-        check(len(available) == 1, 'Unrecognized direct framework layout')
+        # Apple framework conventions permit an unversioned direct leaf or a
+        # single-letter Versions directory. Accept only an unambiguous direct
+        # regular binary within the exact Chromium framework, then check its CPU.
+        direct = [n for n, (_, kind, _) in index.items()
+                  if kind == stat.S_IFREG and n.endswith("/Chromium Framework")]
+        candidates = {FW + "/Chromium Framework",
+                      FW + f"/Versions/{version}/Chromium Framework",
+                      APP + f"/Contents/Versions/{version}/Chromium Framework.framework/Chromium Framework"}
+        versioned_alias = re.compile(re.escape(FW) + r"/Versions/[A-Z]/Chromium Framework")
+        available = [n for n in direct if n in candidates or versioned_alias.fullmatch(n)]
+        if len(available) != 1:
+            # Paths are already confined and sanitized by parts_of; expose
+            # only Chrome's own finite framework candidate names in CI.
+            raise InventoryError("Unrecognized direct framework layout", sorted(direct)[:4])
         framework = available[0]
         cpu = {"x86_64":0x01000007,"arm64":0x0100000C}[architecture]
         for name in (MAIN, framework):
@@ -114,6 +123,7 @@ if __name__ == "__main__":
         with open(sys.argv[1],"rb") as f:
             print(json.dumps(inspect(f,milestone,architecture), separators=(",", ":")))
     except InventoryError as err:
-        print(json.dumps({"inventoryFailure": str(err)}))
+        print(json.dumps({"inventoryFailure": err.args[0],
+                          "frameworkCandidates": err.args[1] if len(err.args) > 1 else []}))
     except (ValueError, OSError, TypeError, AttributeError, zipfile.BadZipFile) as err:
         print(json.dumps({"inventoryFailure": type(err).__name__}))
