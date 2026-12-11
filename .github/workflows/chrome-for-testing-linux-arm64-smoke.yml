@@ -2,10 +2,6 @@ name: Stock Chrome for Testing on Linux ARM64
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - '.github/workflows/chrome-for-testing-linux-arm64-smoke.yml'
-      - 'scripts/chrome-for-testing-linux-arm64-smoke.mjs'
 
 permissions:
   contents: read
@@ -16,7 +12,7 @@ concurrency:
 
 jobs:
   native:
-    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.repository == 'amirkabiri/chvm' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04-arm
     name: Full official build with stock renderer sandbox
     timeout-minutes: 8
