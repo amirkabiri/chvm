@@ -314,8 +314,26 @@ try {
   assert.equal(later.status, 0);
   assert.equal(later.stdout, initial.stdout);
   assert.equal(later.stderr.trim(), banner);
+  const cachePath = join(home, '.release-notice', 'state.json');
+  const legacy = { ...(await state(home)), shown: next };
+  const legacyBytes = JSON.stringify(legacy);
+  await writeFile(cachePath, legacyBytes);
+  const repeated = await terminal([], home);
+  assert.equal(repeated.status, 0);
+  assert.equal(repeated.stdout, initial.stdout);
+  assert.equal(repeated.stderr.trim(), banner);
+  assert.equal(await readFile(cachePath, 'utf8'), legacyBytes);
+  assert.equal(
+    (await terminal([], home, { CHVM_DISABLE_UPDATE_CHECK: '1' })).stderr,
+    ''
+  );
+  await writeFile(cachePath, JSON.stringify({
+    ...legacy,
+    cached: { ...legacy.cached, latest: version },
+  }));
   assert.equal((await terminal([], home)).stderr, '');
   assert.equal(originRequests.length, 1);
+  console.log('Packed bare command repeated the cached notice and stopped at the installed version.');
   console.log(
     'Packed parent exited in ' +
       elapsed +

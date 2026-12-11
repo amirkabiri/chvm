@@ -29,6 +29,7 @@ interface State {
   schema: 1;
   attempt: { started: number; ticket: string; pending: boolean };
   cached?: { latest: string; checked: number };
+  // Older installs can still use this field when sharing the same home.
   shown?: string;
 }
 
@@ -185,24 +186,21 @@ export function eligibleForReleaseNotice(
 }
 
 /** Call before reserving this invocation's attempt: never show its own result. */
-export function claimCachedReleaseNotice(
+export function readCachedReleaseNotice(
   home: string,
   current: string,
   now: number
 ): string | undefined {
   if (!isStableReleaseVersion(current) || !validTime(now)) return;
-  return locked(home, (old, write) => {
+  return locked(home, old => {
     const cache = old?.cached;
     if (
-      !old ||
       !cache ||
       now < cache.checked ||
       now - cache.checked >= maxCacheAge ||
-      (old.shown !== undefined && !newer(cache.latest, old.shown)) ||
       !newer(cache.latest, current)
     )
       return;
-    write({ ...old, shown: cache.latest });
     return cache.latest;
   });
 }

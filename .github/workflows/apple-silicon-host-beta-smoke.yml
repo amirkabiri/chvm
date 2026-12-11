@@ -1,0 +1,78 @@
+name: Apple Silicon host beta smoke
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/apple-silicon-host-beta-smoke.yml'
+      - 'src/commands/**'
+      - 'src/lib/**'
+permissions:
+  contents: read
+jobs:
+  host-beta:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      PR_NUMBER: ${{ github.event.number }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      CHVM_TELEMETRY: 'off'
+      CHVM_DISABLE_UPDATE_CHECK: '1'
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061
+        with:
+          version: '10.14.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - name: Pack and install the exact prerelease in a scratch home
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && "$PR_HEAD" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$PR_HEAD"
+          test "$(node -p 'process.platform + "/" + process.arch')" = darwin/arm64
+          version="1.12.1-beta.pr$PR_NUMBER.g$PR_HEAD"
+          pnpm install --frozen-lockfile --ignore-scripts
+          npm pkg set "version=$version"
+          pnpm run build
+          scratch="$(mktemp -d "$RUNNER_TEMP/chvm-host-beta.XXXXXX")"
+          npm pack --offline --ignore-scripts --pack-destination "$scratch"
+          cd "$scratch"
+          npm install --offline --ignore-scripts --no-save --no-package-lock "./chvm-$version.tgz"
+          export CHVM_HOME="$scratch/isolated-browser-home"
+          export CHVM_PREVIEW_PYTHON="$(command -v python3)"
+          "$CHVM_PREVIEW_PYTHON" -I -B -c 'import sys; assert sys.version_info >= (3, 11)'
+          cli=./node_modules/.bin/chvm
+          test "$("$cli" --version)" = "$version"
+          "$cli" ls --json > catalog.json
+          node --input-type=commonjs -e '
+            const assert=require("node:assert/strict"), fs=require("node:fs");
+            const a=JSON.parse(fs.readFileSync("catalog.json")).available;
+            assert.deepEqual(a.map(x=>+x.version.split(".")[0]), Array.from({length:110},(_,i)=>159-i));
+          '
+          "$cli" install 50 --quiet
+          "$cli" install 92 --quiet
+          m50="$("$cli" which 378085)"
+          m92="$("$cli" which 882387)"
+          test "$(/usr/bin/lipo -archs "$m50")" = x86_64
+          test "$(/usr/bin/lipo -archs "$m92")" = arm64
+          "$cli" ls --json > installed.json
+          node --input-type=commonjs -e '
+            const assert=require("node:assert/strict"),fs=require("node:fs");
+            const rows=JSON.parse(fs.readFileSync("installed.json")).installed;
+            assert.equal(rows["50.0.2661.0"].revision,"378085");
+            assert.equal(rows["92.0.4506.0"].revision,"882387");
+          '
+          if "$cli" open 50 --disable-cors > launch-refusal.txt 2>&1; then
+            echo "Preview unexpectedly accepted a security-off flag" >&2
+            exit 1
+          fi
+          grep -F 'Preview Chromium must retain normal browser security.' launch-refusal.txt
+          echo 'Normal ls and install passed; verified managed binaries and receipts without launching a legacy browser.'
