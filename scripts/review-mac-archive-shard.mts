@@ -10,6 +10,7 @@ import { pinMacSnapshotArchive } from '../src/lib/snapshot-archive-metadata.js';
 const exec = promisify(execFile);
 const read = async (path: string) => JSON.parse(await readFile(new URL(path, import.meta.url), 'utf8'));
 const review = fileURLToPath(new URL('./inspect-pinned-mac-bundle.py', import.meta.url));
+const stager = fileURLToPath(new URL('./stage-mac-arm-historical-archive.py', import.meta.url));
 const shard = process.argv[2] ?? '';
 const batches: Record<string, [number, number]> = {
   'intel-50-60': [50, 60], 'intel-61-71': [61, 71], 'intel-72-82': [72, 82],
@@ -103,7 +104,26 @@ for (let milestone = from; milestone <= to; milestone++) {
     if (alreadyObserved !== undefined && inventory.version !== alreadyObserved) {
       throw new Error('Bundle identity differs from the reviewed observation');
     }
-    rows.push({milestone, pin:{ name:pin.name, generation:pin.generation, size:pin.size, crc32c:pin.crc32c }, inventory});
+    const row = { milestone, pin: {
+      name: pin.name, generation: pin.generation, size: pin.size, crc32c: pin.crc32c,
+    }, inventory };
+    if (inventory.readOnlyShaderCache === true) {
+      stage = 'staging';
+      const receipt = await new Promise<string>((resolve, reject) => {
+        const child = execFile('/usr/bin/python3', ['-I', stager, '--reviewed-pin-from-stdin', archive], {
+          env: { PATH: '/usr/bin:/bin', LC_ALL: 'C', TMPDIR: home },
+          timeout: 90_000, maxBuffer: 8192,
+        }, (error, output) => error ? reject(error) : resolve(output));
+        child.stdin?.on('error', () => {}); // Child exit supplies the outcome.
+        child.stdin?.end(JSON.stringify(row));
+      });
+      const staged = JSON.parse(receipt);
+      if (staged.bundleStaged !== true || staged.browserExecuted !== false ||
+          staged.archive + '/chrome-mac.zip' !== pin.name || staged.files !== inventory.files) {
+        throw new Error('Unexpected archive staging receipt');
+      }
+    }
+    rows.push(row);
   } catch {
     // Public CI output includes no local paths or raw transport errors.
     rows.push({milestone, object, status:'unverified', stage});

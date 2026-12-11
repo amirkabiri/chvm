@@ -64,11 +64,6 @@ def inspect(f, milestone, architecture):
             index[name] = (entry, kind, mode)
             for j in range(1, len(components)):
                 missing.add("/".join(components[:j]))
-        if unexpected_modes:
-            raise InventoryError("Unsupported regular member mode", [], {
-                mode: {"count": len(names), "examples": sorted(names)[:4]}
-                for mode, names in sorted(unexpected_modes.items())
-            })
         missing.difference_update(index)
         for name in sorted(missing):
             check(name.lower() not in folded, "Case-conflicting implicit parent")
@@ -93,6 +88,13 @@ def inspect(f, milestone, architecture):
         version = p.get("CFBundleShortVersionString")
         check(isinstance(version,str) and re.fullmatch(fr"{milestone}\.[0-9]+\.[0-9]+\.[0-9]+",version)
               and p.get("CFBundleExecutable") == "Chromium", "Wrong bundle version or executable")
+        shader = layout["shader_cache_path"](version, architecture)
+        read_only_shader = shader is not None and unexpected_modes == {"444": [shader]}
+        if unexpected_modes and not read_only_shader:
+            raise InventoryError("Unsupported regular member mode", [], {
+                mode: {"count": len(names), "examples": sorted(names)[:4]}
+                for mode, names in sorted(unexpected_modes.items())
+            })
         # Apple framework conventions permit an unversioned direct leaf or a
         # single-letter Versions directory. Accept only an unambiguous direct
         # regular binary within the exact Chromium framework, then check its CPU.
@@ -121,6 +123,7 @@ def inspect(f, milestone, architecture):
           "maxMember":max(e.file_size for e in entries),"files":sum(v[1]==stat.S_IFREG for v in index.values()),
           "version":version,"architecture":architecture,"framework":framework,
           "links":links,"writableFiles":sorted(mode0777),"implicitDirectories":sorted(missing),
+          **({"readOnlyShaderCache": True} if read_only_shader else {}),
           "browserExecuted":False,
         }
 

@@ -42,6 +42,7 @@ class Archive:
     links: dict[str, str]
     archived_writable_files: frozenset[str] = frozenset()
     implicit_directories: frozenset[str] = frozenset()
+    read_only_shader_cache: bool = False
 
 ARM92 = Archive(
     "Mac_Arm/882387", "f0f2d79c2dc6ae7957ee4ffff2b4ffc3dccdcfef7e3df0cedef12755167d9ef1",
@@ -76,6 +77,12 @@ ARM108 = Archive(
 def need(condition, message):
     if not condition:
         raise ValueError(message)
+
+def shader_cache_path(version, architecture):
+    if architecture != "arm64" or not re.fullmatch(r"(11[5-9]|12[0-5])\.[0-9]+\.[0-9]+\.[0-9]+", version):
+        return None
+    return FW + f"/Versions/{version}/Resources/gpu_shader_cache.bin"
+
 
 def decode_reviewed_pin(row):
     """Read one immutable pin supplied by the package, never discover a ZIP here."""
@@ -116,8 +123,11 @@ def decode_reviewed_pin(row):
     framework = v.get("framework")
     need(bundle_path(framework) and framework.endswith("/Chromium Framework"),
          "Invalid reviewed framework path")
+    shader = v.get("readOnlyShaderCache", False)
+    need(type(shader) is bool and (not shader or shader_cache_path(version, cpu) is not None),
+         "Invalid reviewed shader cache mode")
     return Archive(name.removesuffix("/chrome-mac.zip"), digest, p["size"], v["entries"], v["expanded"],
-        v["maxMember"], v["files"], version, cpu, framework, links, frozenset(writable), frozenset(implicit))
+        v["maxMember"], v["files"], version, cpu, framework, links, frozenset(writable), frozenset(implicit), shader)
 
 
 def verify_inventory_identity(archive, index, pin):
@@ -186,6 +196,8 @@ def stage(archive, output, pin):
             need(len(entries) == pin.entries and sum(x.file_size for x in entries) == pin.expanded,
                  "Pinned archive inventory mismatch")
             index, folded, links, archived_writable = {}, set(), {}, set()
+            shader = shader_cache_path(pin.version, pin.architecture) if pin.read_only_shader_cache else None
+            saw_read_only_shader = False
             for entry in entries:
                 need(entry.orig_filename == entry.filename, "Archive member name was normalized")
                 name = entry.filename.removesuffix("/")
@@ -209,12 +221,16 @@ def stage(archive, output, pin):
                         # The historical ZIP uses 0777 for these exact files.
                         # Preserve execution bits but do not grant group/other write access.
                         mode &= ~0o022
-                    need((mode & 0o777) in (0o644, 0o755), "Unexpected regular file permissions")
+                    is_reviewed_shader = (mode & 0o777) == 0o444 and name == shader
+                    saw_read_only_shader = saw_read_only_shader or is_reviewed_shader
+                    need((mode & 0o777) in (0o644, 0o755) or is_reviewed_shader,
+                         "Unexpected regular file permissions")
                 if kind == stat.S_IFLNK:
                     need(name in pin.links and entry.file_size <= 128, "Unapproved symbolic link")
                     need(z.read(entry) == pin.links[name].encode("ascii"), "Unexpected symbolic link target")
                     links[name] = pin.links[name]
                 index[name] = (entry, kind, mode)
+            need(saw_read_only_shader == pin.read_only_shader_cache, "Unexpected shader cache mode")
             need(links == pin.links, "Missing an expected symbolic link")
             need(archived_writable == pin.archived_writable_files, "Unexpected writable-member inventory")
             need(sum(v[1] == stat.S_IFREG for v in index.values()) == pin.files,

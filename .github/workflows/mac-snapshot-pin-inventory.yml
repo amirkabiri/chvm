@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/mac-snapshot-pin-inventory.yml'
       - 'scripts/inspect-pinned-mac-bundle.py'
+      - 'scripts/stage-mac-arm-historical-archive.py'
       - 'scripts/review-mac-archive-shard.mts'
 
 permissions:
@@ -32,7 +33,7 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Verify full pinned snapshots without extracting or launching them
+      - name: Verify full pinned snapshots and stage the read-only resource cases without launch
         env:
           REVIEW_SHARD: ${{ matrix.shard }}
         run: node --import tsx scripts/review-mac-archive-shard.mts "$REVIEW_SHARD"
