@@ -165,16 +165,16 @@ export function npmFailureCode(stdout, stderr = '') {
   try {
     const value = JSON.parse(String(stdout));
     const code = value?.error?.code;
-    if (typeof code === 'string' && /^E[A-Z0-9_]{2,30}$/.test(code) && code === code.trim()) return code;
+    if (typeof code === 'string' && /^(?:E[A-Z0-9_]{2,30}|TLOG_CREATE_ENTRY_ERROR)$/.test(code) && code === code.trim()) return code;
   } catch { /* Fall back to npm's plain error code, not the message. */ }
-  return /(?:^|\n)npm (?:error|ERR!) code (E[A-Z0-9_]{2,30})(?:\r?\n|$)/.exec(String(stderr))?.[1] ?? 'UNKNOWN';
+  return /(?:^|\n)npm (?:error|ERR!) code (E[A-Z0-9_]{2,30}|TLOG_CREATE_ENTRY_ERROR)(?:\r?\n|$)/.exec(String(stderr))?.[1] ?? 'UNKNOWN';
 }
 
 export function npmFailureCategory(stdout, stderr) {
   // Only fixed output labels are allowed; npm's messages may contain auth material.
   const data = String(stdout).slice(0, 65536) + '\n' + String(stderr).slice(0, 65536);
   const tests = [
-    [/(?:sigstore|fulcio|rekor|provenance)/i, 'provenance/signing'],
+    [/(?:sigstore|fulcio|rekor|provenance|transparency log|TLOG_CREATE_ENTRY_ERROR)/i, 'provenance/signing'],
     [/(?:already|previously) published|cannot publish over/i, 'version collision'],
     [/access.*public|unscoped|private package/i, 'package visibility'],
     [/one.time password|two.factor|otp/i, '2FA policy'],
