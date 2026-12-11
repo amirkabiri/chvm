@@ -165,24 +165,40 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     print(json.dumps({"stalledWrite": stall_summary(write_samples, "write-v1", 45),
                       "stalledRead": stall_summary(read_samples, "read-v1", 125)}), flush=True)
 
-    baseline_dir = root / "baseline"
-    baseline_dir.mkdir(mode=0o700)
-    baseline = baseline_dir / "cli.cjs"
-    shutil.copyfile(cli, baseline)
+    # Use the actual npm shim for the enabled case and mirror its layout
+    # with the exact CLI bytes but no helper for the comparison. Copying
+    # cli.cjs alone and invoking Node directly does not time the npm entry point.
+    assert shim.is_symlink() and shim.resolve() == cli.resolve()
+    installed_modules = shim.parent.parent
+    shim_target = Path(os.readlink(shim))
+    assert not shim_target.is_absolute()
+    baseline_modules = root / "baseline" / "node_modules"
+    baseline_cli = baseline_modules / cli.relative_to(installed_modules)
+    baseline_cli.parent.mkdir(mode=0o700, parents=True)
+    shutil.copy2(cli, baseline_cli)
+    assert not baseline_cli.with_name("chvm-diagnostics-macos-arm64").exists()
+    baseline_shim = baseline_modules / shim.relative_to(installed_modules)
+    baseline_shim.parent.mkdir(mode=0o700)
+    baseline_shim.symlink_to(shim_target)
+    assert baseline_shim.resolve() == baseline_cli.resolve()
     timings = root / 'helper-timings'
     env['CHVM_FIXTURE_HELPER_TIMES'] = str(timings)
     enabled, disabled = [], []
+    by_order = {"helperFirst": [], "helperSecond": []}
     expected = (failed.returncode, failed.stdout, failed.stderr)
     for index in range(42):
         pair = {}
-        for path in ([cli, baseline] if index % 2 else [baseline, cli]):
+        helper_first = index % 2 != 0
+        for path in ([shim, baseline_shim] if helper_first else [baseline_shim, shim]):
             start = time.monotonic_ns()
-            result = run_cli(node, [str(path), "open", "fixture-private-selector"], env)
+            result = run_cli(path, ["open", "fixture-private-selector"], env)
             pair[path] = (time.monotonic_ns() - start) / 1_000_000
             assert (result.returncode, result.stdout, result.stderr) == expected
         if index >= 2:
-            enabled.append(pair[cli])
-            disabled.append(pair[baseline])
+            enabled.append(pair[shim])
+            disabled.append(pair[baseline_shim])
+            by_order["helperFirst" if helper_first else "helperSecond"].append(
+                pair[shim] - pair[baseline_shim])
     print("Installed npm shim verified cached update, failed open, cancel and exact feedback payload offline.")
     samples = [json.loads(line) for line in timings.read_text().splitlines()]
     assert len(samples) == 42, "missing or extra native calls"
@@ -191,9 +207,12 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     print(json.dumps({"nativeCalls": len(samples), "nativeAccepted": len(recorded),
           "directNativeP95Ms": round(p95([r["durationMs"] for r in samples[2:]]), 2)}), flush=True)
     assert len(recorded) == len(samples), "a native write did not finish within the production deadline"
-    print(json.dumps({"pairs":len(enabled), "withHelperP95Ms":round(p95(enabled),2),
-          "withoutHelperP95Ms":round(p95(disabled),2),
-          "pairedDeltaP95Ms":round(p95([a-b for a,b in zip(enabled,disabled)]),2)}))
+    assert all(len(rows) == 20 for rows in by_order.values())
+    print(json.dumps({"shimPairs": len(enabled), "withHelperP95Ms": round(p95(enabled), 2),
+          "withoutHelperP95Ms": round(p95(disabled), 2),
+          "pairedDeltaP95Ms": round(p95([a-b for a,b in zip(enabled,disabled)]), 2),
+          "pairedDeltaP95MsByOrder": {name: round(p95(rows), 2)
+                                       for name, rows in by_order.items()}}))
 
     # Profile one binary with the same argv and stdin byte count. The invalid
     # row returns before filesystem work; the valid row takes the full path.
