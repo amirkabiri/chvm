@@ -20,15 +20,15 @@ describe('experimental macOS ZIP staging through the bundled CLI', () => {
     expect(r.stdout).toContain('without launching');
   });
 
-  it.each(['50', '92', 'latest', '378086'])('refuses unpinned selector %s before I/O', value => {
+  it.each(['50', '92', 'latest', '378086', 'M49', 'M160'])('refuses unpinned selector %s before I/O', value => {
     const r = run(value, ...operands, '--offline-guest');
     expect(r.error).toBeUndefined();
     expect(r.status).toBe(1);
     expect(r.stdout).toBe('');
-    expect(r.stderr).toContain('only exact revisions 378085 (Intel M50) and 882387 (ARM64 M92)');
+    expect(r.stderr).toContain('only exact revisions or M-prefixed milestones');
   });
 
-  it.each(['378085', '882387'])('requires offline guest acknowledgement for %s', revision => {
+  it.each(['378085', '882387', 'M50', 'M115', 'M159'])('requires offline guest acknowledgement for %s', revision => {
     const r = run(revision, ...operands);
     expect(r.error).toBeUndefined();
     expect(r.status).toBe(1);
