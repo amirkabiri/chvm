@@ -1,7 +1,10 @@
 name: npm PR preview
-run-name: "npm PR preview #${{ inputs.pr }} ${{ inputs.head }} ${{ inputs.mode }}"
+run-name: "${{ github.event_name == 'push' && github.event.head_commit.message || format('npm PR preview #{0} {1} {2}', inputs.pr, inputs.head, inputs.mode) }}"
 
 on:
+  push:
+    branches: [main]
+    paths: ['.github/npm-preview-build-request.json']
   workflow_dispatch:
     inputs:
       pr:
@@ -46,6 +49,8 @@ jobs:
       head: ${{ steps.input.outputs.head }}
       version: ${{ steps.input.outputs.version }}
       tag: ${{ steps.input.outputs.tag }}
+      mode: ${{ steps.input.outputs.mode }}
+      self: ${{ steps.input.outputs.self }}
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
@@ -69,6 +74,11 @@ jobs:
   build:
     name: Build the reviewed PR in an unprivileged job
     needs: gate
+    env:
+      PREVIEW_PR: ${{ needs.gate.outputs.pr }}
+      PREVIEW_HEAD: ${{ needs.gate.outputs.head }}
+      PREVIEW_MODE: ${{ needs.gate.outputs.mode }}
+      PREVIEW_SELF_REVIEWED_HEAD: ${{ needs.gate.outputs.self }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -117,7 +127,12 @@ jobs:
 
   seal:
     name: Seal the same-run package in a trusted read-only job
-    needs: build
+    needs: [gate, build]
+    env:
+      PREVIEW_PR: ${{ needs.gate.outputs.pr }}
+      PREVIEW_HEAD: ${{ needs.gate.outputs.head }}
+      PREVIEW_MODE: ${{ needs.gate.outputs.mode }}
+      PREVIEW_SELF_REVIEWED_HEAD: ${{ needs.gate.outputs.self }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -155,7 +170,7 @@ jobs:
 
   smoke:
     name: Consume exact package on ${{ matrix.os }}
-    needs: seal
+    needs: [gate, seal]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 8
     permissions:
@@ -165,6 +180,10 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
     env:
+      PREVIEW_PR: ${{ needs.gate.outputs.pr }}
+      PREVIEW_HEAD: ${{ needs.gate.outputs.head }}
+      PREVIEW_MODE: ${{ needs.gate.outputs.mode }}
+      PREVIEW_SELF_REVIEWED_HEAD: ${{ needs.gate.outputs.self }}
       PREVIEW_INTEGRITY: ${{ needs.seal.outputs.integrity }}
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
@@ -195,13 +214,17 @@ jobs:
 
   rehearsal:
     name: Verify the npm staging handoff without npm credentials
-    needs: [seal, smoke]
+    needs: [gate, seal, smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     permissions:
       contents: read
       pull-requests: read
     env:
+      PREVIEW_PR: ${{ needs.gate.outputs.pr }}
+      PREVIEW_HEAD: ${{ needs.gate.outputs.head }}
+      PREVIEW_MODE: ${{ needs.gate.outputs.mode }}
+      PREVIEW_SELF_REVIEWED_HEAD: ${{ needs.gate.outputs.self }}
       PREVIEW_INTEGRITY: ${{ needs.seal.outputs.integrity }}
       PREVIEW_SMOKE: ${{ needs.smoke.result }}
     steps:
@@ -237,7 +260,7 @@ jobs:
     needs: [gate, seal, smoke, rehearsal]
     if: >-
       github.repository == 'amirkabiri/chvm' && github.ref == 'refs/heads/main' &&
-      inputs.mode == 'stage' && vars.CHVM_NPM_PREVIEW_STAGE == 'true'
+      github.event_name == 'workflow_dispatch' && inputs.mode == 'stage' && vars.CHVM_NPM_PREVIEW_STAGE == 'true'
     concurrency:
       group: npm-preview-stage-${{ needs.gate.outputs.pr }}-${{ needs.gate.outputs.head }}
       cancel-in-progress: false
@@ -250,6 +273,10 @@ jobs:
       pull-requests: read
       id-token: write
     env:
+      PREVIEW_PR: ${{ needs.gate.outputs.pr }}
+      PREVIEW_HEAD: ${{ needs.gate.outputs.head }}
+      PREVIEW_MODE: ${{ needs.gate.outputs.mode }}
+      PREVIEW_SELF_REVIEWED_HEAD: ${{ needs.gate.outputs.self }}
       PREVIEW_INTEGRITY: ${{ needs.seal.outputs.integrity }}
       PREVIEW_SMOKE: ${{ needs.smoke.result }}
       PREVIEW_ENABLED: ${{ vars.CHVM_NPM_PREVIEW_STAGE }}
