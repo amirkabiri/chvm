@@ -178,7 +178,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        # Keep manual staging on its existing image; artifact-only pushes use the
+        # Apple Silicon pool already used by the standard CLI checks.
+        os:
+          - ubuntu-24.04
+          - ${{ github.event_name == 'push' && 'macos-latest' || 'macos-15' }}
+          - windows-2025
     env:
       PREVIEW_PR: ${{ needs.gate.outputs.pr }}
       PREVIEW_HEAD: ${{ needs.gate.outputs.head }}
@@ -208,6 +213,9 @@ jobs:
           SEALED: ${{ runner.temp }}/pr-sealed
         run: |
           set -euo pipefail
+          if [[ "$RUNNER_OS" == "macOS" && "$GITHUB_EVENT_NAME" == "push" ]]; then
+            node -e 'require("node:assert/strict").equal(process.arch, "arm64", "Preview requires an Apple Silicon Mac runner")'
+          fi
           node scripts/npm-preview/preview.mjs inspect "$SEALED"
           version="$(node -p "require(process.argv[1]).version" "$SEALED/preview.json")"
           npm run test:pack -- "$SEALED/preview.tgz" "$version" "$PREVIEW_INTEGRITY"
