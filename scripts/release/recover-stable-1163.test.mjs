@@ -18,6 +18,10 @@ test('only admits a sole reviewed main request bound to the existing release tag
   const manifest={version:'1.16.3', tagSha, sourceSha:'af2fc6e5b104d3dbdac909dbe70099f1553b06f8',sourceRun:'48783329810',artifactId:'16521198767',integrity:hash};
   const tag={ref:'refs/tags/v1.16.3',object:{type:'commit',sha:tagSha}};
   assert.doesNotThrow(()=>validateRecovery(event,env,commit,manifest,tag));
+  const finalize={...commit,files:[{filename:'.github/npm-stable-1163-finalize.json',status:'added'}]};
+  assert.doesNotThrow(()=>validateRecovery(event,env,finalize,manifest,tag,true));
+  assert.throws(()=>validateRecovery(event,env,finalize,manifest,tag));
+  assert.throws(()=>validateRecovery(event,env,commit,manifest,tag,true));
   assert.throws(()=>validateRecovery(event,env,commit,manifest,{...tag,object:{...tag.object,sha:after}}));
   assert.throws(()=>validateRecovery({...event,forced:true},env,commit,manifest,tag));
   assert.throws(()=>validateRecovery(event,env,{...commit,files:[...commit.files,{filename:'package.json'}]},manifest,tag));
