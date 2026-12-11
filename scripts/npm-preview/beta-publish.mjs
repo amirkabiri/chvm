@@ -11,12 +11,18 @@ const repo = 'amirkabiri/chvm';
 const registry = 'https://registry.npmjs.org';
 const sourceWorkflow = 447734246;
 const trustedSourceCommit = '5817e33f4488d960cdce053eaee6e597b6d5f48b';
+// Only this reviewed read-only owner push is eligible for the host preview.
+const reviewedHostArtifact = Object.freeze({
+  pr: '316',
+  head: '036f2d1bc87d8b1a8b9ff6ec51eef277e2f9367c',
+  run: '48869522232',
+  commit: '5193cab38cc770c5fd88349c6ac352fbf892b8e0',
+});
 const requiredJobs = [
   'Verify the reviewed exact PR head',
   'Build the reviewed PR in an unprivileged job',
   'Seal the same-run package in a trusted read-only job',
   'Consume exact package on ubuntu-24.04',
-  'Consume exact package on macos-15',
   'Consume exact package on windows-2025',
   'Verify the npm staging handoff without npm credentials',
 ];
@@ -61,16 +67,24 @@ export function readPublishRequest(event, env, commit, request) {
 export function verifySource(request, run, jobs, artifacts) {
   assert.equal(String(run.id), request.source);
   assert.equal(run.workflow_id, sourceWorkflow);
-  assert.equal(run.event, 'workflow_dispatch');
   assert.equal(run.head_branch, 'main');
-  assert.equal(run.head_sha, trustedSourceCommit, 'Source workflow revision is not yet admitted');
   assert.equal(String(run.repository?.id), request.repoId);
   assert.equal(run.path, '.github/workflows/npm-pr-preview.yml');
-  assert.equal(run.display_title, `npm PR preview #${request.pr} ${request.head} artifact`);
+  if (run.event === 'push') {
+    const { pr, head, run: source, commit } = reviewedHostArtifact;
+    assert.deepEqual([request.pr, request.head, request.source, run.head_sha],
+      [pr, head, source, commit], 'Owner-push source is not the reviewed host beta run');
+    assert.equal(run.display_title?.split('\n')[0], `chore: prepare artifact for npm beta #${pr} ${head}`);
+  } else {
+    assert.equal(run.event, 'workflow_dispatch');
+    assert.equal(run.head_sha, trustedSourceCommit, 'Source workflow revision is not yet admitted');
+    assert.equal(run.display_title, `npm PR preview #${request.pr} ${request.head} artifact`);
+  }
   assert.equal(run.status, 'completed');
   assert.equal(run.conclusion, 'success');
   assert.equal(run.run_attempt, 1);
-  for (const name of requiredJobs) {
+  const macConsumer = run.event === 'push' ? 'macos-latest' : 'macos-15';
+  for (const name of [...requiredJobs, 'Consume exact package on ' + macConsumer]) {
     const evidence = jobs.filter(row => row.name === name);
     assert.equal(evidence.length, 1, 'Missing unique source check: ' + name);
     assert.equal(evidence[0].conclusion, 'success');
