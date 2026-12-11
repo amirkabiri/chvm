@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { npmArgs, verifySource, verifyNpmReceipt, npmFailureCode, npmFailureCategory, readPublishRequest } from './beta-publish.mjs';
+import { npmArgs, verifySource, verifyNpmReceipt, reconciliationReceipt, npmFailureCode, npmFailureCategory, readPublishRequest } from './beta-publish.mjs';
 const tag = 'pr-290-g' + 'a'.repeat(40);
 test('direct publish uses only an explicit exact preview tag and never runs scripts', () => {
   const args = npmArgs('/tool/npm-cli.js', '/scratch/sealed.tgz', tag, '/config', '/global', false);
@@ -88,4 +88,21 @@ test('classifies the signing service failure without exposing the response body'
   assert.equal(npmFailureCode('', raw), code);
   assert.equal(npmFailureCode(JSON.stringify({ error: { code, detail: 'not logged' } })), code);
   assert.equal(npmFailureCategory('', raw), 'provenance/signing');
+});
+
+test('records only bounded reconciliation identifiers and the pre-publish stable tag', () => {
+  const id = { pr: '316', head: 'a'.repeat(40), main: 'b'.repeat(40), run: '2222', token: 'never-recorded' };
+  const integrity = 'sha512-' + 'Q'.repeat(86) + '==';
+  const result = reconciliationReceipt(id, integrity, '1.16.3', '3333');
+  assert.deepEqual(result, {
+    state: 'accepted-public-verification-pending', pr: id.pr, head: id.head,
+    sourceCommit: id.main, sourceRun: '2222', artifact: '3333',
+    version: '1.12.1-beta.pr316.g' + id.head, tag: 'pr-316-g' + id.head,
+    integrity, stableLatestBeforePublish: '1.16.3',
+  });
+  for (const values of [[id, 'invalid', '1.16.3', '3333'],
+    [id, integrity, '1.16.3\nunexpected', '3333'],
+    [id, integrity, '1.16.3', '3333\nunexpected']]) {
+    assert.throws(() => reconciliationReceipt(...values));
+  }
 });
