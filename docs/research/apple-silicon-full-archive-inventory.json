@@ -19,8 +19,25 @@
     {
       "milestones": "M92",
       "source": "Exact local official generation 1620872122031953; ZIP member CRC, plist and both ARM64 headers inspected; no launch."
+    },
+    {
+      "run": 48686999028,
+      "commit": "74c7792f817fafea1437090ca61f9895844a1805",
+      "milestones": "M93–114 and M126–143",
+      "notes": "Full archive inspection of 40 passing rows; 11 rejected for one read-only shader resource each."
+    },
+    {
+      "run": 48687547998,
+      "commit": "a1d08fbe7d7de16b79dc59af18b1e2b2a805933f",
+      "milestones": "M115–125",
+      "jobs": [
+        149654154370,
+        149654154913,
+        149654155363
+      ],
+      "notes": "Full archive inspection and successful extraction through the exact reviewed stager; no browser execution."
     }
   ],
   "reviewedRows": "src/lib/apple-silicon-trial-pins.json",
-  "notes": "Experimental additions only. The ordinary M93–143 manifest is unchanged. Availability and structural checks do not verify macOS startup."
+  "notes": "One reviewed Chromium snapshot per milestone M50–M159. M93–M143 reuse the exact ordinary Apple Silicon revisions; the ordinary manifest is unchanged. No browser was launched by these checks."
 }

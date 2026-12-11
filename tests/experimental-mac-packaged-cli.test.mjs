@@ -33,12 +33,12 @@ test('open does not reinterpret unsupported revisions or forward extra flags',()
 });
 
 test('the built CLI resolves representative reviewed milestones before refusing online use', () => {
-  for (const selector of ['M50', 'M58', 'M75', 'M91', 'M92', 'M144', 'M159']) {
+  for (const selector of ['M50', 'M58', 'M75', 'M91', 'M92', 'M93', 'M114', 'M115', 'M125', 'M126', 'M143', 'M144', 'M159']) {
     const p = call('research', 'open-mac', selector, ...options);
     assert.equal(p.status, 1, p.stderr);
     assert.match(p.stderr, /disconnected disposable macOS guest/);
   }
-  for (const selector of ['M49', 'M93', 'M143', 'M160', 'M50\n']) {
+  for (const selector of ['M49', 'M160', 'M50\n']) {
     const p = call('research', 'open-mac', selector, ...options);
     assert.equal(p.status, 1, p.stderr);
     assert.match(p.stderr, /only exact revisions or M-prefixed milestones/);
@@ -49,6 +49,8 @@ test('prints only reviewed build identities, without a download', () => {
   const p = call('research', 'mac-builds');
   assert.equal(p.status, 0, p.stderr);
   const output = p.stdout.trim().split('\n');
+  assert.equal(output.length, 110);
+  assert.deepEqual(output.map(line => line.split('\t')[0]), Array.from({ length: 110 }, (_, i) => `M${i + 50}`));
   assert.match(output[0], /^M50\t50\.0\.2661\.0\tMac\/378085\tx86_64$/);
   assert.match(output.at(-1), /^M159\t159\./);
   const refused = call('research', 'fetch-mac', 'M49', '--directory', '/no-output-exists');

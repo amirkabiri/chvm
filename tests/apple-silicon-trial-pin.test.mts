@@ -6,14 +6,6 @@ test('every reviewed experimental milestone has its own frozen exact pin', () =>
   const revisions = new Set<string>();
   for (let m = 50; m <= 159; m++) {
     const pin = findAppleSiliconTrialPin(`M${m}`);
-    if (m >= 93 && m <= 143) {
-      assert.equal(
-        pin,
-        undefined,
-        'existing ordinary native row must not be shadowed'
-      );
-      continue;
-    }
     assert.ok(pin, `M${m}`);
     assert.ok(Object.isFrozen(pin));
     assert.equal(pin.milestone, m);
@@ -28,7 +20,7 @@ test('every reviewed experimental milestone has its own frozen exact pin', () =>
     assert.match(row.inventory.sha256, /^[a-f0-9]{64}$/);
     assert.equal(row.inventory.browserExecuted, false);
   }
-  assert.equal(revisions.size, 59);
+  assert.equal(revisions.size, 110);
 });
 
 test('unknown or approximate selectors cannot pick a different browser', () => {

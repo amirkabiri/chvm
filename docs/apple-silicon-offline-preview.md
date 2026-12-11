@@ -1,6 +1,6 @@
 # Apple Silicon offline Chromium preview
 
-This is for compatibility testing, not everyday browsing. The package lists exact **Chromium snapshots**, not exact Google Chrome Stable releases. M50–M91 need Rosetta; M92 and later use native ARM64 builds. Finding or staging a build does not mean it can start on a particular macOS release.
+This is for compatibility testing, not everyday browsing. The preview lists one exact snapshot for each milestone from M50 through M159, corresponding to the Stable milestone at the time of this preview. These are **Chromium snapshots**, not exact Google Chrome Stable releases. M50–M91 need Rosetta; M92–M159 are native ARM64 builds. Finding or staging a build does not mean it can start on a particular macOS release.
 
 ## 1. Download an exact ZIP on the host
 
