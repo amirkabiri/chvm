@@ -44,3 +44,15 @@ test('the built CLI resolves representative reviewed milestones before refusing 
     assert.match(p.stderr, /only exact revisions or M-prefixed milestones/);
   }
 });
+
+test('prints only reviewed build identities, without a download', () => {
+  const p = call('research', 'mac-builds');
+  assert.equal(p.status, 0, p.stderr);
+  const output = p.stdout.trim().split('\n');
+  assert.match(output[0], /^M50\t50\.0\.2661\.0\tMac\/378085\tx86_64$/);
+  assert.match(output.at(-1), /^M159\t159\./);
+  const refused = call('research', 'fetch-mac', 'M49', '--directory', '/no-output-exists');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /Unknown reviewed/);
+});
+

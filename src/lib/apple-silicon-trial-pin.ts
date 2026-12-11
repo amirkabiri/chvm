@@ -1,3 +1,7 @@
+import {
+  pinMacSnapshotArchive,
+  type SnapshotArchive,
+} from './snapshot-archive-metadata.js';
 import reviewed from './apple-silicon-trial-pins.json';
 
 type ReviewedRow = (typeof reviewed)[number];
@@ -9,6 +13,9 @@ export interface AppleSiliconTrialPin {
   readonly revision: string;
   readonly architecture: TrialArchitecture;
   readonly identifier: string;
+  readonly version: string;
+  readonly sha256: string;
+  readonly archive: Readonly<SnapshotArchive>;
   readonly stagingPayload: string;
 }
 
@@ -47,6 +54,23 @@ export function findAppleSiliconTrialPin(
     revision,
     architecture: cpu,
     identifier: `${prefix}/${revision}`,
+    version: row.inventory.version,
+    sha256: row.inventory.sha256,
+    archive: pinMacSnapshotArchive({
+      prefix,
+      revision,
+      generation: row.pin.generation,
+      size: row.pin.size,
+      crc32c: row.pin.crc32c,
+    }),
     stagingPayload: JSON.stringify(row),
+  });
+}
+
+export function listAppleSiliconTrialPins(): readonly AppleSiliconTrialPin[] {
+  return reviewed.map(row => {
+    const pin = findAppleSiliconTrialPin(`M${row.milestone}`);
+    if (!pin) throw new Error('Missing packaged Apple Silicon trial identity.');
+    return pin;
   });
 }

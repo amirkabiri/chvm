@@ -4,6 +4,8 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { assertHistoricalNativeHost } from '../lib/historical-host.js';
 import { installHistoricalSnapshot, locateHistoricalSnapshot } from '../lib/historical-snapshot.js';
+import { listAppleSiliconTrialPins } from '../lib/apple-silicon-trial-pin.js';
+import { fetchAppleSiliconTrialArchive } from '../lib/experimental-mac-fetch.js';
 import { openStagedMacTrial } from '../lib/experimental-mac-launch.js';
 import { stageExperimentalMacSnapshot } from '../lib/experimental-mac-staging.js';
 import { getChvmHome } from '../lib/storage.js';
@@ -43,7 +45,30 @@ async function researchAction(revision: string, options: ResearchOptions, instal
 
 export function registerResearchCommand(program: Command): void {
   const research = program.command('research')
-    .description('Isolated local testing with one opt-in historical Chromium snapshot');
+    .description('Opt-in Chromium snapshots for isolated local compatibility testing');
+
+  research.command('mac-builds')
+    .description('List the reviewed Apple Silicon offline trial builds without network access')
+    .allowExcessArguments(false)
+    .action(() => {
+      for (const { milestone, version, identifier, architecture } of listAppleSiliconTrialPins()) {
+        console.log(`M${milestone}\t${version}\t${identifier}\t${architecture}`);
+      }
+    });
+
+  research.command('fetch-mac <pin>')
+    .description('Fetch and verify one exact Chromium ZIP; does not install or launch the browser')
+    .requiredOption('--directory <path>', 'Absolute path to an existing private output directory (mode 0700)')
+    .allowExcessArguments(false)
+    .action(async (pin: string, options: { directory: string }) => {
+      try {
+        console.log(await fetchAppleSiliconTrialArchive(pin, options.directory));
+      } catch (error) {
+        console.error('Error: ' + (error instanceof Error ? error.message : 'Could not fetch the trial ZIP.'));
+        process.exitCode = 1;
+      }
+    });
+
   for (const open of [false, true]) {
     research.command(open ? 'open-mac <pin>' : 'stage-mac <pin>')
       .description(open
@@ -83,3 +108,4 @@ export function registerResearchCommand(program: Command): void {
     .allowExcessArguments(false)
     .action((revision: string, options: ResearchOptions) => researchAction(revision, options, false));
 }
+

@@ -39,7 +39,7 @@ jobs:
       - run: pnpm build
       - run: npm run test:pack
       - name: Check Apple Silicon offline trial catalog and dispatch without browser execution
-        run: node --import tsx --test tests/apple-silicon-trial-pin.test.mts tests/experimental-mac-launch.test.mts tests/experimental-mac-stage-path.test.mts tests/experimental-mac-packaged-cli.test.mjs
+        run: node --import tsx --test tests/apple-silicon-trial-pin.test.mts tests/experimental-mac-fetch.test.mts tests/experimental-mac-launch.test.mts tests/experimental-mac-stage-path.test.mts tests/experimental-mac-packaged-cli.test.mjs
       # The configured Jest discovery covers the offline suite, not browser runtime.
       - name: Run offline Jest suites on Linux with loopback only
         if: runner.os == 'Linux'
@@ -71,3 +71,4 @@ jobs:
       - name: Check packed proxy routing without external networking on Node.js 20.0.0
         if: runner.os == 'Linux'
         run: bash scripts/run-packed-proxy-isolated-linux.sh
+
