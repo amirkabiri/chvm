@@ -9,6 +9,17 @@ The sealed-package fixtures on macOS 26 and 27 saw direct native-call p95 of 13.
 - [Baseline fixture](https://github.com/amirkabiri/chvm/actions/runs/48628912306)
 - [Stalled-helper fixture](https://github.com/amirkabiri/chvm/actions/runs/48694690155)
 
+### Where the write time went
+
+A separate local-fixture binary timed four phases without printing inputs or paths. Each job also checked normal rotation, expiry and rejection behavior. These are individual phase p95s from 32 successful full-ring writes per host, not additive percentiles or installed-shim timings.
+
+| Host | Admit and lock | Select and stage | `fsync` | Recheck and rename |
+| --- | ---: | ---: | ---: | ---: |
+| [macOS 26.7.2](https://github.com/amirkabiri/chvm/actions/runs/48696756431/job/149685804176) | 0.425 ms | 0.351 ms | 23.187 ms | 0.602 ms |
+| [macOS 27.0.1](https://github.com/amirkabiri/chvm/actions/runs/48696756431/job/149685804654) | 0.489 ms | 0.434 ms | 15.242 ms | 2.193 ms |
+
+In this fixture the flush alone exceeded the proposed 10 ms budget on both hosts. Starting the helper earlier would not remove this part of the exit wait: a complete, accurate outcome record is not available until the command finishes. Do not parallelize away or remove durability checks. These short hosted samples are a direction signal, not a claim about user hardware, cold start or failure rates.
+
 ## Decision
 
 Keep the native helper isolated for now. Do not remove APFS or descriptor/ACL admission, nonblocking lock, file synchronization, recheck-before-rename, or final feedback confirmation to improve the benchmark. Do not increase the deadline just to get more successful writes.
