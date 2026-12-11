@@ -102,10 +102,57 @@ export function verifyNpmReceipt(json, id, integrity) {
   assert.equal(result.integrity, integrity);
 }
 
+async function diagnoseAuth(env) {
+  assert.equal(env.BETA_ENABLED, 'true', 'Direct beta release is not enabled');
+  assert.equal(env.GITHUB_WORKFLOW_REF, repo + '/.github/workflows/npm-pr-beta.yml@refs/heads/main');
+  assert.ok(env.ACTIONS_ID_TOKEN_REQUEST_TOKEN && env.ACTIONS_ID_TOKEN_REQUEST_URL, 'Missing GitHub OIDC');
+  const oidc = new URL(env.ACTIONS_ID_TOKEN_REQUEST_URL);
+  assert.equal(oidc.protocol, 'https:');
+  oidc.searchParams.append('audience', 'npm:registry.npmjs.org');
+  const reply = await fetch(oidc, { redirect: 'error', signal: AbortSignal.timeout(10_000),
+    headers: { Accept: 'application/json', Authorization: 'Bearer ' + env.ACTIONS_ID_TOKEN_REQUEST_TOKEN } });
+  console.log('GitHub OIDC token HTTP status:', reply.status);
+  assert.equal(reply.status, 200, 'GitHub OIDC request failed');
+  const { value } = await reply.json();
+  assert.equal(typeof value, 'string', 'GitHub response did not contain a token');
+  const exchange = await fetch(registry + '/-/npm/v1/oidc/token/exchange/package/chvm', {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
+    headers: { Accept: 'application/json', Authorization: 'Bearer ' + value },
+  });
+  console.log('npm OIDC exchange HTTP status:', exchange.status);
+  if (exchange.status !== 201) {
+    const payload = await exchange.json().catch(() => ({}));
+    const msg = [payload?.error, payload?.message].filter(s => typeof s === 'string').join(' ');
+    const reason = /expir/i.test(msg) ? 'expired binding' :
+      /not found|does not exist|no matching|not configured/i.test(msg) ? 'binding not found' :
+      /scope|not allowed|permission/i.test(msg) ? 'permission or scope refused' : 'undisclosed';
+    console.log('npm OIDC classified reason:', reason);
+    throw new Error('npm did not issue a scoped token; no package write attempted');
+  }
+  const data = await exchange.json();
+  assert.equal(typeof data.token, 'string', 'npm response did not contain a scoped token');
+  console.log('npm accepted the binding and returned a scoped token; token discarded, no package write.');
+}
+
+export function npmFailureCode(stdout) {
+  try {
+    const value = JSON.parse(String(stdout));
+    const code = value?.error?.code;
+    return typeof code === 'string' && /^E[A-Z0-9_]{2,30}$/.test(code) && code === code.trim()
+      ? code : 'UNKNOWN';
+  } catch { return 'UNKNOWN'; }
+}
+
 async function main() {
   const [mode, folder] = process.argv.slice(2), env = process.env;
-  assert.ok(['admit', 'rehearse', 'publish'].includes(mode));
+  assert.ok(['admit', 'rehearse', 'publish', 'diagnose'].includes(mode));
   const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
+  const raw = event?.comment?.body;
+  if (mode === 'diagnose') {
+    assert.equal(typeof raw, 'string');
+    assert.ok(raw.startsWith('/chvm-beta-auth '));
+    event.comment.body = raw.replace('/chvm-beta-auth ', '/chvm-beta-publish ');
+  }
   const request = readPublishRequest(event, env);
   assert.ok(env.GH_TOKEN);
   const gh = endpoint => get(`https://api.github.com/repos/${repo}/${endpoint}`, env.GH_TOKEN);
@@ -115,6 +162,11 @@ async function main() {
   assert.equal(a.artifacts.length, a.total_count);
   const artifact = verifySource(request, run, j.jobs, a.artifacts);
   const id = identity({ pr: request.pr, head: request.head, main: run.head_sha, run: request.source });
+  if (mode === 'diagnose') {
+    await active(request, id, event, env, gh);
+    await diagnoseAuth(env);
+    return;
+  }
   if (mode === 'admit') {
     await active(request, id, event, env, gh);
     appendFileSync(env.GITHUB_OUTPUT, `artifact=${artifact}\nsource=${request.source}\n`);
@@ -174,6 +226,6 @@ async function main() {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)
   main().catch(error => {
-    console.error(error?.status !== undefined ? 'npm command failed; inspect registry before retrying' : String(error.message).split('\n')[0]);
+    console.error(error?.status !== undefined ? 'npm command failed (' + npmFailureCode(error.stdout) + '); inspect registry before retrying' : String(error.message).split('\n')[0]);
     process.exitCode = 1;
   });
