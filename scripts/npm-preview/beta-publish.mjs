@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { parseBetaRequest, verifyActiveHead } from './beta-request.mjs';
+import { verifyActiveHead } from './beta-request.mjs';
 import { checkRegistry, identity, verify, verifyReview } from './preview.mjs';
 
 const repo = 'amirkabiri/chvm';
@@ -22,13 +22,39 @@ const requiredJobs = [
 ];
 const idPattern = /^[1-9][0-9]{0,14}$/;
 
-export function readPublishRequest(event, env) {
-  const body = event?.comment?.body;
-  assert.equal(typeof body, 'string');
-  const m = /^\/chvm-beta-publish ([a-f0-9]{40}) ([1-9][0-9]{0,14}) (sha512-[A-Za-z0-9+/]{86}==)$/.exec(body);
-  assert.ok(m && m[0] === body, 'Expected exact head, source run and tarball integrity');
-  const owned = parseBetaRequest({ ...event, comment: { ...event.comment, body: '/chvm-beta-check ' + m[1] } }, env);
-  return { ...owned, source: m[2], integrity: m[3] };
+const requestFile = '.github/npm-beta-request.json';
+const shaPattern = /^[a-f0-9]{40}$/;
+export function readPublishRequest(event, env, commit, request) {
+  assert.equal(env.GITHUB_REPOSITORY, repo);
+  assert.equal(env.GITHUB_REF, 'refs/heads/main');
+  assert.equal(env.GITHUB_EVENT_NAME, 'push', 'npm requires a permitted publishing event');
+  assert.equal(env.GITHUB_RUN_ATTEMPT, '1', 'Request must be a new push');
+  assert.equal(event.ref, env.GITHUB_REF);
+  assert.equal(event.deleted, false);
+  assert.equal(event.forced, false);
+  assert.match(env.GITHUB_SHA, shaPattern);
+  assert.match(event.before, shaPattern);
+  assert.equal(event.after, env.GITHUB_SHA);
+  assert.equal(event.repository?.full_name, repo);
+  const repoId = String(event.repository.id), owner = String(event.repository.owner?.id);
+  assert.match(repoId, idPattern);
+  assert.match(owner, idPattern);
+  assert.equal(repoId, env.GITHUB_REPOSITORY_ID);
+  assert.equal(owner, env.GITHUB_REPOSITORY_OWNER_ID);
+  assert.equal(owner, env.GITHUB_ACTOR_ID);
+  assert.equal(owner, String(event.sender?.id));
+  assert.equal(commit.sha, env.GITHUB_SHA);
+  assert.deepEqual(commit.parents?.map(x => x.sha), [event.before], 'Requires a single reviewed request commit');
+  assert.equal(commit.files?.length, 1, 'Release request must be the only change in the commit');
+  assert.equal(commit.files[0].filename, requestFile);
+  assert.ok(['added','modified'].includes(commit.files[0].status));
+  assert.deepEqual(Object.keys(request).sort(), ['head','integrity','pr','source']);
+  assert.ok([request.pr, request.source, request.head, request.integrity].every(s => typeof s === 'string' && s.trim() === s));
+  assert.match(request.pr, idPattern);
+  assert.match(request.source, idPattern);
+  assert.match(request.head, shaPattern);
+  assert.match(request.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/);
+  return { ...request, repoId };
 }
 
 export function verifySource(request, run, jobs, artifacts) {
@@ -77,7 +103,7 @@ async function active(request, id, event, env, gh) {
   ]);
   assert.ok(Array.isArray(reviews) && reviews.length < 100, 'Review evidence is incomplete');
   verifyActiveHead(request, pull);
-  const actor = event.comment.user.login;
+  const actor = event.sender.login;
   assert.match(actor ?? '', /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/);
   const permission = await gh(`collaborators/${encodeURIComponent(actor)}/permission`);
   assert.equal(permission.permission, 'admin', 'Request actor is no longer a repository administrator');
@@ -145,28 +171,20 @@ export function npmFailureCode(stdout) {
 
 async function main() {
   const [mode, folder] = process.argv.slice(2), env = process.env;
-  assert.ok(['admit', 'rehearse', 'publish', 'diagnose'].includes(mode));
+  assert.ok(['admit', 'rehearse', 'publish'].includes(mode));
   const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
-  const raw = event?.comment?.body;
-  if (mode === 'diagnose') {
-    assert.equal(typeof raw, 'string');
-    assert.ok(raw.startsWith('/chvm-beta-auth '));
-    event.comment.body = raw.replace('/chvm-beta-auth ', '/chvm-beta-publish ');
-  }
-  const request = readPublishRequest(event, env);
+  assert.equal(env.GITHUB_EVENT_NAME, 'push');
+  assert.match(env.GITHUB_SHA, shaPattern);
   assert.ok(env.GH_TOKEN);
   const gh = endpoint => get(`https://api.github.com/repos/${repo}/${endpoint}`, env.GH_TOKEN);
+  const data = JSON.parse(readFileSync(resolve(requestFile), 'utf8'));
+  const request = readPublishRequest(event, env, await gh(`commits/${env.GITHUB_SHA}`), data);
   const source = `actions/runs/${request.source}`;
   const [run, j, a] = await Promise.all([gh(source), gh(source + '/jobs?per_page=100'), gh(source + '/artifacts?per_page=100')]);
   assert.equal(j.jobs.length, j.total_count);
   assert.equal(a.artifacts.length, a.total_count);
   const artifact = verifySource(request, run, j.jobs, a.artifacts);
   const id = identity({ pr: request.pr, head: request.head, main: run.head_sha, run: request.source });
-  if (mode === 'diagnose') {
-    await active(request, id, event, env, gh);
-    await diagnoseAuth(env);
-    return;
-  }
   if (mode === 'admit') {
     await active(request, id, event, env, gh);
     appendFileSync(env.GITHUB_OUTPUT, `artifact=${artifact}\nsource=${request.source}\n`);
@@ -195,6 +213,7 @@ async function main() {
     if (!dry) for (const k of ['ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_URL']) childEnv[k] = env[k];
     let stable;
     if (!dry) {
+      await diagnoseAuth(env);
       const packument = await get(registry + '/chvm');
       checkRegistry(id, packument);
       stable = packument['dist-tags'].latest;
