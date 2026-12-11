@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { npmArgs, verifySource, verifyNpmReceipt } from './beta-publish.mjs';
+import { npmArgs, verifySource, verifyNpmReceipt, npmFailureCode } from './beta-publish.mjs';
 const tag = 'pr-290-g' + 'a'.repeat(40);
 test('direct publish uses only an explicit exact preview tag and never runs scripts', () => {
   const args = npmArgs('/tool/npm-cli.js', '/scratch/sealed.tgz', tag, '/config', '/global', false);
@@ -39,4 +39,10 @@ test('accepts the pinned npm JSON envelope and rejects another archive', () => {
   const receipt = { ...id, integrity: 'sha512-expected' };
   assert.doesNotThrow(() => verifyNpmReceipt({ chvm: receipt }, id, receipt.integrity));
   assert.throws(() => verifyNpmReceipt({ chvm: { ...receipt, integrity: 'other' } }, id, receipt.integrity));
+});
+
+test('prints only a safe npm error code, not credential text', () => {
+  assert.equal(npmFailureCode(JSON.stringify({ error: {code:'ENEEDAUTH', detail:'sensitive text'} })), 'ENEEDAUTH');
+  assert.equal(npmFailureCode(JSON.stringify({ error: {code:'ENOENT\n'} })), 'UNKNOWN');
+  assert.equal(npmFailureCode('unexpected stderr'), 'UNKNOWN');
 });
