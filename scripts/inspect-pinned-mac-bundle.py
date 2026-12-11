@@ -92,7 +92,8 @@ def inspect(f, milestone, architecture):
                   if kind == stat.S_IFREG and n.endswith("/Chromium Framework")]
         candidates = {FW + "/Chromium Framework",
                       FW + f"/Versions/{version}/Chromium Framework",
-                      APP + f"/Contents/Versions/{version}/Chromium Framework.framework/Chromium Framework"}
+                      APP + f"/Contents/Versions/{version}/Chromium Framework.framework/Chromium Framework",
+                      APP + f"/Contents/Versions/{version}/Chromium Framework.framework/Versions/A/Chromium Framework"}
         versioned_alias = re.compile(re.escape(FW) + r"/Versions/[A-Z]/Chromium Framework")
         available = [n for n in direct if n in candidates or versioned_alias.fullmatch(n)]
         if len(available) != 1:

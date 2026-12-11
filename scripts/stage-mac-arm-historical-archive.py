@@ -41,6 +41,7 @@ class Archive:
     framework: str
     links: dict[str, str]
     archived_writable_files: frozenset[str] = frozenset()
+    implicit_directories: frozenset[str] = frozenset()
 
 ARM92 = Archive(
     "Mac_Arm/882387", "f0f2d79c2dc6ae7957ee4ffff2b4ffc3dccdcfef7e3df0cedef12755167d9ef1",
@@ -69,11 +70,55 @@ ARM108 = Archive(
         **{FW + "/" + name: "Versions/Current/" + name for name in
            ("Resources", "Libraries", "Chromium Framework", "Helpers")},
     },
+    implicit_directories=frozenset({"chrome-mac"}),
 )
 
 def need(condition, message):
     if not condition:
         raise ValueError(message)
+
+def decode_reviewed_pin(row):
+    """Read one immutable pin supplied by the package, never discover a ZIP here."""
+    need(isinstance(row, dict) and set(row) == {"milestone", "pin", "inventory"},
+         "Invalid reviewed pin envelope")
+    m, p, v = row["milestone"], row["pin"], row["inventory"]
+    need(type(m) is int and 50 <= m <= 200 and isinstance(p, dict) and isinstance(v, dict),
+         "Invalid reviewed pin identity")
+    prefix, cpu = ("Mac", "x86_64") if m < 92 else ("Mac_Arm", "arm64")
+    name = p.get("name")
+    need(isinstance(name, str) and re.fullmatch(fr"{prefix}/[1-9][0-9]{{4,8}}/chrome-mac\.zip", name)
+         and type(p.get("size")) is int and 65536 <= p["size"] <= 1024**3
+         and v.get("architecture") == cpu and v.get("browserExecuted") is False,
+         "Invalid reviewed archive object")
+    version, digest = v.get("version"), v.get("sha256")
+    need(isinstance(version,str) and re.fullmatch(fr"{m}\.[0-9]+\.[0-9]+\.[0-9]+", version)
+         and isinstance(digest,str) and re.fullmatch(r"[0-9a-f]{64}", digest),
+         "Invalid reviewed version or digest")
+    limits = {"entries":4096, "expanded":1024**3, "maxMember":384*1024**2, "files":4096}
+    for key, limit in limits.items():
+        need(type(v.get(key)) is int and 0 < v[key] <= limit, "Invalid reviewed archive limits")
+    need(v["files"] <= v["entries"] and v["maxMember"] <= v["expanded"],
+         "Inconsistent reviewed archive limits")
+
+    def bundle_path(path):
+        return (isinstance(path, str) and path.isascii() and 0 < len(path) <= 4096
+                and all(32 <= ord(c) < 127 for c in path)
+                and chr(92) not in path and ":" not in path
+                and all(x not in ("", ".", "..") and len(x) <= 255 for x in path.split("/"))
+                and (path in ("chrome-mac", APP) or path.startswith(APP + "/")))
+    links, writable, implicit = v.get("links"), v.get("writableFiles"), v.get("implicitDirectories")
+    need(isinstance(links, dict) and len(links) <= 64 and all(bundle_path(n)
+         and isinstance(d, str) and 0 < len(d) <= 128 and d.isascii() for n,d in links.items()),
+         "Invalid reviewed link map")
+    for members in (writable, implicit):
+        need(isinstance(members, list) and len(members) <= 256 and all(bundle_path(x) for x in members)
+             and len(set(members)) == len(members), "Invalid reviewed member list")
+    framework = v.get("framework")
+    need(bundle_path(framework) and framework.endswith("/Chromium Framework"),
+         "Invalid reviewed framework path")
+    return Archive(name.removesuffix("/chrome-mac.zip"), digest, p["size"], v["entries"], v["expanded"],
+        v["maxMember"], v["files"], version, cpu, framework, links, frozenset(writable), frozenset(implicit))
+
 
 def verify_inventory_identity(archive, index, pin):
     # Check identity before extracting a byte, even on non-macOS CI.
@@ -174,11 +219,13 @@ def stage(archive, output, pin):
             need(archived_writable == pin.archived_writable_files, "Unexpected writable-member inventory")
             need(sum(v[1] == stat.S_IFREG for v in index.values()) == pin.files,
                  "Unexpected regular file count")
-            if pin == ARM108:
-                # The exact M108 ZIP omits only its top-level directory.
-                # All descendants must still have exact-case direct parents.
-                need("chrome-mac" not in folded, "Unexpected explicit M108 root")
-                index["chrome-mac"] = (None, stat.S_IFDIR, 0o755)
+            required_parents = {p.as_posix() for name in index for p in Path(name).parents if p != Path(".")}
+            need(required_parents.difference(index) == pin.implicit_directories,
+                 "Implicit directory inventory differed")
+            for directory in sorted(pin.implicit_directories):
+                need(directory.casefold() not in folded, "Conflicting implicit directory")
+                folded.add(directory.casefold())
+                index[directory] = (None, stat.S_IFDIR, 0o700)
             for name in index:
                 parent = Path(name).parent
                 while parent != Path("."):
@@ -225,7 +272,13 @@ def private_stage(keep):
 if __name__ == "__main__":
     args = sys.argv[1:]
     selection = {"--intel-m50": INTEL50, "--arm-m108-control": ARM108}
-    pin = selection[args.pop(0)] if args and args[0] in selection else ARM92
+    if args[:1] == ["--reviewed-pin-from-stdin"]:
+        args.pop(0)
+        data = sys.stdin.buffer.read(131073)
+        need(0 < len(data) <= 131072, "Invalid reviewed pin length")
+        pin = decode_reviewed_pin(json.loads(data))
+    else:
+        pin = selection[args.pop(0)] if args and args[0] in selection else ARM92
     keep = args[:1] == ["--keep-staged"]
     if keep:
         args = args[1:]
