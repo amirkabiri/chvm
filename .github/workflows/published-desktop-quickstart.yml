@@ -123,8 +123,11 @@ jobs:
                   }
                   $before = Get-FileHash -LiteralPath $freshWhich[0] -Algorithm SHA256
                   $PSNativeCommandUseErrorActionPreference = $false
-                  npx --yes chvm@1.16.1 install 1465706 --no-cache
-                  if ($LASTEXITCODE -eq 0) { throw 'Fresh recipe unexpectedly replaced a warm install' }
+                  $warm = @(npx --yes chvm@1.16.1 install 1465706 --no-cache 2>&1)
+                  $warmExit = $LASTEXITCODE
+                  if ($warmExit -ne 1 -or -not (($warm -join "`n").Contains('--no-cache will not replace an existing Chromium snapshot.'))) {
+                    throw 'Fresh recipe did not refuse the warm install for the expected reason'
+                  }
                   $after = Get-FileHash -LiteralPath $freshWhich[0] -Algorithm SHA256
                   if ($before.Hash -cne $after.Hash) { throw 'Warm refusal changed the installed executable' }
                   Write-Host 'Verified optional cold install and repeat refusal on Node 26.'
