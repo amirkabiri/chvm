@@ -14,9 +14,13 @@ layout = runpy.run_path(str(Path(__file__).with_name("stage-mac-arm-historical-a
 APP, MAIN, FW = (layout[k] for k in ("APP", "MAIN", "FW"))
 ROOT = "chrome-mac"
 
+class InventoryError(ValueError):
+    pass
+
+
 def check(condition, message):
     if not condition:
-        raise ValueError(message)
+        raise InventoryError(message)
 
 def parts_of(name):
     check(name.isascii() and 0 < len(name) <= 4096 and all(32 <= ord(c) < 127 for c in name)
@@ -65,7 +69,10 @@ def inspect(f, milestone, architecture):
         for name in index:
             if "/" in name:
                 check(index[name.rsplit("/",1)[0]][1] == stat.S_IFDIR, "Member has non-directory parent")
-        layout["verify_link_graph"](index, links)
+        try:
+            layout["verify_link_graph"](index, links)
+        except ValueError:
+            raise InventoryError('Unrecognized symbolic link layout') from None
 
         def regular(name):
             entry = index.get(name)
@@ -81,7 +88,9 @@ def inspect(f, milestone, architecture):
         # Two official layout families use the same leaf within a versioned framework.
         candidates = [FW + f"/Versions/{version}/Chromium Framework",
                       APP + f"/Contents/Versions/{version}/Chromium Framework.framework/Chromium Framework"]
-        framework, = [n for n in candidates if n in index and index[n][1] == stat.S_IFREG]
+        available = [n for n in candidates if n in index and index[n][1] == stat.S_IFREG]
+        check(len(available) == 1, 'Unrecognized direct framework layout')
+        framework = available[0]
         cpu = {"x86_64":0x01000007,"arm64":0x0100000C}[architecture]
         for name in (MAIN, framework):
             with z.open(regular(name)) as binary:
@@ -101,5 +110,10 @@ if __name__ == "__main__":
     milestone = int(sys.argv[2])
     architecture = sys.argv[3]
     check(50 <= milestone <= 200 and architecture in ("arm64","x86_64"), "Invalid archive arguments")
-    with open(sys.argv[1],"rb") as f:
-        print(json.dumps(inspect(f,milestone,architecture), separators=(",", ":")))
+    try:
+        with open(sys.argv[1],"rb") as f:
+            print(json.dumps(inspect(f,milestone,architecture), separators=(",", ":")))
+    except InventoryError as err:
+        print(json.dumps({"inventoryFailure": str(err)}))
+    except (ValueError, OSError, TypeError, AttributeError, zipfile.BadZipFile) as err:
+        print(json.dumps({"inventoryFailure": type(err).__name__}))

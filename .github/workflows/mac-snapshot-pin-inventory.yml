@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        shard: [intel-50-60, intel-61-71, intel-72-82, intel-83-91, native-144-151, native-152-159]
+        shard: [diagnose-58-63, diagnose-64-69, diagnose-70-75]
     steps:
       - uses: actions/checkout@v4
         with:

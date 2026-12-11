@@ -14,6 +14,7 @@ const shard = process.argv[2] ?? '';
 const batches: Record<string, [number, number]> = {
   'intel-50-60': [50, 60], 'intel-61-71': [61, 71], 'intel-72-82': [72, 82],
   'intel-83-91': [83, 91], 'native-144-151': [144,151], 'native-152-159': [152,159],
+  'diagnose-58-63': [58,63], 'diagnose-64-69': [64,69], 'diagnose-70-75': [70,75],
 };
 if (!Object.hasOwn(batches, shard)) throw new Error('Invalid archive review shard.');
 const [from, to] = batches[shard];
@@ -38,6 +39,10 @@ for (let milestone = from; milestone <= to; milestone++) {
     const {stdout} = await exec('/usr/bin/python3', ['-I', review, archive,String(milestone),
       prefix === 'Mac' ? 'x86_64' : 'arm64'], {timeout:90_000, maxBuffer:128 * 1024});
     const inventory = JSON.parse(stdout);
+    if (typeof inventory.inventoryFailure === 'string' && /^[A-Za-z0-9 _-]{1,80}$/.test(inventory.inventoryFailure)) {
+      rows.push({milestone, object:pin.name, status:'unverified', stage, reason:inventory.inventoryFailure});
+      continue;
+    }
     const alreadyObserved = prefix === 'Mac' ? source.plistVersion : source.version;
     if (alreadyObserved !== undefined && inventory.version !== alreadyObserved) {
       throw new Error('Bundle identity differs from the reviewed observation');
