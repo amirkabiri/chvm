@@ -1,0 +1,43 @@
+name: Observe stock Linux ARM64 sandbox policy
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/linux-arm64-stock-sandbox-observation.yml'
+
+permissions: {}
+
+jobs:
+  observe:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 3
+    steps:
+      - name: Observe the allocated image without installing or starting Chrome
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          test "$(id -u)" -ne 0
+          test "$(uname -m)" = aarch64
+          printf 'runner_image=%s\nkernel=%s\n' "${ImageVersion:-unknown}" "$(uname -r)"
+          read_setting() {
+            local label=$1 path=$2 value
+            if [[ -r "$path" ]] && IFS= read -r value < "$path" &&
+               [[ "$value" =~ ^([0-9]+|Y|N)$ ]]; then
+              printf '%s=%s\n' "$label" "$value"
+            else
+              printf '%s=unknown\n' "$label"
+            fi
+          }
+          read_setting apparmor_enabled /sys/module/apparmor/parameters/enabled
+          read_setting restrict_unprivileged_userns /proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          read_setting unprivileged_userns_clone /proc/sys/kernel/unprivileged_userns_clone
+          read_setting max_user_namespaces /proc/sys/user/max_user_namespaces
+          # A harmless subprocess observes whether the stock runner permits a
+          # plain user namespace. It does not relax checks or diagnose Chrome.
+          if /usr/bin/unshare --user /usr/bin/true >/dev/null 2>&1; then
+            printf 'plain_unprivileged_user_namespace=available\n'
+          else
+            printf 'plain_unprivileged_user_namespace=unavailable\n'
+          fi
