@@ -34,7 +34,7 @@ The prerelease prefix `1.12.1` is a fixed identity namespace, not an indication 
 
 ## Direct beta: reconcile a delayed public read
 
-If the direct publisher logs an exact npm acknowledgment but the job later times out, treat the write as **accepted, public verification pending**. Do not rerun the publisher. Keep the acknowledgment (version, tag, and SHA-512), the expected stable `latest` from before the release, and the final `verified-downloadable-pr-preview` archive. The ZIP must be from the successful read-only preview run; compare its GitHub digest before extracting `preview.json` and `preview.tgz` into their own directory.
+If the direct publisher logs an exact npm acknowledgment but the job later times out, treat the write as **accepted, public verification pending**. Do not rerun the publisher. Keep the acknowledgment (version, tag, and SHA-512), the expected stable `latest` from before the release, and the final `verified-downloadable-pr-preview` archive. The trusted publish job summary and log include the exact receipt, verified artifact ID, and `stableLatestBeforePublish` for this check. The ZIP must be from the successful read-only preview run; compare its GitHub digest before extracting `preview.json` and `preview.tgz` into their own directory.
 
 From the trusted main checkout, run this read-only command with the reviewed values, not values supplied by the public registry:
 
