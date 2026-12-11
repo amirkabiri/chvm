@@ -20,6 +20,17 @@ A separate local-fixture binary timed four phases without printing inputs or pat
 
 In this fixture the flush alone exceeded the proposed 10 ms budget on both hosts. Starting the helper earlier would not remove this part of the exit wait: a complete, accurate outcome record is not available until the command finishes. Do not parallelize away or remove durability checks. These short hosted samples are a direction signal, not a claim about user hardware, cold start or failure rates.
 
+### Controlled follow-up
+
+A second [two-host run](https://github.com/amirkabiri/chvm/actions/runs/48704479399) alternated fresh, one-row and full-ring stores with an inert child that read and validated the same synthetic input but performed no filesystem writes. It completed 36 of 36 measured writes per state per host. These are p95 milliseconds for the whole profiled process and for the flush measured inside it.
+
+| Host | Fresh whole / flush | One-row whole / flush | Full-ring whole / flush | Inert child range |
+| --- | ---: | ---: | ---: | ---: |
+| macOS 26.7.2 | 8.029 / 0.421 | 4.577 / 0.257 | 7.961 / 0.362 | 5.181–7.479 |
+| macOS 27.0.1 | 6.276 / 0.417 | 8.405 / 1.223 | 8.992 / 0.236 | 5.466–6.241 |
+
+The two runs point to different bottlenecks. Flush can be expensive, but it did not dominate this run; startup and scheduling also matter. Do not pool the runs, infer a cause for the flush variance, or treat either synthetic run as a latency guarantee. The next deciding measurement should use installed-shim command pairs across multiple runner allocations, with normal and forced-stall cases reported separately.
+
 ## Decision
 
 Keep the native helper isolated for now. Do not remove APFS or descriptor/ACL admission, nonblocking lock, file synchronization, recheck-before-rename, or final feedback confirmation to improve the benchmark. Do not increase the deadline just to get more successful writes.
