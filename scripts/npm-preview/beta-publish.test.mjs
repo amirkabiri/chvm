@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { npmArgs, verifySource, verifyNpmReceipt, npmFailureCode } from './beta-publish.mjs';
+import { npmArgs, verifySource, verifyNpmReceipt, npmFailureCode, readPublishRequest } from './beta-publish.mjs';
 const tag = 'pr-290-g' + 'a'.repeat(40);
 test('direct publish uses only an explicit exact preview tag and never runs scripts', () => {
   const args = npmArgs('/tool/npm-cli.js', '/scratch/sealed.tgz', tag, '/config', '/global', false);
@@ -45,4 +45,18 @@ test('prints only a safe npm error code, not credential text', () => {
   assert.equal(npmFailureCode(JSON.stringify({ error: {code:'ENEEDAUTH', detail:'sensitive text'} })), 'ENEEDAUTH');
   assert.equal(npmFailureCode(JSON.stringify({ error: {code:'ENOENT\n'} })), 'UNKNOWN');
   assert.equal(npmFailureCode('unexpected stderr'), 'UNKNOWN');
+});
+
+test('requires an owner push that changes only the reviewed request manifest', () => {
+  const before='b'.repeat(40), after='c'.repeat(40), head='a'.repeat(40);
+  const event={ref:'refs/heads/main',before,after,forced:false,deleted:false,sender:{id:20},repository:{id:100,full_name:'amirkabiri/chvm',owner:{id:20}}};
+  const env={GITHUB_REPOSITORY:'amirkabiri/chvm',GITHUB_REF:event.ref,GITHUB_EVENT_NAME:'push',GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:after,GITHUB_ACTOR_ID:'20',GITHUB_REPOSITORY_ID:'100',GITHUB_REPOSITORY_OWNER_ID:'20'};
+  const commit={sha:after,parents:[{sha:before}],files:[{filename:'.github/npm-beta-request.json',status:'added'}]};
+  const request={pr:'290',head,source:'3333',integrity:'sha512-'+'a'.repeat(86)+'=='};
+  assert.equal(readPublishRequest(event,env,commit,request).head,head);
+  assert.throws(()=>readPublishRequest(event,{...env,GITHUB_EVENT_NAME:'issue_comment'},commit,request));
+  assert.throws(()=>readPublishRequest({...event,forced:true},env,commit,request));
+  assert.throws(()=>readPublishRequest(event,env,{...commit,files:[...commit.files,{filename:'src/cli.ts'}]},request));
+  assert.throws(()=>readPublishRequest(event,env,{...commit,parents:[]},request));
+  assert.throws(()=>readPublishRequest(event,env,commit,{...request,tag:'latest'}));
 });
