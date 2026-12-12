@@ -141,7 +141,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get install --yes --no-install-recommends xvfb xauth openbox xdotool
+          sudo apt-get install --yes --no-install-recommends xvfb xauth openbox xdotool wmctrl
           install -d -m 0700 "$FX_LAB/gui-home" "$FX_LAB/gui-runtime"
           sudo unshare --net -- /bin/bash -ceu '
             ip link set lo up

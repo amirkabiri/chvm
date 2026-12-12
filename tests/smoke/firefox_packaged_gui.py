@@ -150,15 +150,26 @@ def main():
             raise
         require(still_owned(pid, profile) and token in run("xdotool", "getwindowname", window),
                 "Local page title not in the exact Firefox window")
+        print(json.dumps({"verifiedWindow": len(processes), "sandboxedLoopbackRender": True}), flush=True)
         return pid, profile, window
 
     def normal_close(instance):
         pid, profile, window = instance
         require(still_owned(pid, profile) and run("xdotool", "getwindowpid", window) == str(pid),
                 "Refusing to close an unowned Firefox window")
-        run("xdotool", "windowactivate", "--sync", window)
-        run("xdotool", "key", "--clearmodifiers", "ctrl+q")
-        wait_for(lambda: not still_owned(pid, profile), "Firefox did not close normally")
+        # Send the normal window-manager close request, not an X client kill
+        # or a shortcut that depends on Firefox's current toolbar focus.
+        owned_windows = windows(pid)
+        require(window in owned_windows, "The verified Firefox window is no longer visible")
+        for owned in owned_windows:
+            require(run("xdotool", "getwindowpid", owned) == str(pid), "Unexpected window owner")
+            run("wmctrl", "-ic", hex(int(owned)))
+        try:
+            wait_for(lambda: not still_owned(pid, profile), "Firefox did not close normally")
+        except RuntimeError:
+            print(json.dumps({"closeRequestSent": True, "ownedWindowsRemaining": len(windows(pid)),
+                              "ownedProcess": still_owned(pid, profile)}), flush=True)
+            raise
 
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
