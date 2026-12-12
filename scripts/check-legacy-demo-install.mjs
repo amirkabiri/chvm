@@ -9,7 +9,7 @@ assert.ok([pkg, home, observedPath].every(path => isAbsolute(path)));
 const revision = '1048383', versionLabel = '108.0.5306.0';
 const host = process.platform + '-' + process.arch;
 const extension = {
-  'darwin-arm64': ['chrome-mac', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'],
+  'darwin-arm64': ['Contents', 'MacOS', 'Chromium'],
   'win32-x64': ['chrome.exe'],
 };
 assert.ok(Object.hasOwn(extension, host), 'Unsupported test host');
