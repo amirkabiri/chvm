@@ -1,4 +1,4 @@
-# chvm
+# chvm: Chromium Version Manager
 
 Install exact browser builds side by side. Reproduce frontend bugs without replacing your everyday browser.
 
