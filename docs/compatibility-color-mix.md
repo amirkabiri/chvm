@@ -13,9 +13,9 @@ Use a disposable Apple Silicon Mac or Windows x64 test machine. On Apple Silicon
 ```bash
 export CHVM_HOME="$(mktemp -d)"
 BROWSER_REVISION=1048383
-npx --yes chvm@1.10.9 update
-npx --yes chvm@1.10.9 install "$BROWSER_REVISION"
-npx --yes chvm@1.10.9 which "$BROWSER_REVISION"
+npx --yes chvm@1.16.1 update
+npx --yes chvm@1.16.1 install "$BROWSER_REVISION"
+npx --yes chvm@1.16.1 which "$BROWSER_REVISION"
 ```
 
 **PowerShell**
@@ -23,18 +23,18 @@ npx --yes chvm@1.10.9 which "$BROWSER_REVISION"
 ```powershell
 $env:CHVM_HOME = (New-Item -ItemType Directory -Path (Join-Path ([System.IO.Path]::GetTempPath()) ("chvm-css-" + [guid]::NewGuid()))).FullName
 $BROWSER_REVISION = '1048383'
-npx --yes chvm@1.10.9 update
-npx --yes chvm@1.10.9 install $BROWSER_REVISION
-npx --yes chvm@1.10.9 which $BROWSER_REVISION
+npx --yes chvm@1.16.1 update
+npx --yes chvm@1.16.1 install $BROWSER_REVISION
+npx --yes chvm@1.16.1 which $BROWSER_REVISION
 ```
 
 After installing, disconnect the test machine from external networks. In a second terminal at the repository root, serve [the example page](../examples/color-mix-fallback/index.html) on loopback with `python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/color-mix-fallback` (use `py -3` on Windows if needed).
 
-In the first terminal, start the installed browser with `npx --offline --yes chvm@1.10.9 open "$BROWSER_REVISION"`. Go only to `http://127.0.0.1:8765/` and record the swatches. Quit Chromium before reconnecting. Stop the server with Ctrl+C. Repeat the steps with `BROWSER_REVISION` set to `1465706` instead. On macOS, do this in the second clean session; on Windows, a new terminal and fresh chvm home are enough for this recipe.
+In the first terminal, start the installed browser with `npx --offline --yes chvm@1.16.1 open "$BROWSER_REVISION"`. Go only to `http://127.0.0.1:8765/` and record the swatches. Quit Chromium before reconnecting. Stop the server with Ctrl+C. Repeat the steps with `BROWSER_REVISION` set to `1465706` instead. On macOS, do this in the second clean session; on Windows, a new terminal and fresh chvm home are enough for this recipe.
 
 | Snapshot revision | Browser reports | Expected |
 | --- | --- | --- |
 | `1048383` | Chromium `108.0.5306.0` | Modern-only swatch is transparent. The fallback matches the literal control. |
 | `1465706` | Chromium `138.0.7204.0` | Modern-only and fallback match each other, not the literal control. |
 
-[Native CI](https://github.com/amirkabiri/chvm/actions/runs/47642997342) verified the published package's update, install, and lookup commands, then exercised its `open` entry point with a local test harness and checked visible windows and rendered colors. The macOS runs used separate runners and homes; the Windows runs opened both revisions sequentially from one home. In a [separate Mac CI experiment](https://github.com/amirkabiri/chvm/actions/runs/47661338728/job/146119327231), the second window did not appear even with separate chvm homes in the same desktop session. This is a CI observation, not a known limitation of a local Mac. Test on the actual TV before shipping.
+[CI with chvm 1.16.1](https://github.com/amirkabiri/chvm/actions/runs/48952681702) verified both installs and lookups on Apple Silicon (Node 26) and Windows x64 (Node 20), plus Chromium 138 headless rendering. It did not run the GUI comparison. [Earlier CI with chvm 1.10.9](https://github.com/amirkabiri/chvm/actions/runs/47642997342) checked visible windows and both swatches via `chvm open`. Those Mac runs used separate sessions and homes; Windows ran the two builds sequentially. In a [separate Mac CI experiment](https://github.com/amirkabiri/chvm/actions/runs/47661338728/job/146119327231), the second window did not appear even with separate chvm homes in the same desktop session. This is a CI observation, not a known limitation of a local Mac. Test on the actual TV before shipping.
