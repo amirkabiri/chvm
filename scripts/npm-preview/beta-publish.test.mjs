@@ -68,6 +68,16 @@ test('accepts only the reviewed successful artifact run and refuses ambiguous ev
   assert.throws(() => verifySource({ ...host, head }, push, hostJobs, [descriptor]));
   assert.throws(() => verifySource({ ...host, source }, { ...push, id: Number(source) }, hostJobs, [descriptor]));
   assert.throws(() => verifySource(host, { ...push, conclusion: 'failure' }, hostJobs, [descriptor]));
+  const candidate = { pr: '358', head: 'a0ed85552f0ac3271a5a5533614be943e4114e63',
+    source: '49022647688', integrity: 'sha512-Nx8WeL8OKJdxbJS90hklfCGo0n4HAB9FgElONqImZEC/LBMrcO0dgILBk2ZjS5cqI3N0/pqhwEjvY8BEofqxrQ==', repoId };
+  const candidateRun = { ...push, id: Number(candidate.source), head_sha: 'dbf8fca3d0d2fb4fe37b539a58f342d982c1c972',
+    display_title: 'chore: prepare artifact for npm beta #358 ' + candidate.head };
+  const exactArtifact = { ...descriptor, id: 16637137365, digest: 'sha256:fb08df48992dae88fb5a5af29fe27ea6a0594a76ad83bff47d821587d6ad26c1' };
+  assert.equal(verifySource(candidate, candidateRun, hostJobs, [exactArtifact]), '16637137365');
+  assert.throws(() => verifySource({ ...candidate, pr: '357' }, candidateRun, hostJobs, [exactArtifact]));
+  assert.throws(() => verifySource({ ...candidate, integrity: 'different' }, candidateRun, hostJobs, [exactArtifact]), /Unexpected sealed npm integrity/);
+  assert.throws(() => verifySource(candidate, candidateRun, hostJobs, [{ ...exactArtifact, id: descriptor.id }]), /Unexpected verified artifact ID/);
+  assert.throws(() => verifySource(candidate, candidateRun, hostJobs, [{ ...exactArtifact, digest: descriptor.digest }]), /Unexpected verified artifact digest/);
   assert.throws(() => verifySource(host, push, hostJobs.map(job => job.name === 'Protected npm staging'
     ? { ...job, conclusion: 'success' } : job), [descriptor]));
 });
