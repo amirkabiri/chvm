@@ -37,6 +37,20 @@ describe('sanitized command diagnostics', () => {
     }
   });
 
+  it('labels the rounded cap without implying an exact five-minute duration', () => {
+    const below = commandDiagnostic('update', 299_949, 0);
+    const boundary = commandDiagnostic('update', 299_950, 0);
+    const long = commandDiagnostic('update', 1_800_000, 0);
+    expect(below?.elapsedMs).toBe(299_900);
+    expect(boundary?.elapsedMs).toBe(300_000);
+    expect(long).toEqual(boundary);
+    expect(diagnosticExcerpt([below!], 120)).toContain('| 299900 ms');
+    const capped = 'Recent chvm command diagnostics (newest first):\n- update | ok | about 5 min or longer';
+    const bytes = Buffer.byteLength(capped);
+    expect(diagnosticExcerpt([boundary!], bytes)).toBe(capped);
+    expect(diagnosticExcerpt([long!], bytes - 1)).toBe('');
+  });
+
   it('uses a strict byte limit and never includes injected or partial output', () => {
     const bad = { ...row, rawError: 'secret-token\x1b[31m' };
     expect(diagnosticExcerpt([bad, row], 100)).toBe('Recent chvm command diagnostics (newest first):\n- open | command-failed | 200 ms');
@@ -218,6 +232,16 @@ describe('diagnostics feedback consent', () => {
     const canceled = fixture(['delayed', 'include', '']);
     expect(await collectFeedback(canceled)).toBe(true);
     expect(canceled.send).not.toHaveBeenCalled();
+  });
+
+  it('previews and sends the same capped timing through the mock feedback transport', async () => {
+    const io = fixture(['slow install', 'include', 'send']);
+    io.recent = () => [{ v: 1, command: 'install', outcome: 'ok', elapsedMs: 300_000 }];
+    expect(await collectFeedback(io)).toBe(true);
+    const payload = 'slow install\n\nRecent chvm command diagnostics (newest first):\n- install | ok | about 5 min or longer';
+    expect(io.write).toHaveBeenCalledWith('Text to send: ' + payload);
+    expect(io.send).toHaveBeenCalledTimes(1);
+    expect(io.send).toHaveBeenCalledWith(payload);
   });
 
   it('never adds a separator or asks to include when a full line cannot fit', async () => {

@@ -250,7 +250,8 @@ export function diagnosticExcerpt(rows: readonly CommandDiagnostic[], byteLimit:
   let bytes = Buffer.byteLength(heading);
   for (const row of rows.slice(0, slotCount)) {
     if (!validRecord(row)) continue;
-    const line = `- ${row.command} | ${row.outcome} | ${row.elapsedMs} ms`;
+    const elapsed = row.elapsedMs === maxElapsedMs ? 'about 5 min or longer' : `${row.elapsedMs} ms`;
+    const line = `- ${row.command} | ${row.outcome} | ${elapsed}`;
     const cost = Buffer.byteLength(line) + 1;
     if (bytes + cost > byteLimit) break;
     bytes += cost;
