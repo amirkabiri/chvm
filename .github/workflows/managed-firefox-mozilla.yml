@@ -116,6 +116,15 @@ jobs:
           set -euo pipefail
           root="$(dirname "$FX_BROWSER")"
           pnpm exec tsx tests/smoke/check-firefox-launch-tree.ts "$root"
+          cli="$FX_LAB/consumer/node_modules/.bin/chvm"
+          empty="$FX_LAB/missing Firefox install"
+          if CHVM_HOME="$empty" "$cli" open "$FX_VERSION" --provider firefox-mozilla > "$FX_LAB/missing-open.txt" 2>&1; then
+            echo 'Expected the packed command to reject a missing install' >&2
+            exit 1
+          fi
+          grep -F 'Mozilla Firefox is not installed' "$FX_LAB/missing-open.txt"
+          test ! -e "$empty"
+          echo 'Packaged Firefox open refused a missing install without creating a home.'
           changed="$FX_LAB/changed-tree"
           cp -a -- "$root" "$changed"
           python3 -c 'from pathlib import Path; import sys; p = Path(sys.argv[1]); f = p.open("r+b"); b = f.read(1); f.seek(0); f.write(bytes([b[0] ^ 1])); f.close()' "$changed/firefox"
