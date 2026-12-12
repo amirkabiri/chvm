@@ -1,3 +1,14 @@
+## [1.18.0](https://github.com/amirkabiri/chvm/compare/v1.17.0...v1.18.0) (2026-12-12)
+
+### ✨ Features
+
+* integrate Apple Silicon historical Chromium as a compatibility preview ([#379](https://github.com/amirkabiri/chvm/issues/379)) ([9772cbd](https://github.com/amirkabiri/chvm/commit/9772cbd7ba7b38fbaf7b761a6f929cc4188d273e)), closes [#142](https://github.com/amirkabiri/chvm/issues/142) [#353](https://github.com/amirkabiri/chvm/issues/353)
+
+### ✅ Tests
+
+* check the reviewed Mac beta instead of expecting an empty catalog ([25af5f0](https://github.com/amirkabiri/chvm/commit/25af5f0660cd1a1b88e716a1c896a504644c9293))
+* verify universal Stable-first output in the sealed beta ([#370](https://github.com/amirkabiri/chvm/issues/370)) ([c9398b2](https://github.com/amirkabiri/chvm/commit/c9398b2c768d992611621f7e415a58fbe9b877a1))
+
 ## [1.17.0](https://github.com/amirkabiri/chvm/compare/v1.16.4...v1.17.0) (2026-12-12)
 
 ### ✨ Features
