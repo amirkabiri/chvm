@@ -3,6 +3,7 @@
  */
 
 import { createWriteStream, existsSync, statSync } from 'fs';
+import { createHash } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createCrc32c } from './crc32c.js';
@@ -162,6 +163,7 @@ async function transferWithProgress(
 
   const totalSize = archive?.size ?? parseInt(response.headers.get('content-length') || '0', 10);
   const checksum = archive?.crc32c === undefined ? undefined : createCrc32c();
+  const sha256 = archive?.sha256 === undefined ? undefined : createHash('sha256');
   let downloadedSize = 0;
   const progressStream = new Transform({
     transform(chunk: Uint8Array, _encoding, callback) {
@@ -173,6 +175,7 @@ async function transferWithProgress(
       downloadedSize += chunk.byteLength;
       try {
         checksum?.update(chunk);
+        sha256?.update(chunk);
         if (onProgress && totalSize > 0) {
           onProgress({
             downloaded: downloadedSize,
@@ -191,6 +194,8 @@ async function transferWithProgress(
         callback(new Error('Chromium snapshot archive length did not match metadata.'));
       } else if (checksum && checksum.digestBase64() !== archive?.crc32c) {
         callback(new Error('Chromium snapshot archive CRC32C did not match metadata.'));
+      } else if (sha256 && sha256.digest('hex') !== archive?.sha256) {
+        callback(new Error('Chromium snapshot archive SHA-256 did not match the pin.'));
       } else {
         callback();
       }

@@ -1,4 +1,4 @@
-import { pinMacSnapshotArchive } from '../../src/lib/snapshot-archive-metadata.js';
+import { pinMacSnapshotArchive, windowsChromium70Archive } from '../../src/lib/snapshot-archive-metadata.js';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -98,6 +98,17 @@ describe('selected Chromium archive metadata', () => {
     }, 'Mac_Arm', revision)).toThrow('No exact Chromium snapshot archive');
   });
 
+  it('keeps the historical Windows archive an explicit pin, not a metadata wildcard', () => {
+    const pin = windowsChromium70Archive();
+    expect(Object.isFrozen(pin)).toBe(true);
+    expect(pin.name).toBe('Win_x64/587811/chrome-win32.zip');
+    expect(pin.generation).toBe('1535669834391189');
+    expect(pin.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(new URL(pin.mediaLink).searchParams.get('generation')).toBe(pin.generation);
+    expect(() => decodeSnapshotArchive({ items: [pin] }, 'Win_x64', '587811'))
+      .toThrow('No exact Chromium snapshot archive');
+  });
+
   it('does not choose between duplicate exact rows', () => {
     const item = { name: macObject, mediaLink: macMediaLink };
     expect(() => decodeSnapshotArchive({ items: [item, item] }, 'Mac_Arm', revision))
@@ -188,6 +199,23 @@ describe(`downloader with guarded fetch and local fixtures (${host})`, () => {
     jest.useRealTimers();
     jest.restoreAllMocks();
     await rm(home, { recursive: true, force: true });
+  });
+
+  it.each([true, false])('accepts the generation-pinned stream only with the correct SHA-256 (%s)', async correct => {
+    const generation = '1535669834391189';
+    const sha256 = correct
+      ? '15e2b0d3c33891ebb0f1ef609ec419420c20e320ce94c65fbc8c3312448eb225'
+      : '0'.repeat(64);
+    fetchMock.mockImplementation(async () => new Response(checkText, {
+      headers: { 'x-goog-generation': generation, 'content-length': String(checkText.length) },
+    }));
+    const result = downloadSnapshotArchive({ ...snapshot, generation, sha256 }, outputPath);
+    if (correct) {
+      await result;
+      expect(await readFile(outputPath, 'utf8')).toBe(checkText);
+    } else {
+      await expect(result).rejects.toThrow('SHA-256 did not match the pin');
+    }
   });
 
   function runChildFixture(fixture: string): void {
