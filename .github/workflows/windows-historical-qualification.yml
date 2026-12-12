@@ -1,0 +1,47 @@
+name: Windows historical Chromium qualification
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-historical-qualification.yml'
+      - 'scripts/windows-historical/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: windows-2025
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        milestone: [50, 70]
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - name: Verify exact archive and staged PE identity
+        shell: pwsh
+        env:
+          CHVM_WINDOWS_HISTORICAL_MILESTONE: ${{ matrix.milestone }}
+        run: |
+          ./scripts/windows-historical/check-archive.ps1 -Milestone $env:CHVM_WINDOWS_HISTORICAL_MILESTONE
+      - name: Render only the local test page with stock Chromium 70 protections
+        if: matrix.milestone == 70
+        run: node scripts/windows-historical/check-render.mjs
+      - name: Remove only this job's private staging directory
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:CHVM_WINDOWS_HISTORICAL_ROOT) {
+            $root = [IO.Path]::GetFullPath($env:CHVM_WINDOWS_HISTORICAL_ROOT)
+            if ((Split-Path -Parent $root) -cne ([IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\'))) { throw 'Unexpected staging root' }
+            if ((Split-Path -Leaf $root) -notmatch '^chvm-win-legacy-[0-9a-f]{32}$') { throw 'Unexpected staging path' }
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }
