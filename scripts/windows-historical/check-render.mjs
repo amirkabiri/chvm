@@ -107,6 +107,8 @@ try {
     '--headless', '--disable-gpu', '--enable-logging=stderr', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-component-update', '--disable-quic',
     '--proxy-server=http://127.0.0.1:' + proxyPort,
+    // Chromium before M72 did not implicitly exempt loopback from manual proxies.
+    '--proxy-bypass-list=127.0.0.1',
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
     'http://127.0.0.1:' + fixturePort + visibleUri,
   ], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -125,7 +127,7 @@ try {
     });
   });
   const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error('Timed out awaiting local layout and renderer evidence.')), 60_000);
+    timer = setTimeout(() => reject(new Error('Timed out awaiting local layout and renderer evidence; local GETs ' + getCount + '; local POSTs ' + postCount)), 60_000);
   });
   await Promise.race([proof, timeout, exit]);
   assert.ok(observer, 'Missing attributed renderer observation');
