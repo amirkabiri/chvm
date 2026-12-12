@@ -222,8 +222,10 @@ if (box.width === 192 && box.height === 96) {{
         server_thread = threading.Thread(target=server.serve_forever, daemon=True)
         server_thread.start()
         url = f"http://127.0.0.1:{server.server_port}{fixture_path}"
+        # Firefox 131+ ignores --no-remote. The fixture uses a fresh private
+        # profile and verifies its own child process inside a loopback-only namespace.
         proc = subprocess.Popen(
-            [str(binary), "--no-remote", "--profile", str(profile), "--headless",
+            [str(binary), "--profile", str(profile), "--headless",
              "--window-size", f"{PAGE_SIZE[0]},{PAGE_SIZE[1]}", "--screenshot",
              str(screenshot), url],
             env=env, stdout=output_file, stderr=subprocess.STDOUT, start_new_session=True,
