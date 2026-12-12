@@ -1,9 +1,11 @@
 """Exact npm shim test; synthetic fixture and completely mocked transport."""
 import errno
+import fcntl
 import json
 import math
 import os
 from pathlib import Path
+from collections import Counter
 import pty
 import re
 import select
@@ -136,11 +138,50 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     print(json.dumps({"initialNativeCalls": [json.loads(line) for line in initial_timings.read_text().splitlines()]}))
     assert "fixture-private-selector" not in content and str(home) not in content
 
+    # Two known controls for the exact same installed helper. Its existing
+    # exit 4 does not distinguish these causes on a real unexpected refusal.
+    def expect_storage_refusal(label, target_home):
+        timing = root / ("known-" + label)
+        result = run_cli(shim, ["open", "fixture-private-selector"], {
+            **env, "CHVM_HOME": str(target_home), "CHVM_FIXTURE_HELPER_TIMES": str(timing)
+        })
+        assert (result.returncode, result.stdout, result.stderr) == (
+            failed.returncode, failed.stdout, failed.stderr
+        )
+        sample, = map(json.loads, timing.read_text().splitlines())
+        assert (sample["category"], sample["operation"], sample["status"],
+                sample["code"], sample["signal"], sample["deadlineMs"]) == (
+                    "storage-or-lock-refused", "write-v1", 4, None, None, 45,
+                )
+        print(json.dumps({"knownControl": label, "category": sample["category"],
+                          "durationMs": round(sample["durationMs"], 3)}), flush=True)
+
+    store_before = home / "command-diagnostics-macos-v1"
+    def known_history(directory):
+        return {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in directory.glob("slot-*")}
+
+    before = known_history(store_before)
+    assert len(before) == 2
+    with (store_before / "lock").open("r+b") as held:
+        fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        expect_storage_refusal("heldLock", home)
+    assert known_history(store_before) == before
+
+    unsafe_home = root / "unsafe-store-home"
+    unsafe_home.mkdir(mode=0o700)
+    catalog = "available.mac_arm.json"
+    shutil.copy2(home / catalog, unsafe_home / catalog)
+    redirected = unsafe_home / "command-diagnostics-macos-v1"
+    redirected.symlink_to(store_before, target_is_directory=True)
+    expect_storage_refusal("symlinkStore", unsafe_home)
+    assert redirected.is_symlink() and known_history(store_before) == before
+
     def stall_summary(path, expected_op, normal_deadline_ms):
         samples = [json.loads(line) for line in path.read_text().splitlines()]
         assert len(samples) == 1, "expected only one stalled helper call"
         sample = samples[0]
         assert sample["operation"] == expected_op
+        assert sample["category"] == "deadline-killed"
         assert sample["status"] is None and sample["code"] == "ETIMEDOUT"
         assert sample["signal"] == "SIGKILL"
         assert sample["deadlineMs"] == normal_deadline_ms
@@ -202,7 +243,12 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
             samples = [json.loads(line) for line in timing.read_text().splitlines()]
             assert len(samples) == 1
             sample = samples[0]
-            assert sample["operation"] == "write-v1" and sample["status"] == status and sample["code"] is None
+            expected_category = "input-or-host-refused" if status == 2 else "accepted"
+            if (sample["operation"], sample["status"], sample["category"]) != (
+                "write-v1", status, expected_category
+            ):
+                print(json.dumps({"freshWriteUnexpected": sample}), flush=True)
+                raise AssertionError("fresh diagnostic write did not have the expected status")
             pair[status] = sample["durationMs"]
             if status == 2 and index % 2:
                 assert not fresh_slots.exists(), "rejected first write created a store"
@@ -245,13 +291,18 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     print("Installed npm shim verified cached update, failed open, cancel and exact feedback payload offline.")
     samples = [json.loads(line) for line in timings.read_text().splitlines()]
     assert len(samples) == 42, "missing or extra native calls"
-    recorded = [r for r in samples if r["status"] == 0 and r["code"] is None]
+    recorded = [r for r in samples if r["category"] == "accepted"]
+    failure_groups = Counter(r["category"] for r in samples if r["category"] != "accepted")
+    if failure_groups:
+        print(json.dumps({"fullRingWriteFailures": dict(sorted(failure_groups.items())),
+                          "maxFailureMs": round(max(r["durationMs"] for r in samples
+                                                   if r["category"] != "accepted"), 3)}), flush=True)
     assert recorded, "native helper never succeeded"
     print(json.dumps({"nativeCalls": len(samples), "nativeAccepted": len(recorded),
           "fullRingNativeSampleCount": len(samples[2:]),
           "fullRingNativeP50Ms": round(median([r["durationMs"] for r in samples[2:]]), 2),
           "fullRingNativeP95Ms": round(p95([r["durationMs"] for r in samples[2:]]), 2)}), flush=True)
-    assert len(recorded) == len(samples), "a native write did not finish within the production deadline"
+    assert len(recorded) == len(samples), "a native write was not accepted; see fixed failure categories"
     assert all(len(rows) == 20 for rows in by_order.values())
     print(json.dumps({"shimPairs": len(enabled), "withHelperP95Ms": round(p95(enabled), 2),
           "withoutHelperP95Ms": round(p95(disabled), 2),

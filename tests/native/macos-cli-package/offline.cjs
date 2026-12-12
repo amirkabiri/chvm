@@ -18,6 +18,7 @@ https.request = (url, options, callback) => {
   return req;
 };
 
+const { describe: helperResult } = require('./classify-helper.cjs');
 const child = require('node:child_process');
 const spawn = child.spawnSync;
 child.spawnSync = function(command, ...args) {
@@ -47,8 +48,7 @@ child.spawnSync = function(command, ...args) {
   }
   const ms = Number(process.hrtime.bigint() - started) / 1e6;
   fs.appendFileSync(output, JSON.stringify({
-    durationMs: ms, operation, status: p.status, code: p.error?.code ?? null,
-    ...(stall ? { signal: p.signal, deadlineMs: args[1]?.timeout } : {}),
+    durationMs: ms, ...helperResult(operation, p), deadlineMs: args[1]?.timeout,
   }) + '\n');
   return p;
 };

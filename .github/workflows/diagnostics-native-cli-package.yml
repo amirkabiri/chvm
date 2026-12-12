@@ -69,6 +69,7 @@ jobs:
         with:
           version: 10.14.0
       - run: pnpm install --frozen-lockfile
+      - run: node --test tests/native/macos-cli-package/classify-helper.test.cjs
       - run: pnpm build
       - name: Pack the normal chvm bundle with one local-only candidate helper
         id: package

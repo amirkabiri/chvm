@@ -74,3 +74,22 @@ unqualified; do not average it away or claim a platform-wide cap from hosted
 samples. These are measurement criteria the maintainer must accept or revise
 before activation. Exact protected packaging and same-byte runtime verification
 are separate gates. This changes neither the timeout nor native storage behavior.
+
+The balanced run (49040678056) obtained all 120 expected writes in each measured
+cohort on three allocations. Exit callback p95 was 7.26–13.24 ms; paired added wall
+p95 was 16.74–35.52 ms. A fourth allocation failed before the balanced test:
+41 of 42 prerequisite full-ring writes were accepted. Its helper p95 was 22.55 ms.
+The original fixture did not retain the failed result classification, so it
+cannot identify the cause. The candidate did not meet the demonstrated write
+acceptance gate.
+
+The follow-up retains only bounded categories, elapsed time, and counts.
+An exact helper invocation with its lock held by the fixture, and again with a
+symlink at the private store name, must refuse with exit 4 and leave history
+unchanged. The forced bounded timeout must instead report an ETIMEDOUT outcome
+with SIGKILL and preserve history. Exit 4 remains a joint storage-or-lock refusal
+for unexpected real results: this fixture does not guess which filesystem state
+triggered it. No stderr, arguments, paths, or input/output bytes enter the
+classification. If an unexpected normal miss reappears, use that result before
+considering any optimization; a clean test cannot retroactively classify the old
+miss. Do not loosen the deadline or storage admission to improve sample counts.

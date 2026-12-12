@@ -1,4 +1,5 @@
 """Compare full CLI exit cost using the exact installed npm bundle."""
+from collections import Counter
 import hashlib
 import json
 import math
@@ -94,12 +95,15 @@ with tempfile.TemporaryDirectory(prefix="chvm-exit-benchmark.", dir=Path.home())
     # cancels a linear scheduling trend within each block; BAAB in alternate
     # blocks switches direction. Compare within blocks, never across hosts.
     expected = {}
+    total_failures = Counter()
     for label, cmd, code in (("cachedUpdate", ["update"], 0),
                              ("failedOpen", ["open", "inert-fixture-selector"], 1)):
         baseline, receipt, _ = run(control_shim, cmd)
         assert baseline[0] == code and receipt["calls"] == []
         expected[label] = baseline
         stats = {k: [] for k in ("helper", "withExit", "withoutExit", "pairedWall", "pairedExit")}
+        failures = Counter()
+        accepted = 0
         for index in range(blocks + warmup):
             order = (True, False, False, True) if index % 2 == 0 else (False, True, True, False)
             observed = {True: [], False: []}
@@ -110,10 +114,12 @@ with tempfile.TemporaryDirectory(prefix="chvm-exit-benchmark.", dir=Path.home())
                 assert 0 < sample["exitNs"] and len(calls) == int(enabled)
                 if enabled:
                     c = calls[0]
-                    assert (c["operation"], c["timeoutMs"], c["status"], c["error"], c["signal"]) == (
-                        "write-v1", 45, 0, None, None,
-                    )
+                    assert (c["operation"], c["timeoutMs"]) == ("write-v1", 45)
                     assert 0 < c["elapsedNs"] <= sample["exitNs"]
+                    if c["category"] != "accepted":
+                        failures[c["category"]] += 1
+                    elif index >= warmup:
+                        accepted += 1
                 observed[enabled].append((sample, wall))
             if index >= warmup:
                 for mode, history in ((True, "withExit"), (False, "withoutExit")):
@@ -128,7 +134,9 @@ with tempfile.TemporaryDirectory(prefix="chvm-exit-benchmark.", dir=Path.home())
                     - median(wall for _, wall in observed[False])
                 )
 
-        print(json.dumps({"cohort": label, "abBlocks": blocks, "acceptedWrites": len(stats["helper"]),
+        total_failures.update(failures)
+        print(json.dumps({"cohort": label, "abBlocks": blocks, "acceptedWrites": accepted,
+                          "failuresIncludingWarmup": dict(sorted(failures.items())),
                           **{key: summarize(value) for key, value in stats.items()},
                           "criteriaMet": {
                               "originalHelperP95": p95(stats["helper"]) <= provisional_helper_p95_ms,
@@ -147,11 +155,13 @@ with tempfile.TemporaryDirectory(prefix="chvm-exit-benchmark.", dir=Path.home())
     denied, sample, _ = run(shim, ["open", "inert-fixture-selector"], {"CHVM_FIXTURE_EXIT_STALL": "1"})
     assert denied == expected["failedOpen"] and len(sample["calls"]) == 1
     c = sample["calls"][0]
-    assert (c["operation"], c["timeoutMs"], c["status"], c["error"], c["signal"]) == (
-        "write-v1", 45, None, "ETIMEDOUT", "SIGKILL"
+    assert (c["operation"], c["timeoutMs"], c["category"], c["status"], c["code"], c["signal"]) == (
+        "write-v1", 45, "deadline-killed", None, "ETIMEDOUT", "SIGKILL"
     )
     # Harness guard, not a guarantee for all scheduler/kernel conditions.
     assert 40 <= ms(c["elapsedNs"]) <= ms(sample["exitNs"]) < 1000
     assert history() == before
     print(json.dumps({"stalledWriteMs": round(ms(c["elapsedNs"]), 3),
                       "fullExitMs": round(ms(sample["exitNs"]), 3), "unchangedHistory": True}), flush=True)
+
+    assert not total_failures, "a normal diagnostic write was not accepted"

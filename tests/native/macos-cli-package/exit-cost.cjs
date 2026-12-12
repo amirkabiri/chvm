@@ -4,6 +4,7 @@
 require('./offline.cjs');
 const { writeSync } = require('node:fs');
 const { basename } = require('node:path');
+const { describe: helperResult } = require('./classify-helper.cjs');
 const child = require('node:child_process');
 
 const fd = Number(process.env.CHVM_FIXTURE_EXIT_FD);
@@ -21,8 +22,7 @@ child.spawnSync = function(command, ...args) {
   const result = Reflect.apply(spawn, this, inject ? ['/bin/sleep', ['2'], options] : [command, ...args]);
   calls.push({
     elapsedNs: Number(process.hrtime.bigint() - start),
-    operation: argv[0], timeoutMs: options.timeout,
-    status: result.status, error: result.error?.code ?? null, signal: result.signal,
+    ...helperResult(argv[0], result), timeoutMs: options.timeout,
   });
   return result;
 };
