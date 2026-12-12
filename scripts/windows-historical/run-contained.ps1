@@ -46,8 +46,9 @@ $controlArgs = @('--silent','--output','NUL','--fail','--head','--max-time','8',
 & $control @controlArgs
 if ($LASTEXITCODE -ne 0) { throw 'External inert control was not reachable before adding its deny rule.' }
 
-# The IPv4 ranges exclude only 127.0.0.1; the fixture uses no IPv6.
-$nonFixtureAddresses = @('0.0.0.0-127.0.0.0','127.0.0.2-255.255.255.255','::/0')
+# Ask stock Windows Firewall to block all remote addresses for the exact images.
+# If this also blocks local loopback on the host, the inert loopback check aborts before browser launch.
+$nonFixtureAddresses = @('Any')
 $created = [Collections.Generic.List[string]]::new()
 $browserStepStarted = $false
 try {
