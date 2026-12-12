@@ -17,7 +17,7 @@ on:
       - 'tests/smoke/firefox_profile_coexistence.py'
       - 'src/lib/firefox-launch-tree.ts'
       - 'tests/smoke/check-firefox-launch-tree.ts'
-      - 'tests/fixtures/firefox-launch/153.9.0esr-linux64.json'
+      - 'src/lib/firefox-launch-153.9.0esr-linux64.json'
   workflow_dispatch:
 
 permissions:

@@ -3,7 +3,7 @@ import { lstat, mkdir, mkdtemp, realpath, rmdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { findFirefoxMozilla } from './firefox-mozilla.js';
 import { verifyFirefoxLaunchTree } from './firefox-launch-tree.js';
-import reviewed from '../../tests/fixtures/firefox-launch/153.9.0esr-linux64.json';
+import reviewed from './firefox-launch-153.9.0esr-linux64.json';
 
 const launchable = '153.9.0esr';
 const displayVariables = [

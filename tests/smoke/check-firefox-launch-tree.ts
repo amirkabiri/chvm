@@ -6,7 +6,7 @@ async function main() {
   const [root] = process.argv.slice(2);
   if (process.argv.length !== 3 || root === undefined) throw new Error('Provide one Firefox root.');
   // This is a committed CI fixture, not metadata supplied by the install.
-  const raw = await readFile('tests/fixtures/firefox-launch/153.9.0esr-linux64.json', 'utf8');
+  const raw = await readFile('src/lib/firefox-launch-153.9.0esr-linux64.json', 'utf8');
   const inventory = JSON.parse(raw) as {
     archiveSha256: string;
     files: Record<string, { size: number; sha256: string }>;

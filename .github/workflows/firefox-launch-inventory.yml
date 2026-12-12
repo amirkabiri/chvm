@@ -4,7 +4,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/firefox-launch-inventory.yml'
-      - 'tests/fixtures/firefox-launch/**'
+      - 'src/lib/firefox-launch-153.9.0esr-linux64.json'
       - 'tests/smoke/derive_firefox_launch_inventory.py'
 
 permissions:
@@ -30,7 +30,7 @@ jobs:
             --max-filesize 85495448 --output "$archive" \
             https://archive.mozilla.org/pub/firefox/releases/153.9.0esr/linux-x86_64/en-US/firefox-153.9.0esr.tar.xz
           derive=tests/smoke/derive_firefox_launch_inventory.py
-          inventory=tests/fixtures/firefox-launch/153.9.0esr-linux64.json
+          inventory=src/lib/firefox-launch-153.9.0esr-linux64.json
           python3 "$derive" "$archive" > "$scratch/derived.json"
           cmp "$inventory" "$scratch/derived.json"
           echo 'Exact Mozilla archive reproduced the committed 53-file inventory.'
