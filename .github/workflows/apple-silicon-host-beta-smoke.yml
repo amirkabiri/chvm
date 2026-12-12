@@ -90,7 +90,8 @@ jobs:
             const row=(version)=>lines.findIndex(line=>line.startsWith(version+" "));
             assert.match(lines[row("138.0.7204.185")], /Stable \(snapshot\).*\* installed/);
             assert.match(lines[row("143.0.7448.0")], /Canary/);
-            assert.ok(row("138.0.7204.185") < row("143.0.7448.0"));
+            assert.ok(row("159.0.8154.0") < row("143.0.7448.0"));
+            assert.ok(row("143.0.7448.0") < row("138.0.7204.185"));
             assert.match(lines[row("50.0.2661.0")], /Preview/);
             assert.match(lines[row("80.0.3987.0")], /Preview/);
             const out=JSON.parse(fs.readFileSync("mixed-catalog.json","utf8"));
@@ -104,7 +105,7 @@ jobs:
             for (const version of ["50.0.2661.0","80.0.3987.0"]) {
               assert.equal(out.available.find(x=>x.version===version).channel,"Preview");
             }
-            console.log("Packaged Apple Silicon beta lists Stable-labeled snapshots first without changing JSON or removing M50/M80.");
+            console.log("Packaged Apple Silicon beta lists versions newest first without changing JSON or removing M50/M80.");
           ' "$mixed"
           for python in "$scratch/missing-python" "$scratch/old-python"; do
             if NODE_OPTIONS="--require=$scratch/deny-preview-network.cjs" CHVM_PREVIEW_PYTHON="$python" \
