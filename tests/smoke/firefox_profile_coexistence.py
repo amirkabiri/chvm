@@ -64,7 +64,7 @@ def main():
     require(sys.argv[2] == "20261202012535" and ini["App"]["BuildID"] == sys.argv[2],
             "Wrong installed Firefox build")
     baseline = int(process_status(os.getpid())["Seccomp_filters"])
-    active, evidence = {}, {}
+    active, evidence, observed = {}, {}, {}
     lock = threading.Lock()
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -84,9 +84,12 @@ def main():
                 return
             proc, profile = expected
             if kind == "page":
+                with lock:
+                    observed[token] = {"pageRequested": True}
                 body = (f'<meta charset="utf-8"><div id="sample" style="width:42px">Firefox</div>'
-                        f'<script>if(document.querySelector("#sample").offsetWidth===42)'
-                        f'new Image().src="/rendered/{token}";</script>').encode()
+                        f'<script>if(document.querySelector("#sample").offsetWidth===42){{'
+                        f'const marker = document.createElement("img");'
+                        f'marker.src="/rendered/{token}";document.body.appendChild(marker);}}</script>').encode()
             else:
                 inode = peer_inode(self.client_address[1], self.server.server_port)
                 try:
@@ -95,12 +98,22 @@ def main():
                 except OSError:
                     executable, cmd = None, []
                 sandbox = content_sandbox_evidence(proc.pid, baseline)
-                if (proc.poll() is not None or executable != browser or os.fsencode(profile) not in cmd
-                        or not owns_peer(proc.pid, inode) or not sandbox):
+                checks = {
+                    "attemptedRenderProof": True,
+                    "live": proc.poll() is None,
+                    "expectedExecutable": executable == browser,
+                    "expectedProfileArg": os.fsencode(profile) in cmd,
+                    "clientSocketSeen": bool(inode and inode != "0"),
+                    "clientSocketOwned": owns_peer(proc.pid, inode),
+                    "contentSandbox": bool(sandbox),
+                }
+                with lock:
+                    observed.setdefault(token, {}).update(checks)
+                    if all(checks.values()):
+                        evidence[token] = True
+                if not all(checks.values()):
                     self.send_error(409)
                     return
-                with lock:
-                    evidence[token] = True
                 body = b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8" if kind == "page" else "image/svg+xml")
@@ -142,7 +155,8 @@ def main():
                         require(all(process.poll() is None for process in processes),
                                 "Expected separate live Firefox processes")
                         time.sleep(0.05)
-                    require(evidence.get(token), f"No process-bound render marker for {name} profile")
+                    require(evidence.get(token), f"No process-bound render marker for {name} profile: "
+                            + json.dumps(observed.get(token, {}), sort_keys=True))
                 require(len({proc.pid for proc in processes}) == 2 and
                         all(proc.poll() is None for proc in processes),
                         "Both fixture Firefox processes must remain live")
