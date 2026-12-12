@@ -10,7 +10,7 @@ const revision = '1048383', versionLabel = '108.0.5306.0';
 const host = process.platform + '-' + process.arch;
 const extension = {
   'darwin-arm64': ['chrome-mac', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'],
-  'win32-x64': ['chrome-win', 'chrome.exe'],
+  'win32-x64': ['chrome.exe'],
 };
 assert.ok(Object.hasOwn(extension, host), 'Unsupported test host');
 const metadata = JSON.parse(await readFile(join(pkg, 'package.json'), 'utf8'));
