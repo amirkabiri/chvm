@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  claimCachedReleaseNotice,
+  readCachedReleaseNotice,
   eligibleForReleaseNotice,
   reserveReleaseCheck,
   runReleaseNoticeWorker,
@@ -110,7 +110,7 @@ describe('cached release notice', () => {
         return pending;
       },
     });
-    expect(claimCachedReleaseNotice(home, '1.12.1', start)).toBeUndefined();
+    expect(readCachedReleaseNotice(home, '1.12.1', start)).toBeUndefined();
     await runReleaseNoticeWorker({
       home,
       ticket,
@@ -123,9 +123,9 @@ describe('cached release notice', () => {
     expect(requests).toBe(1);
     resolve(Response.json({ latest: '1.12.2' }));
     await slow;
-    expect(claimCachedReleaseNotice(home, '1.12.2', start + 1)).toBeUndefined();
-    expect(claimCachedReleaseNotice(home, '1.12.1', start + 1)).toBe('1.12.2');
-    expect(claimCachedReleaseNotice(home, '1.12.1', start + 2)).toBeUndefined();
+    expect(readCachedReleaseNotice(home, '1.12.2', start + 1)).toBeUndefined();
+    expect(readCachedReleaseNotice(home, '1.12.1', start + 1)).toBe('1.12.2');
+    expect(readCachedReleaseNotice(home, '1.12.1', start + 2)).toBe('1.12.2');
   });
 
   it('preserves the prior success on network failure, but never prints it once expired', async () => {
@@ -146,34 +146,30 @@ describe('cached release notice', () => {
       },
     });
     expect(
-      claimCachedReleaseNotice(home, '1.0.0', start + 24 * 60 * minute)
+      readCachedReleaseNotice(home, '1.0.0', start + 24 * 60 * minute)
     ).toBeUndefined();
-    expect(claimCachedReleaseNotice(home, '1.0.0', later)).toBe('2.0.0');
+    expect(readCachedReleaseNotice(home, '1.0.0', later)).toBe('2.0.0');
   });
 
-  it('does not show a release again after the public tag moves back and returns', async () => {
-    const cache = async (latest: string, now: number) =>
-      runReleaseNoticeWorker({
-        home,
-        ticket: reserveReleaseCheck(home, now)!,
-        now: () => now,
-        request: async () => Response.json({ latest }),
-      });
-    const rolling = 10 * minute;
-    await cache('2.0.0', start);
-    expect(claimCachedReleaseNotice(home, '1.0.0', start)).toBe('2.0.0');
-    await cache('1.9.0', start + rolling);
-    expect(
-      claimCachedReleaseNotice(home, '1.0.0', start + rolling)
-    ).toBeUndefined();
-    await cache('2.0.0', start + 2 * rolling);
-    expect(
-      claimCachedReleaseNotice(home, '1.0.0', start + 2 * rolling)
-    ).toBeUndefined();
-    await cache('2.0.1', start + 3 * rolling);
-    expect(claimCachedReleaseNotice(home, '1.0.0', start + 3 * rolling)).toBe(
-      '2.0.1'
-    );
+  it('ignores the legacy shown marker without changing the cache', async () => {
+    const ticket = reserveReleaseCheck(home, start)!;
+    await runReleaseNoticeWorker({
+      home,
+      ticket,
+      now: () => start,
+      request: async () => Response.json({ latest: '2.0.0' }),
+    });
+    const file = join(home, '.release-notice', 'state.json');
+    const data = JSON.stringify({
+      ...JSON.parse(readFileSync(file, 'utf8')),
+      shown: '2.0.0',
+    });
+    writeFileSync(file, data);
+    expect(readCachedReleaseNotice(home, '1.0.0', start)).toBe('2.0.0');
+    expect(readCachedReleaseNotice(home, '1.0.0', start + 1)).toBe('2.0.0');
+    expect(readCachedReleaseNotice(home, '2.0.0', start + 1)).toBeUndefined();
+    expect(readCachedReleaseNotice(home, '2.1.0', start + 1)).toBeUndefined();
+    expect(readFileSync(file, 'utf8')).toBe(data);
   });
 
   it('skips expired and wrong tickets before calling transport', async () => {
@@ -214,7 +210,7 @@ describe('cached release notice', () => {
       now: () => start,
       request: async () => factory(),
     });
-    expect(claimCachedReleaseNotice(home, '1.0.0', start)).toBeUndefined();
+    expect(readCachedReleaseNotice(home, '1.0.0', start)).toBeUndefined();
   });
 
   it('steers around malformed state instead of launching a new check', async () => {

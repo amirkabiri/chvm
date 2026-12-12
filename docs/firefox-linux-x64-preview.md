@@ -1,14 +1,14 @@
 # Mozilla Firefox Linux x64 preview
 
-chvm manages these exact Mozilla Firefox ESR builds (en-US), verified on Ubuntu 22.04 x64:
+chvm manages these exact Mozilla Firefox ESR builds (en-US), verified on stock Ubuntu 22.04 and 24.04 x64:
 
 | Exact selector | Mozilla build ID | Managed render |
 | --- | --- | --- |
-| `140.0esr` (historical) | `20250617121454` | [Ubuntu 22.04 x64](https://github.com/amirkabiri/chvm/actions/runs/47709119407/job/146270416729) |
-| `153.8.0esr` | `20261117185949` | [Ubuntu 22.04 x64](https://github.com/amirkabiri/chvm/actions/runs/47709119407/job/146270416796) |
-| `153.9.0esr` | `20261202012535` | [Ubuntu 22.04 x64](https://github.com/amirkabiri/chvm/actions/runs/48079659224/job/147523915956) |
+| `140.0esr` (historical) | `20250617121454` | [Ubuntu 22.04 x64](https://github.com/amirkabiri/chvm/actions/runs/47709119407/job/146270416729) · [Ubuntu 24.04 x64](https://github.com/amirkabiri/chvm/actions/runs/48752548862/job/149871675977) |
+| `153.8.0esr` | `20261117185949` | [Ubuntu 22.04 x64](https://github.com/amirkabiri/chvm/actions/runs/47709119407/job/146270416796) · [Ubuntu 24.04 x64](https://github.com/amirkabiri/chvm/actions/runs/48752548862/job/149871676385) |
+| `153.9.0esr` | `20261202012535` | [Ubuntu 22.04 x64](https://github.com/amirkabiri/chvm/actions/runs/48079659224/job/147523915956) · [Ubuntu 24.04 x64](https://github.com/amirkabiri/chvm/actions/runs/48752548862/job/149871676485) |
 
-Use these pinned builds only on trusted test content, in an isolated environment with a disposable profile. The smoke tests ran Firefox as a non-root user in a loopback-only network namespace and verified a local render with content-process sandboxing active. chvm does not manage or disable Firefox's own updater.
+Use these pinned builds only on trusted test content, in an isolated environment with a disposable profile. The smoke tests ran Firefox as a non-root user in a loopback-only network namespace and verified a local render with content-process sandboxing active. Ubuntu 24.04 also reported a PID-namespace denial; the tests verify the measured content-process protections, not identical internal isolation to 22.04. chvm does not manage or disable Firefox's own updater.
 
 Requirements: Linux x86-64, Node.js 20 or newer, a non-root user, GNU tar at `/usr/bin/tar`, `xz`, and Firefox's normal runtime libraries (e.g. GTK 3 on Ubuntu). Use a user-owned `CHVM_HOME` that is not group- or world-writable. The installer verifies the exact Mozilla archive's pinned size and SHA-256 before placing it under `CHVM_HOME/providers/firefox-mozilla/linux64/<selector>`. The pins can coexist there.
 
