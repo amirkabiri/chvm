@@ -139,16 +139,24 @@ def probe(root, pin, host_net):
     marker = secrets.token_hex(16)
     result = threading.Event()
     requested = threading.Event()
+    reported = set()
     html = f"""<!doctype html>
 <meta charset="utf-8"><title>Local Chromium fixture</title>
 <div id="fixture" style="width:137px;height:52px;background:#1262ad">Local fixture</div>
 <script>
+function report(stage) {{
+  var request = new XMLHttpRequest();
+  request.open('GET', '/marker/{marker}/' + stage, true);
+  request.send();
+}}
+report('script');
+var node = document.getElementById('fixture');
+if (node.getBoundingClientRect().width === 137) report('layout');
+if (navigator.userAgent.indexOf('Chrome/{expected}') >= 0) report('identity');
 requestAnimationFrame(function () {{
   requestAnimationFrame(function () {{
-    var node = document.getElementById('fixture');
-    if (node.getBoundingClientRect().width !== 137 ||
-        navigator.userAgent.indexOf('Chrome/{expected}') < 0) return;
-    new Image().src = '/rendered/{marker}';
+    if (node.getBoundingClientRect().width === 137 &&
+        navigator.userAgent.indexOf('Chrome/{expected}') >= 0) report('frames');
   }});
 }});
 </script>""".encode()
@@ -163,8 +171,13 @@ requestAnimationFrame(function () {{
                 self.end_headers()
                 self.wfile.write(html)
                 return
-            if self.path == f"/rendered/{marker}" and requested.is_set():
-                result.set()
+            prefix = f"/marker/{marker}/"
+            stage = self.path.removeprefix(prefix)
+            if (self.path != stage and requested.is_set()
+                    and stage in {"script", "layout", "identity", "frames"}):
+                reported.add(stage)
+                if reported == {"script", "layout", "identity", "frames"}:
+                    result.set()
                 self.send_response(204)
             else:
                 self.send_response(404)
@@ -210,8 +223,10 @@ requestAnimationFrame(function () {{
             with (root / "browser.stderr").open("rb") as log:
                 log.seek(max(0, os.fstat(log.fileno()).st_size - 1800))
                 diagnostic = log.read(1800).decode("utf-8", errors="replace").replace(str(root), "<scratch>")
+            sandbox_seen = renderer_is_sandboxed(browser, binary)
             raise RuntimeError(f"Browser did not qualify: exit={browser.poll()} "
-                               f"requested={requested.is_set()} rendered={result.is_set()}: {diagnostic}")
+                               f"requested={requested.is_set()} markers={sorted(reported)} "
+                               f"sandbox_observed={sandbox_seen}: {diagnostic}")
         finally:
             if browser is not None and browser.poll() is None:
                 os.killpg(browser.pid, signal.SIGTERM)
