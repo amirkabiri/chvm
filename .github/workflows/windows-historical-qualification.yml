@@ -32,9 +32,12 @@ jobs:
           CHVM_WINDOWS_HISTORICAL_MILESTONE: ${{ matrix.milestone }}
         run: |
           ./scripts/windows-historical/check-archive.ps1 -Milestone $env:CHVM_WINDOWS_HISTORICAL_MILESTONE
-      - name: Render only the local test page with stock Chromium 70 protections
-        if: matrix.milestone == 70
-        run: node scripts/windows-historical/check-render.mjs
+      - name: Prove containment, then observe local layout and Windows renderer restrictions
+        shell: pwsh
+        env:
+          CHVM_WINDOWS_HISTORICAL_MILESTONE: ${{ matrix.milestone }}
+        run: |
+          ./scripts/windows-historical/run-contained.ps1 -Milestone $env:CHVM_WINDOWS_HISTORICAL_MILESTONE
       - name: Remove only this job's private staging directory
         if: always()
         shell: pwsh

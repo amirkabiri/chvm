@@ -4,7 +4,8 @@
 param(
   [Parameter(Mandatory)][ValidateRange(1, 2147483647)][int] $BrowserPid,
   [Parameter(Mandatory)][string] $BrowserPath,
-  [Parameter(Mandatory)][string] $ProfilePath
+  [Parameter(Mandatory)][string] $ProfilePath,
+  [ValidateSet('headless','graphical')][string] $Mode = 'headless'
 )
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess -or -not $env:RUNNER_TEMP) {
@@ -148,11 +149,12 @@ if (-not $brokerRow -or -not $brokerRow.CommandLine -or -not $brokerRow.Creation
   throw 'Fixture broker is not observable.'
 }
 $brokerArgs = [ChvmRendererObservation]::SplitArgs($brokerRow.CommandLine)
+$matchingMode = [bool](@($brokerArgs | Where-Object { $_ -cmatch '^--headless(?:=chrome|=new)?$' }).Count)
 $profiles = @($brokerArgs | Where-Object { $_.StartsWith('--user-data-dir=', [StringComparison]::Ordinal) })
 if ($profiles.Count -ne 1 -or -not (Is-Same $profiles[0] ('--user-data-dir=' + $profile)) -or
-    -not (@($brokerArgs | Where-Object { $_ -cmatch '^--headless(?:=chrome|=new)?$' }).Count) -or
+    $matchingMode -ne ($Mode -eq 'headless') -or
     @($brokerArgs | Where-Object { $_ -cmatch '^--type=' }).Count) {
-  throw 'Observation target is not the expected headless fixture broker.'
+  throw 'Observation target is not the expected fixture broker and requested display mode.'
 }
 $broker = [ChvmRendererObservation]::Read($BrowserPid)
 if (-not (Is-Same $broker.Image $image) -or -not (Test-Creation $brokerRow $broker)) {

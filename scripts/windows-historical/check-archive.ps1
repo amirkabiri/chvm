@@ -6,7 +6,7 @@ if ($env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64' -or
 }
 
 # Exact official object metadata and independently measured archive/executable hashes.
-# M50 requires a separate graphical qualification; this workflow never starts it.
+# Archive staging does not launch either browser; runtime evidence is a separate step.
 $pins = @{
   '50' = @{
     key = 'Win/378086/chrome-win32.zip'
