@@ -1,6 +1,7 @@
 import packageJson from '../../package.json';
 import { listAppleSiliconTrialPins, findAppleSiliconTrialPin } from './apple-silicon-trial-pin.js';
 import type { CachedChromiumVersion } from './storage.js';
+import { readEapChoice } from './eap-preferences.js';
 
 export interface HostPreviewEntry extends CachedChromiumVersion {
   readonly appleSiliconPreview?: true;
@@ -9,8 +10,27 @@ export interface HostPreviewEntry extends CachedChromiumVersion {
 export function appleSiliconHostPreviewEnabled(
   nativeAppleSilicon: boolean, version: string = packageJson.version,
   optIn: string | undefined = process.env.CHVM_APPLE_SILICON_PREVIEW,
+  saved?: boolean,
 ): boolean {
-  return nativeAppleSilicon && (optIn === '1' || /^\d+\.\d+\.\d+-beta\.pr[1-9]\d*\.g[a-f0-9]{40}$/.test(version));
+  if (!nativeAppleSilicon) return false;
+  if (optIn === '0' || optIn === '1') return optIn === '1';
+  return saved ?? /^\d+\.\d+\.\d+-beta\.pr[1-9]\d*\.g[a-f0-9]{40}$/.test(version);
+}
+
+export async function savedAppleSiliconPreview(home: string): Promise<boolean | undefined> {
+  try {
+    return await readEapChoice(home, 'apple-silicon-chromium');
+  } catch {
+    // A missing, unreadable, or invalid preference must never opt in.
+    return;
+  }
+}
+
+export async function appleSiliconPreviewForHome(native: boolean, home: string): Promise<boolean> {
+  if (!native) return false;
+  const env = process.env.CHVM_APPLE_SILICON_PREVIEW;
+  return appleSiliconHostPreviewEnabled(true, undefined, env,
+    env === '0' || env === '1' ? undefined : await savedAppleSiliconPreview(home));
 }
 
 const major = (version: string): number => Number(version.split('.')[0]);
