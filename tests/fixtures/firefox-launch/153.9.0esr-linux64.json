@@ -1,0 +1,217 @@
+{
+  "archiveSha256": "59d3245692ab4522bac50a8fe06d55e5783f95fe0bae9416bc93b113d3d8bc99",
+  "files": {
+    "firefox/application.ini": {
+      "sha256": "9ababdc7afacb7315242dfbfe7266a55045a4c581edab28423e22408ced5c350",
+      "size": 902
+    },
+    "firefox/browser/chrome/icons/default/default128.png": {
+      "sha256": "9926bbb47e152c9747c8e7fbe9d7679fbcf221a4aa13400cbf1d2da3210d1b20",
+      "size": 13513
+    },
+    "firefox/browser/chrome/icons/default/default16.png": {
+      "sha256": "742a5ed5a88075540a018629b6c4ee7f39a6fc89f4d75c2c136e002204ac024b",
+      "size": 722
+    },
+    "firefox/browser/chrome/icons/default/default32.png": {
+      "sha256": "e4e889d71d93c2a171cbd92ca2fba2fca3a04ab61e6fc8a703683cf4e3d83ba1",
+      "size": 1948
+    },
+    "firefox/browser/chrome/icons/default/default48.png": {
+      "sha256": "d9df64a49f932e5f7c8e1f5fccc0b998dafb57f9a7ed2ac9a8e4a43bed45eb1a",
+      "size": 3448
+    },
+    "firefox/browser/chrome/icons/default/default64.png": {
+      "sha256": "12130ce8511f4a348c25380ba9b70b80b2ff0680e4ee801367bf0dbb5e94c00a",
+      "size": 5459
+    },
+    "firefox/browser/omni.ja": {
+      "sha256": "5882058221306806597d875e8d6244054863557b2eae928b5d2d2f7c02668142",
+      "size": 53665521
+    },
+    "firefox/crashhelper": {
+      "sha256": "7fff3870d40eeaae5626d29d140c44d42f48d2f50b4dc76e414f14dd59c5bf42",
+      "size": 3378424
+    },
+    "firefox/crashreporter": {
+      "sha256": "8ad705d17bd520da4c86366b29f6dde4b870b05c3482b9c8cd84e691651cb2c4",
+      "size": 4438064
+    },
+    "firefox/defaults/pref/channel-prefs.js": {
+      "sha256": "eeef53731fb30d5fc8cdc4ea9dc44bd3e7216f47941471dbb4d75a5fbbacff5d",
+      "size": 425
+    },
+    "firefox/dependentlibs.list": {
+      "sha256": "621f575eaaf819dd0b18976c6a8a94d1caae95a9c748f4c9058a052395a4d173",
+      "size": 189
+    },
+    "firefox/distribution/distribution.ini": {
+      "sha256": "27dbb82dacc97850681ce51bdaac18b3f69f02fa744415b24d911c45e1461596",
+      "size": 77
+    },
+    "firefox/firefox": {
+      "sha256": "d524e6214721531c16193be1ecc24107824565bda3dbb209fe8c758923a7f7fb",
+      "size": 5520
+    },
+    "firefox/firefox-bin": {
+      "sha256": "cf1fd98f25990d75d35e0035f6ba626564dd7ed707c401a028cf10e23d2b2110",
+      "size": 641776
+    },
+    "firefox/firefox-bin.sig": {
+      "sha256": "09531b37698a308253f455c315739e76d305ca570ce94091217bd34a408f0323",
+      "size": 1449
+    },
+    "firefox/firefox.sig": {
+      "sha256": "f3160d9e7ffbdc2114337729ced1e0c76d49b6299f19bc2bb287a4af4eaf966b",
+      "size": 1449
+    },
+    "firefox/fonts/TwemojiMozilla.ttf": {
+      "sha256": "6d90152ee0d29e82fe2a87793af5aa4b7ad13e6538360889e141e81ed299ee8e",
+      "size": 1474284
+    },
+    "firefox/glxtest": {
+      "sha256": "a0fcd9056aa32425a067ff20d2e174424b6cba2f89fac0b4bff992c126fb366b",
+      "size": 31928
+    },
+    "firefox/gmp-clearkey/0.1/libclearkey.so": {
+      "sha256": "c8ae6b9668923efb1b9719f9b9cb0d5bd6671867922ab2ecf922ae86b1e125f8",
+      "size": 83744
+    },
+    "firefox/gmp-clearkey/0.1/libclearkey.so.sig": {
+      "sha256": "91803c8bdc9d97a6089a9585c1d285efc74d461a74a4d5c950d7a6e29fc0e45e",
+      "size": 1449
+    },
+    "firefox/gmp-clearkey/0.1/manifest.json": {
+      "sha256": "b7d65e60cccb80ffb2e95b5ae7e355d2c8c37575e886eef4325ca04fa7ba68fc",
+      "size": 225
+    },
+    "firefox/icons/updater.png": {
+      "sha256": "cab5e9bc9511b0690e696b378efa6753705b1182660d9829f5b3dc9f0398e5cc",
+      "size": 2153
+    },
+    "firefox/libfreeblpriv3.so": {
+      "sha256": "40619386fc0ac9623607340308dadb06ed9d12ad3c1447e690d901f88472cd59",
+      "size": 1306200
+    },
+    "firefox/libgkcodecs.so": {
+      "sha256": "528c98969cfe452abb219af294bf0cdf2190dde87980b0892dc6c3b8921d53d8",
+      "size": 9067848
+    },
+    "firefox/liblgpllibs.so": {
+      "sha256": "931c64d511d01d99c6dd7ce7ecdefbb36eb3b0a363b97f680308a04ca7371d88",
+      "size": 180112
+    },
+    "firefox/libmozavcodec.so": {
+      "sha256": "bfa6c91772fc6a16f11953662b690ae4b1295c8e078c2fc694a9ce88e6f5f717",
+      "size": 3839872
+    },
+    "firefox/libmozavutil.so": {
+      "sha256": "39c2674997a13223b1f06a7a712adafa7a4421eb4281ea5c222962e17288799c",
+      "size": 592648
+    },
+    "firefox/libmozgtk.so": {
+      "sha256": "d098038c244d8442c0bd4f357a2e46515037a69cd7626f721f25a935a9093301",
+      "size": 4576
+    },
+    "firefox/libmozinference.so": {
+      "sha256": "7431a295322cc8fc929b378d916ce586aea34e8670cfb6778e1b1a97282ac3d9",
+      "size": 1728144
+    },
+    "firefox/libmozsandbox.so": {
+      "sha256": "1865ceff7d6b62c8d47910414c1eb718ae2204360c0df94e918bcd8e899e5056",
+      "size": 209352
+    },
+    "firefox/libmozsqlite3.so": {
+      "sha256": "6fdfc340c5fd8d5023d7c1038c046f2bff0a41250defe18f340ac1963e7ff9a1",
+      "size": 1540448
+    },
+    "firefox/libmozwayland.so": {
+      "sha256": "5d97ea98427f521aa2680412f015eeebddd8c6291930fba9bb4dc3bf49cb8fd0",
+      "size": 13392
+    },
+    "firefox/libnspr4.so": {
+      "sha256": "2593ef67229fd426e7781c0c7594f7dbdf4cae3a1e09e73dab698cea06dc87e8",
+      "size": 218224
+    },
+    "firefox/libnss3.so": {
+      "sha256": "b5e0338935c5d3c8c109beb2dc2ed39f8026c7a31d4c004004b447bc5bae737d",
+      "size": 817536
+    },
+    "firefox/libnssutil3.so": {
+      "sha256": "d0008eb7d922d5d346200065313aedaf5636e17b87c549d4f83f87956c9bf115",
+      "size": 195896
+    },
+    "firefox/libonnxruntime.so": {
+      "sha256": "8031d70645f5f1624d8f86ccbda75ecf4cf972db8f0858dd340b33f21a9dc473",
+      "size": 10551040
+    },
+    "firefox/libplc4.so": {
+      "sha256": "69f7d0aefd593e7d0b956ed6937d6aa253521bd3388fe030697585fdba057789",
+      "size": 16712
+    },
+    "firefox/libplds4.so": {
+      "sha256": "d2c0415f6772e239ce7f2f14a307fd2c6724521600380ce6c86cce0412c35c12",
+      "size": 12408
+    },
+    "firefox/libsmime3.so": {
+      "sha256": "de3f13f5a8b8a148958248d7eb43c8aa576221689f08bf6dabd2fa4c2ea4a860",
+      "size": 177880
+    },
+    "firefox/libsoftokn3.so": {
+      "sha256": "f37ee5cd4081e398d7867c4974c2f9c0e347e3c5715d17b7d76b625d1807d0e7",
+      "size": 411248
+    },
+    "firefox/libssl3.so": {
+      "sha256": "ce4cda3fbe1c6d1dabff5351e6ecf3632ef7c2705c9181e999604c472aa116d1",
+      "size": 456120
+    },
+    "firefox/libxul.so": {
+      "sha256": "af44d1c6ad9be8f8b488e22b459556487d7bb65f830a60f82a8cc2337597292f",
+      "size": 183449752
+    },
+    "firefox/libxul.so.sig": {
+      "sha256": "589cd238b577f1983f82cd59bad01f59b6710f589431d870e6b4c0f33a782354",
+      "size": 1449
+    },
+    "firefox/omni.ja": {
+      "sha256": "f30340754308f16fb32e321da6adf825b195289c09342954cd9c6bcfd7006516",
+      "size": 43636447
+    },
+    "firefox/pingsender": {
+      "sha256": "c0c4883a095caac1f2ecde55d1a2f469c97b5dfe578b9896d9515f5ae98f9f32",
+      "size": 686608
+    },
+    "firefox/platform.ini": {
+      "sha256": "7bdc447592cea775a22e63007a2c2be90ea053ed4cc1d2859476133658f1d0ae",
+      "size": 166
+    },
+    "firefox/precomplete": {
+      "sha256": "ea83d205c60fdc2fd65d6302e8f7dc87eb167dc5dc56d915058c6b7e43f8012c",
+      "size": 1574
+    },
+    "firefox/removed-files": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    "firefox/update-settings.ini": {
+      "sha256": "2aebfcf0dc2b75565c47af2fe4c6eb206888cd2290882004333dd11774ad8c6c",
+      "size": 128
+    },
+    "firefox/updater": {
+      "sha256": "94954ebf2065ee959a3f4d12d4f03869e0bf5ea40075a1379c0a9f2a19363a3a",
+      "size": 311528
+    },
+    "firefox/updater.ini": {
+      "sha256": "334f5b32d0bc780eade423fdcbbf266b7a8d6308de78079a45e567e06f77f37b",
+      "size": 638
+    },
+    "firefox/vaapitest": {
+      "sha256": "b6a3b201979767fa2a9ce9cc30c8ba14d447a538bf0b6ce04542e9b23d49ab88",
+      "size": 24088
+    },
+    "firefox/vulkantest": {
+      "sha256": "d4391d6c079ef8e71f27dbb0b59ad5c0686530142ca1ea91afec952d43769307",
+      "size": 24240
+    }
+  }
+}

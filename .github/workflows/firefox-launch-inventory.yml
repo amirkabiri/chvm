@@ -1,0 +1,49 @@
+name: Firefox launch inventory
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/firefox-launch-inventory.yml'
+      - 'tests/fixtures/firefox-launch/**'
+      - 'tests/smoke/derive_firefox_launch_inventory.py'
+
+permissions:
+  contents: read
+
+jobs:
+  derive:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reproduce the exact reviewed inventory without launching Firefox
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d "${RUNNER_TEMP}/firefox-inventory.XXXXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          archive="$scratch/firefox.tar.xz"
+          curl --proto '=https' --fail --silent --show-error --max-time 90 \
+            --max-filesize 85495448 --output "$archive" \
+            https://archive.mozilla.org/pub/firefox/releases/153.9.0esr/linux-x86_64/en-US/firefox-153.9.0esr.tar.xz
+          derive=tests/smoke/derive_firefox_launch_inventory.py
+          inventory=tests/fixtures/firefox-launch/153.9.0esr-linux64.json
+          python3 "$derive" "$archive" > "$scratch/derived.json"
+          cmp "$inventory" "$scratch/derived.json"
+          echo 'Exact Mozilla archive reproduced the committed 53-file inventory.'
+          head -c 85495447 "$archive" > "$scratch/short.tar.xz"
+          cp "$archive" "$scratch/changed.tar.xz"
+          python3 -c 'from pathlib import Path; import sys; p = Path(sys.argv[1]); f = p.open("r+b"); f.seek(4096); byte = f.read(1); f.seek(4096); f.write(bytes([byte[0] ^ 1])); f.close()' "$scratch/changed.tar.xz"
+          test "$(wc -c < "$scratch/changed.tar.xz")" -eq 85495448
+          for input in "$scratch/short.tar.xz" "$scratch/changed.tar.xz"; do
+            if python3 "$derive" "$input" > "$scratch/rejected.json" 2> "$scratch/rejected.err"; then
+              echo 'An altered archive unexpectedly emitted launch metadata.' >&2
+              exit 1
+            fi
+            test ! -s "$scratch/rejected.json"
+            grep -Fx 'archive did not match the exact Mozilla pin' "$scratch/rejected.err"
+          done
+          echo 'Truncated and equal-length altered archives emitted no inventory.'
