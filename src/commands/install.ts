@@ -18,7 +18,7 @@ import {
 } from '../lib/storage.js';
 import { createLogger } from '../lib/logger.js';
 import { resolveVersion } from '../lib/chromium-selector.js';
-import { appleSiliconHostPreviewEnabled, withAppleSiliconPreview, appleSiliconHostPin } from '../lib/apple-silicon-host-catalog.js';
+import { appleSiliconPreviewForHome, withAppleSiliconPreview, appleSiliconHostPin } from '../lib/apple-silicon-host-catalog.js';
 import { resolveManagedAppleSiliconPython, stageManagedAppleSiliconSnapshot } from '../lib/experimental-mac-staging.js';
 import {
   fetchRevisionArchive,
@@ -129,7 +129,7 @@ export async function installChromium(
   return withLock(
     chvmHome,
     async () => {
-      const available = withAppleSiliconPreview(await readAvailableVersions(chvmHome), appleSiliconHostPreviewEnabled(isMacOSArm()));
+      const available = withAppleSiliconPreview(await readAvailableVersions(chvmHome), await appleSiliconPreviewForHome(isMacOSArm(), chvmHome));
 
       if (available.length === 0) {
         throw new Error(

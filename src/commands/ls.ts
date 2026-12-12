@@ -6,7 +6,7 @@ import { ChromiumRegistryTooLarge } from '../lib/installed-registry-encoding.js'
 
 import chalk from 'chalk';
 import { Command } from 'commander';
-import { appleSiliconHostPreviewEnabled, catalogRowsNewestFirst, withAppleSiliconPreview } from '../lib/apple-silicon-host-catalog.js';
+import { appleSiliconPreviewForHome, catalogRowsNewestFirst, withAppleSiliconPreview } from '../lib/apple-silicon-host-catalog.js';
 import { isMacOSArm } from '../lib/platform-check.js';
 import {
   getChvmHome,
@@ -61,7 +61,7 @@ export async function lsCommand(options: LsCommandOptions): Promise<void> {
     const chvmHome = getChvmHome();
     await ensureChvmDir(chvmHome);
 
-    const hostPreview = appleSiliconHostPreviewEnabled(isMacOSArm());
+    const hostPreview = await appleSiliconPreviewForHome(isMacOSArm(), chvmHome);
     const available = withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview);
     const installed = await readListRegistry(chvmHome);
 

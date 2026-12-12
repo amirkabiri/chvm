@@ -33,6 +33,11 @@ test('ordinary versions require exact opt-in, and non-Apple hosts never enable t
   assert.equal(appleSiliconHostPreviewEnabled(true, '1.17.0', '1'), true);
   assert.equal(appleSiliconHostPreviewEnabled(true, '1.17.0', 'true'), false);
   assert.equal(appleSiliconHostPreviewEnabled(false, '1.17.0', '1'), false);
+  assert.equal(appleSiliconHostPreviewEnabled(true, '1.17.0', '', true), true);
+  assert.equal(appleSiliconHostPreviewEnabled(true, beta, '', false), false);
+  assert.equal(appleSiliconHostPreviewEnabled(true, beta, '1', false), true);
+  assert.equal(appleSiliconHostPreviewEnabled(true, beta, '0', true), false);
+  assert.equal(appleSiliconHostPreviewEnabled(false, beta, '', true), false);
 });
 
 test('Newest-first display leaves Preview distinct from Stable and does not reorder the underlying catalog', () => {

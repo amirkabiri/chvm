@@ -5,6 +5,7 @@ on:
       - '.github/workflows/apple-silicon-host-beta-smoke.yml'
       - 'src/commands/**'
       - 'src/lib/**'
+      - 'scripts/check-packed-eap.py'
 permissions:
   contents: read
 jobs:
@@ -50,8 +51,9 @@ jobs:
           "$CHVM_PREVIEW_PYTHON" -I -B -c 'import sys; assert sys.version_info >= (3, 11)'
           cli=./node_modules/.bin/chvm
           test "$("$cli" --version)" = "$version"
+          "$CHVM_PREVIEW_PYTHON" "$GITHUB_WORKSPACE/scripts/check-packed-eap.py" "$cli"
           CHVM_APPLE_SILICON_PREVIEW=0 "$cli" ls --json | node -e 'require("node:assert/strict").deepEqual(JSON.parse(require("node:fs").readFileSync(0,"utf8")), {available:[], installed:{}})'
-          export CHVM_APPLE_SILICON_PREVIEW=1
+          unset CHVM_APPLE_SILICON_PREVIEW
           "$cli" ls --json > catalog.json
           node --input-type=commonjs -e '
             const assert=require("node:assert/strict"), fs=require("node:fs");
@@ -82,8 +84,8 @@ jobs:
           cat > "$mixed/installed.json" <<'JSON'
           {"138.0.7204.185":{"revision":"1465706"}}
           JSON
-          CHVM_HOME="$mixed" NODE_OPTIONS="--require=$scratch/deny-preview-network.cjs" NO_COLOR=1 FORCE_COLOR=0 "$cli" ls > mixed-table.txt
-          CHVM_HOME="$mixed" NODE_OPTIONS="--require=$scratch/deny-preview-network.cjs" "$cli" ls --json > mixed-catalog.json
+          CHVM_APPLE_SILICON_PREVIEW=1 CHVM_HOME="$mixed" NODE_OPTIONS="--require=$scratch/deny-preview-network.cjs" NO_COLOR=1 FORCE_COLOR=0 "$cli" ls > mixed-table.txt
+          CHVM_APPLE_SILICON_PREVIEW=1 CHVM_HOME="$mixed" NODE_OPTIONS="--require=$scratch/deny-preview-network.cjs" "$cli" ls --json > mixed-catalog.json
           test ! -e "$PREVIEW_NETWORK_ATTEMPTS"
           node --input-type=commonjs -e '
             const assert=require("node:assert/strict"),fs=require("node:fs");

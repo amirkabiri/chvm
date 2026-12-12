@@ -19,7 +19,7 @@ import { installChromium } from './install.js';
 import { firefoxMozillaProvider } from '../lib/firefox-mozilla.js';
 import { findSelectedSnapshotLaunch, snapshotProvider } from '../lib/installed-executable.js';
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
-import { appleSiliconHostPreviewEnabled, withAppleSiliconPreview, appleSiliconHostPin } from '../lib/apple-silicon-host-catalog.js';
+import { appleSiliconPreviewForHome, withAppleSiliconPreview, appleSiliconHostPin } from '../lib/apple-silicon-host-catalog.js';
 import { canRunIntelMacPreview } from '../lib/experimental-mac-launch.js';
 
 export interface OpenCommandOptions {
@@ -65,8 +65,8 @@ export async function openCommand(
   options: OpenCommandOptions
 ): Promise<void> {
   try {
-    const hostPreview = appleSiliconHostPreviewEnabled(isMacOSArm());
     const chvmHome = getChvmHome();
+    const hostPreview = await appleSiliconPreviewForHome(isMacOSArm(), chvmHome);
     const provider = options.provider ?? snapshotProvider;
     if (provider === firefoxMozillaProvider) {
       const { openFirefoxMozilla } = await import('../lib/firefox-open.js');
