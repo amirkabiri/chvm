@@ -16,11 +16,13 @@ import {
 } from '../lib/storage.js';
 import { prepareVersionToOpen } from '../lib/prepare-open.js';
 import { installChromium } from './install.js';
-import { findSelectedSnapshotLaunch } from '../lib/installed-executable.js';
+import { firefoxMozillaProvider } from '../lib/firefox-mozilla.js';
+import { findSelectedSnapshotLaunch, snapshotProvider } from '../lib/installed-executable.js';
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
 
 export interface OpenCommandOptions {
   disableCors?: boolean;
+  provider?: string;
 }
 
 // LaunchServices selects an executable from the bundle metadata, not from
@@ -62,6 +64,15 @@ export async function openCommand(
 ): Promise<void> {
   try {
     const chvmHome = getChvmHome();
+    const provider = options.provider ?? snapshotProvider;
+    if (provider === firefoxMozillaProvider) {
+      const { openFirefoxMozilla } = await import('../lib/firefox-open.js');
+      await openFirefoxMozilla(version, chvmHome, options.disableCors);
+      return;
+    }
+    if (provider !== snapshotProvider) {
+      throw new Error('Unsupported launch provider. Use chromium-snapshot or firefox-mozilla.');
+    }
     const { decodeChromiumLocatorRegistry } = await import('../lib/chromium-locator-registry.js');
     const readSnapshots = () => readInstalledRegistry(chvmHome, decodeChromiumLocatorRegistry);
     const installed = await readSnapshots();
@@ -156,7 +167,8 @@ export async function openCommand(
 export function registerOpenCommand(program: Command): void {
   program
     .command('open <version>')
-    .description('Open a specific Chromium version')
+    .description('Open an exact managed browser version')
+    .option('--provider <name>', 'Browser provider (chromium-snapshot or firefox-mozilla)', snapshotProvider)
     .option('--disable-cors', 'Disable CORS (useful for development)')
     .action(openCommand);
 }

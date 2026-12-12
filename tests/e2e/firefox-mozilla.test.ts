@@ -217,6 +217,63 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
     expect(readFileSync(fixture.receiptPath, 'utf8')).toBe(fixture.receiptBytes);
   });
 
+  function runFirefoxOpen(selector: string, flags: string[] = [], asRoot = false) {
+    const preload = join(temp, 'firefox-open-deny-network.cjs');
+    const marker = join(temp, 'unexpected-browser-dispatch');
+    writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      "const child = require('node:child_process');",
+      "const { syncBuiltinESMExports } = require('node:module');",
+      "globalThis.fetch = async () => { fs.appendFileSync(" + JSON.stringify(requests) + ", 'unexpected'); throw Error('unexpected network'); };",
+      "child.spawn = () => { fs.appendFileSync(" + JSON.stringify(marker) + ", 'unexpected'); throw Error('unexpected spawn'); };",
+      asRoot ? 'process.getuid = () => 0;' : '',
+      'syncBuiltinESMExports();',
+    ].join('\n'));
+    const out = spawnSync(process.execPath, ['--require', preload, cli, 'open', selector, '--provider', provider, ...flags], {
+      encoding: 'utf8', timeout: 10_000,
+      env: { ...process.env, CHVM_HOME: home, NO_COLOR: '1', DISPLAY: ':999', CHVM_DISABLE_UPDATE_CHECK: '1' },
+    });
+    if (out.error) throw out.error;
+    expect(out.status).toBe(1);
+    expect(out.stdout).toBe('');
+    expect(existsSync(requests)).toBe(false);
+    expect(existsSync(marker)).toBe(false);
+    return out.stderr;
+  }
+
+  it('refuses Firefox launch with Chromium-only options before accessing storage', () => {
+    expect(runFirefoxOpen(latest.version, ['--disable-cors'])).toContain('--disable-cors is only available for Chromium.');
+    expect(existsSync(home)).toBe(false);
+  });
+
+  it('rejects a moving Firefox launch selector or unsupported host without touching storage', () => {
+    expect(runFirefoxOpen('latest')).toMatch(/requires exact version 153\.9\.0esr|only supports Linux x64|as a non-root user/);
+    expect(existsSync(home)).toBe(false);
+  });
+
+  (supported ? it : it.skip)('does not spawn or install Firefox for a missing exact pin or root', () => {
+    expect(runFirefoxOpen(latest.version)).toContain('Mozilla Firefox is not installed');
+    expect(runFirefoxOpen(latest.version, [], true)).toContain('as a non-root user');
+    expect(existsSync(home)).toBe(false);
+  });
+
+  (supported ? it : it.skip)('does not execute a locator-accepted Firefox fixture with different file bytes', () => {
+    const f = createLocatorFixture(latest);
+    const profileStore = join(home, 'providers', provider, 'linux64', 'launch-profiles');
+    mkdirSync(profileStore, { mode: 0o700 });
+    const oldProfile = join(profileStore, 'old-fixture-profile');
+    mkdirSync(oldProfile, { mode: 0o700 });
+    const oldData = join(oldProfile, 'marker');
+    writeFileSync(oldData, 'leave intact');
+    expect(runBuiltCli(['which', latest.version, '--provider', provider], home).status).toBe(0);
+    const before = readFileSync(f.executablePath);
+    expect(runFirefoxOpen(latest.version)).toContain('Install the same exact version in a new private CHVM_HOME.');
+    expect(readFileSync(f.executablePath)).toEqual(before);
+    expect(readFileSync(f.receiptPath, 'utf8')).toBe(f.receiptBytes);
+    expect(readFileSync(oldData, 'utf8')).toBe('leave intact');
+    expect(readdirSync(profileStore)).toEqual(['old-fixture-profile']);
+  });
+
   it('never resolves latest or touches storage for a non-exact selector', () => {
     const result = runBuiltCli(['install', 'latest', '--provider', provider], home);
     expect(result.status).toBe(1);
