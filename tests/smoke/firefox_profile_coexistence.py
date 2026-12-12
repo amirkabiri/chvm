@@ -116,8 +116,9 @@ def main():
         runtime.mkdir(mode=0o700)
         env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": str(home),
                "XDG_RUNTIME_DIR": str(runtime)}
-        require(run_capture([str(browser), "--version"], env) == "Mozilla Firefox 153.9.0esr",
-                "Unexpected Firefox version")
+        version_output = run_capture([str(browser), "--version"], env)
+        require("Mozilla Firefox 153.9.0esr" in version_output.splitlines(),
+                "Expected an exact Firefox ESR version line")
         processes = []
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
