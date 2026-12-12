@@ -25,14 +25,20 @@ Downloads inherit your proxy environment, including both bypass variable spellin
 
 ## Use the managed browser in your own project
 
-To use the locator in your own shell setup after installing the same artifact:
+### Playwright Test
+
+This standalone recipe uses project-local packages. It does not need Cypress, `playwright install`, or the demo’s `LAB_*` variables. Copy [the standalone config](playwright.standalone.config.cjs) to your project root and [the sample spec](standalone-playwright/browser.spec.cjs) to `standalone-playwright/browser.spec.cjs`. Run these commands from the project root:
 
 ```sh
+npm install --save-dev --save-exact --ignore-scripts @playwright/test@1.65.0 chvm@1.8.0
 ./node_modules/.bin/chvm install 158.0.8127.107 --provider chrome-for-testing
-CHROME="$(./node_modules/.bin/chvm which 158.0.8127.107 --provider chrome-for-testing)"
-export LAB_CHROME="$CHROME"
+./node_modules/.bin/playwright test --config=playwright.standalone.config.cjs
 ```
 
-Keep the quotes: the path can contain spaces. [The Playwright config](playwright.config.cjs) uses that path as `use.launchOptions.executablePath` with Chromium sandboxing enabled. [The Cypress setup](cypress.config.cjs) passes the same path as a single `--browser` argument via [the launcher](run.mjs) and retains a small set of target-browser startup options. Both run the actual CLI. They verify the executable, full running version, architecture, browser sandbox and a click-triggered loopback request. Cypress's separate Electron harness uses [its own upstream Linux launch policy](https://github.com/cypress-io/cypress/blob/v16.5.0/cli/lib/exec/spawn.ts#L160-L166); the hook and the sandbox check apply to the target Chrome, not that Electron process.
+The config resolves the exact installed build, keeps its sandbox enabled, and fails rather than falling back to another browser. [CI verified this recipe](https://github.com/amirkabiri/chvm/actions/runs/48975929214/job/150637260833) on Ubuntu 22.04 x64 with Node 22.24.0: missing install, exact running Chrome, sandbox, and loopback render. To use an existing test directory, change `testDir` and keep the locator and launch options.
+
+### Cypress
+
+Use [the Cypress setup](cypress.config.cjs) with [the full demo launcher](run.mjs). The launcher passes the exact managed executable as one `--browser` argument and verifies the target Chrome sandbox and loopback interaction. Cypress’s separate Electron harness follows [its own Linux launch policy](https://github.com/cypress-io/cypress/blob/v16.5.0/cli/lib/exec/spawn.ts#L160-L166).
 
 These are exact test pairings on one host. [Cypress officially supports its most recent three browser majors](https://docs.cypress.io/app/references/launching-browsers#browser-versions-supported); an observed pass is not an upstream promise to support older Chrome builds. Use historical binaries only for controlled tests. Other browser, OS, architecture, and runner combinations are not implied.
