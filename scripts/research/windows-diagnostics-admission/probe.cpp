@@ -94,6 +94,11 @@ static bool same_volume(const FILE_ID_INFO& a, const FILE_ID_INFO& b) {
 }
 
 
+struct OwnedLocal {
+  HLOCAL value = nullptr;
+  ~OwnedLocal() { if (value) LocalFree(value); }
+};
+
 struct Security {
   PSECURITY_DESCRIPTOR value = nullptr;
   PACL dacl = nullptr;
