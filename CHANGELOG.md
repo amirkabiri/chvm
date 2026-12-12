@@ -1,3 +1,9 @@
+## [1.19.0](https://github.com/amirkabiri/chvm/compare/v1.18.1...v1.19.0) (2026-12-12)
+
+### ✨ Features
+
+* add a persistent Early Access Program menu ([#393](https://github.com/amirkabiri/chvm/issues/393)) ([a99673b](https://github.com/amirkabiri/chvm/commit/a99673b2d53c709097010939eb631ec0a25b9a6e))
+
 ## [1.18.1](https://github.com/amirkabiri/chvm/compare/v1.18.0...v1.18.1) (2026-12-12)
 
 ### 🐛 Bug Fixes
