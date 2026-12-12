@@ -34,9 +34,17 @@ child.spawnSync = function(command, ...args) {
   const stall = process.env.CHVM_FIXTURE_STALL_HELPER === operation;
   // Exercise the real spawnSync deadline and signal on a harmless process
   // without changing the sealed helper, its signature, or production options.
-  const p = stall
-    ? spawn.call(this, '/bin/sleep', ['2'], args[1])
-    : spawn.call(this, command, ...args);
+  const reject = operation === 'write-v1' && process.env.CHVM_FIXTURE_REJECT_WRITE === '1';
+  let p;
+  if (reject) {
+    assert.equal(stall, false);
+    assert.match(args[1].input, /^1\topen\tcommand-failed\t[0-9]+\n$/);
+    p = spawn.call(this, command, args[0], { ...args[1], input: '9' + args[1].input.slice(1) });
+  } else {
+    p = stall
+      ? spawn.call(this, '/bin/sleep', ['2'], args[1])
+      : spawn.call(this, command, ...args);
+  }
   const ms = Number(process.hrtime.bigint() - started) / 1e6;
   fs.appendFileSync(output, JSON.stringify({
     durationMs: ms, operation, status: p.status, code: p.error?.code ?? null,

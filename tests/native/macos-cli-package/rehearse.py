@@ -182,27 +182,39 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     baseline_shim.parent.mkdir(mode=0o700)
     baseline_shim.symlink_to(shim_target)
     assert baseline_shim.resolve() == baseline_cli.resolve()
-    # Exercise the first synchronized write through the same installed shim.
-    # Each sample starts with a clean private home, not an empty existing slot.
-    fresh_timings = root / "fresh-helper-timings"
+    # Keep the installed shim, signed bytes and production spawn options.
+    # The test preload substitutes an equally sized invalid row for the
+    # matched no-write sample. Alternate order to avoid favoring either side.
+    first_ms, rejected_ms, deltas = [], [], []
     for index in range(20):
         fresh_home = root / f"fresh-{index}"
         fresh_home.mkdir(mode=0o700)
-        fresh_env = {**env, "CHVM_HOME": str(fresh_home),
-                     "CHVM_FIXTURE_HELPER_TIMES": str(fresh_timings)}
-        result = run_cli(shim, ["open", "fixture-private-selector"], fresh_env)
-        assert (result.returncode, result.stdout, result.stderr) == (
-            failed.returncode, failed.stdout, failed.stderr)
-        fresh_slots = list((fresh_home / "command-diagnostics-macos-v1").glob("slot-*"))
-        assert len(fresh_slots) == 1, "first write did not create exactly one slot"
-    first_writes = [json.loads(line) for line in fresh_timings.read_text().splitlines()]
-    assert len(first_writes) == 20 and all(
-        row["operation"] == "write-v1" and row["status"] == 0 and row["code"] is None
-        for row in first_writes)
-    first_ms = [row["durationMs"] for row in first_writes]
+        fresh_slots = fresh_home / "command-diagnostics-macos-v1"
+        pair = {}
+        for status in ([2, 0] if index % 2 else [0, 2]):
+            timing = root / f"fresh-timing-{index}-{status}"
+            fresh_env = {**env, "CHVM_HOME": str(fresh_home),
+                         "CHVM_FIXTURE_HELPER_TIMES": str(timing),
+                         "CHVM_FIXTURE_REJECT_WRITE": "1" if status == 2 else "0"}
+            result = run_cli(shim, ["open", "fixture-private-selector"], fresh_env)
+            assert (result.returncode, result.stdout, result.stderr) == (
+                failed.returncode, failed.stdout, failed.stderr)
+            samples = [json.loads(line) for line in timing.read_text().splitlines()]
+            assert len(samples) == 1
+            sample = samples[0]
+            assert sample["operation"] == "write-v1" and sample["status"] == status and sample["code"] is None
+            pair[status] = sample["durationMs"]
+            if status == 2 and index % 2:
+                assert not fresh_slots.exists(), "rejected first write created a store"
+        assert len(list(fresh_slots.glob("slot-*"))) == 1, "expected exactly one committed write"
+        first_ms.append(pair[0])
+        rejected_ms.append(pair[2])
+        deltas.append(pair[0] - pair[2])
     print(json.dumps({"freshNativeSampleCount": len(first_ms),
                       "freshNativeP50Ms": round(median(first_ms), 2),
-                      "freshNativeP95Ms": round(p95(first_ms), 2)}), flush=True)
+                      "freshNativeP95Ms": round(p95(first_ms), 2),
+                      "freshRejectedP95Ms": round(p95(rejected_ms), 2),
+                      "freshPairedDeltaP95Ms": round(p95(deltas), 2)}), flush=True)
 
     # Fill the production 16-slot ring using normal commands before measuring.
     # Keep these warmup calls out of the installed-shim timing records.
