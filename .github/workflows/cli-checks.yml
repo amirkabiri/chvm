@@ -30,6 +30,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Check release classification without writes
         run: node --test scripts/release/release-classification.test.mjs
+      - name: Check native helper handoff fixtures
+        run: node --test scripts/release/mac-diagnostics-artifact.test.mjs
       - name: Type-check production code
         run: pnpm exec tsc --noEmit --noUnusedLocals --noUnusedParameters
       - name: Type-check storage, download, and archive boundaries

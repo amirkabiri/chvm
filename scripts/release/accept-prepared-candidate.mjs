@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { macDiagnosticsMember, verifyPackedMacDiagnosticsMember } from './mac-diagnostics-artifact.mjs';
 
 const packageFiles = ['CHANGELOG.md', 'README.md', 'package.json', 'dist/cli.cjs'];
 const packageLimit = 32 * 1024 * 1024;
@@ -46,7 +47,7 @@ function tarBuffer(bytes, args) {
 
 // Read only the byte sequence authenticated by the earlier job, never blindly
 // unpack archive paths. Only fixed, unique, regular members may become assets.
-export function acceptPreparedCandidate({ cwd, lastRelease, nextRelease, descriptor, expectedIntegrity, tarball }) {
+export function acceptPreparedCandidate({ cwd, lastRelease, nextRelease, descriptor, expectedIntegrity, tarball, macDiagnostics }) {
   assert.match(expectedIntegrity, /^sha512-[A-Za-z0-9+/]{86}==$/);
   const prepared = describePreparedContext(cwd, lastRelease, nextRelease);
   assert.deepEqual(descriptor, { ...prepared, integrity: expectedIntegrity },
@@ -56,13 +57,14 @@ export function acceptPreparedCandidate({ cwd, lastRelease, nextRelease, descrip
   assert.equal('sha512-' + hash('sha512', bytes, 'base64'), expectedIntegrity, 'Candidate archive integrity mismatch');
 
   const listing = tarBuffer(bytes, ['-tvzf', '-']).toString('utf8').trimEnd().split('\n');
-  const allowed = new Set([...packageFiles, 'LICENSE']);
-  const members = new Set();
+  const allowed = new Set([...packageFiles, 'LICENSE', macDiagnosticsMember]);
+  const members = new Map();
   for (const line of listing) {
-    const match = /^-\S+\s+\S+\s+\d+\s+\S+\s+\S+\s+package\/([A-Za-z0-9./-]+)$/.exec(line);
-    assert.ok(match && allowed.has(match[1]), 'Unexpected or non-regular package member');
-    assert.ok(!members.has(match[1]), 'Duplicate package member: ' + match[1]);
-    members.add(match[1]);
+    const match = /^(-\S+)\s+\S+\s+\d+\s+\S+\s+\S+\s+package\/([A-Za-z0-9./-]+)$/.exec(line);
+    assert.ok(match && allowed.has(match[2]), 'Unexpected or non-regular package member');
+    const [, mode, name] = match;
+    assert.ok(!members.has(name), 'Duplicate package member: ' + name);
+    members.set(name, { name, mode });
   }
   const readMember = file => {
     assert.ok(members.has(file), 'Missing package member: ' + file);
@@ -70,6 +72,11 @@ export function acceptPreparedCandidate({ cwd, lastRelease, nextRelease, descrip
     assert.ok(body.length > 0, 'Empty package member: ' + file);
     return body;
   };
+  // Stable release callers do not set this yet; the helper is still forbidden.
+  if (macDiagnostics !== undefined) {
+    assert.equal(macDiagnostics.sourceSha, prepared.sourceSha, 'Native helper handoff came from a different source');
+  }
+  verifyPackedMacDiagnosticsMember([...members.values()], readMember, macDiagnostics);
   const assets = new Map(packageFiles.map(file => [file, readMember(file)]));
   // The license belongs in npm's tarball, not as a separate GitHub asset.
   assert.ok(readMember('LICENSE').equals(readFileSync(join(cwd, 'LICENSE'))),
