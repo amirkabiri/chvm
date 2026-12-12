@@ -1,4 +1,4 @@
-name: Windows diagnostics stock ancestry admission proof
+name: Windows diagnostics stock protected empty child proof
 
 on:
   pull_request:
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Classify stock ancestry and exact OS service identity read-only
+      - name: Create and remove one fresh empty child after strict admission
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -34,7 +34,7 @@ jobs:
             cmd.exe /d /c scripts\research\windows-diagnostics-admission\compile.cmd
             if ($LASTEXITCODE -ne 0) { throw 'Admission fixture build failed' }
             & (Join-Path $slot 'chvm-admission.exe')
-            if ($LASTEXITCODE -ne 0) { throw 'Stock path classification did not finish' }
+            if ($LASTEXITCODE -ne 0) { throw 'Stock admission fixture refused' }
           } finally {
             Remove-Item -LiteralPath $slot -Recurse -Force
           }
