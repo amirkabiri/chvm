@@ -1,3 +1,35 @@
+## [1.17.0](https://github.com/amirkabiri/chvm/compare/v1.16.4...v1.17.0) (2026-12-12)
+
+### ✨ Features
+
+* open verified Firefox ESR on Linux x64 ([b0e939b](https://github.com/amirkabiri/chvm/commit/b0e939b6ac9bf5ccd01fe701b4b8c0db1fd1c0f0))
+
+### 🐛 Bug Fixes
+
+* **release:** include the Firefox inventory in the source-only rebuild ([13ffe45](https://github.com/amirkabiri/chvm/commit/13ffe459df42042743f53b31cf79dd3ea4b3f0ab))
+
+### 📚 Documentation
+
+* add the verified standalone Playwright recipe ([51a3e6a](https://github.com/amirkabiri/chvm/commit/51a3e6a31f4496a30105c63595ca84e195efe967))
+* clarify recovery for ambiguous beta publishes ([47441c5](https://github.com/amirkabiri/chvm/commit/47441c56fbb8389fa12be1531a185c2a18c24151))
+* define the managed Firefox launch gate ([99236e3](https://github.com/amirkabiri/chvm/commit/99236e33e5c781f6550d591200054ee4ca178842))
+* distinguish Chromium Version Manager from CrewHaus ([cb92085](https://github.com/amirkabiri/chvm/commit/cb92085b1f963e58e1610d4f41b39a146762bb55))
+* refresh the two-browser color-mix recipe ([3d5d6bb](https://github.com/amirkabiri/chvm/commit/3d5d6bbc22367727d51252a8569ad5789b35dea5))
+
+### ✅ Tests
+
+* build the Firefox launch tree verifier without wiring the CLI ([01c1b16](https://github.com/amirkabiri/chvm/commit/01c1b16cf02452b40ece49d8b3930ee92e968839))
+* **docs:** verify the published CLI installs the legacy color-mix pin ([8d1d66d](https://github.com/amirkabiri/chvm/commit/8d1d66d9236ebe762a8129d16033a28520bf4c91))
+* **firefox:** prove two fixture-owned ESR profiles coexist ([7b28f21](https://github.com/amirkabiri/chvm/commit/7b28f21b69389f114ded9fb6f88e8be49b86f4bb))
+* **firefox:** stop passing the removed no-remote flag ([8d77510](https://github.com/amirkabiri/chvm/commit/8d7751094526df3ca619ee0a71c798595ecec1db))
+* **playwright:** rehearse a project-local managed Chrome configuration ([76c2c01](https://github.com/amirkabiri/chvm/commit/76c2c0176afe4c3e0f22866bd079d1bf34b40694))
+* rehearse the Playwright quickstart in a blank project ([5ebdda2](https://github.com/amirkabiri/chvm/commit/5ebdda2eaab58ea7064cd169bbf9c4bec347d827))
+* **release:** bind beta policy to exact Git commit and tree ([de26a4f](https://github.com/amirkabiri/chvm/commit/de26a4f1db4151e1efcdc3f44fe82b831cea9c30))
+* **release:** compare reviewed beta workflow files without publishing ([8913ccd](https://github.com/amirkabiri/chvm/commit/8913ccddec738135044424a24738fcf2d8726c91))
+* **release:** pin beta source admission rejection cases ([99b2e98](https://github.com/amirkabiri/chvm/commit/99b2e98c9daef5b9553ad65249bedc1d9673258b))
+* reproduce the pinned Firefox launch inventory ([ade66ca](https://github.com/amirkabiri/chvm/commit/ade66cad396b5878bb446adc4eb85b13a008961e))
+* verify the exact managed Firefox launch tree ([b73a6b3](https://github.com/amirkabiri/chvm/commit/b73a6b3e2e39f385eb5e9a546a7fd6a943297766))
+
 ## [1.16.4](https://github.com/amirkabiri/chvm/compare/v1.16.3...v1.16.4) (2026-12-12)
 
 ### 🐛 Bug Fixes
