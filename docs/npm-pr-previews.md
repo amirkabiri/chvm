@@ -32,6 +32,19 @@ npm install --no-save --ignore-scripts chvm@1.12.1-beta.pr254.g0123456789abcdef0
 
 The prerelease prefix `1.12.1` is a fixed identity namespace, not an indication of merge order or stable contents. There is no moving `pr-254` alias, no `latest` mutation, and no Git tag or GitHub release. Different PR heads use different tags so an older approval cannot move a newer head's tag. For the same head, the protected jobs serialize, preflight the public registry, and check available same-workflow history for prior or ambiguous submissions. This is not a durable external ledger. The npm CLI documents an immutable tag on a pending stage, and the API documents a conflict response. The workflow does not assume conflict behavior has been live-tested. If the result is uncertain or history has been removed, inspect pending items using `npm stage list chvm` / `npm stage view <stage-id>` as a maintainer; don't delete history, blindly repeat a stage submission, or force-republish. Use a downloadable artifact when in doubt.
 
+## Direct beta: reconcile a delayed public read
+
+If the direct publisher logs an exact npm acknowledgment but the job later times out, treat the write as **accepted, public verification pending**. Do not rerun the publisher. Keep the acknowledgment (version, tag, and SHA-512), the expected stable `latest` from before the release, and the final `verified-downloadable-pr-preview` archive. The trusted publish job summary and log include the exact receipt, verified artifact ID, and `stableLatestBeforePublish` for this check. The ZIP must be from the successful read-only preview run; compare its GitHub digest before extracting `preview.json` and `preview.tgz` into their own directory.
+
+From the trusted main checkout, run this read-only command with the reviewed values, not values supplied by the public registry:
+
+```sh
+node scripts/npm-preview/beta-reconcile.mjs \
+  /path/to/verified-preview PR FULL_HEAD SOURCE_COMMIT SOURCE_RUN SHA512_SRI STABLE_LATEST
+```
+
+Exit 0 means the immutable tag, exact package metadata and public tarball matched and stable `latest` agrees with the recorded baseline. Exit 2 means a public read is still pending; repeat **only this check** later. Exit 1 means a mismatch, missing evidence or an unavailable service; investigate without publishing again. The checker uses fixed public npm GETs, no credentials, no npm CLI, and does not run the archive.
+
 ## Trust boundary
 
 The dispatched workflow and validation scripts are from `main` across all jobs. Fork source is fetched as an exact PR head, checked, and built once on a separate GitHub-hosted runner without secrets, OIDC, persistent Git credentials, or shared caches. Only isolated consumer jobs run the packaged CLI, from the same immutable sealed artifact ID. The protected job never checks out PR code or runs the package, its build, or its lifecycle scripts. It checks its tar members, identity, run, tag, digest and successful rehearsal before using the pinned official npm CLI. Review source changes and dependency changes before dispatch: smoke tests are not a malicious-code detector. Any npm provenance is the standard trusted dispatch workflow attestation; use the sealed descriptor for the reviewed PR head.

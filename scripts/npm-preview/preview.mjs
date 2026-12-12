@@ -19,6 +19,7 @@ const MAX_FILES = 8 * 1024 * 1024;
 const decimal = /^[1-9][0-9]{0,14}$/;
 const sha = /^[a-f0-9]{40}$/;
 const ACCESS_REVIEW = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+const pushRequestPath = '.github/npm-preview-build-request.json';
 const requiredFiles = ['package.json', 'dist/cli.cjs', 'README.md', 'CHANGELOG.md', 'LICENSE'];
 const permittedFiles = new Set(requiredFiles);
 
@@ -232,13 +233,55 @@ async function priorRuns(id) {
 function output(key, value) {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
 }
+/** Only an exact owner main push of the artifact request may enter the no-write lane. */
+export function validateArtifactPush(event, env, commit, request) {
+  assert.equal(env.GITHUB_EVENT_NAME, 'push');
+  assert.equal(env.GITHUB_REPOSITORY, repository);
+  assert.equal(env.GITHUB_REF, 'refs/heads/main');
+  assert.equal(event.repository?.full_name, repository);
+  assert.equal(String(event.repository?.id), env.GITHUB_REPOSITORY_ID);
+  assert.equal(String(event.repository?.owner?.id), env.GITHUB_REPOSITORY_OWNER_ID);
+  assert.equal(String(event.sender?.id), env.GITHUB_REPOSITORY_OWNER_ID);
+  assert.equal(env.GITHUB_ACTOR_ID, env.GITHUB_REPOSITORY_OWNER_ID);
+  assert.equal(event.ref, env.GITHUB_REF);
+  assert.equal(event.forced, false);
+  assert.equal(event.deleted, false);
+  assert.match(event.before, sha);
+  assert.match(env.GITHUB_SHA, sha);
+  assert.equal(event.after, env.GITHUB_SHA);
+  assert.equal(commit.sha, env.GITHUB_SHA);
+  assert.deepEqual(commit.parents.map(parent => parent.sha), [event.before]);
+  assert.equal(commit.files?.length, 1);
+  assert.equal(commit.files[0].filename, pushRequestPath);
+  assert.ok(['added', 'modified'].includes(commit.files[0].status));
+  assert.deepEqual(Object.keys(request).sort(), ['head', 'pr']);
+  assert.match(request.pr, decimal);
+  assert.match(request.head, sha);
+  assert.equal(event.head_commit?.message?.split('\n')[0],
+    'chore: prepare artifact for npm beta #' + request.pr + ' ' + request.head);
+  return request;
+}
+
 async function main() {
   const [mode, target] = process.argv.slice(2);
   const e = process.env;
   assert.equal(e.GITHUB_REPOSITORY, repository);
   assert.equal(e.GITHUB_REF, 'refs/heads/main', 'Preview must be dispatched on refs/heads/main');
-  assert.equal(e.GITHUB_EVENT_NAME, 'workflow_dispatch');
+  assert.ok(['workflow_dispatch', 'push'].includes(e.GITHUB_EVENT_NAME));
   assert.equal(e.GITHUB_RUN_ATTEMPT, '1', 'Re-runs are disabled; create a new reviewed dispatch');
+  if (e.GITHUB_EVENT_NAME === 'push' && mode === 'gate') {
+    assert.match(e.GITHUB_SHA, sha);
+    const request = validateArtifactPush(JSON.parse(regular(e.GITHUB_EVENT_PATH, 256 * 1024)), e,
+      await gh('commits/' + e.GITHUB_SHA), JSON.parse(regular(pushRequestPath, 2048)));
+    e.PREVIEW_PR = request.pr;
+    e.PREVIEW_HEAD = request.head;
+    e.PREVIEW_MODE = 'artifact';
+    e.PREVIEW_SELF_REVIEWED_HEAD = request.head;
+  }
+  if (e.GITHUB_EVENT_NAME === 'push') {
+    assert.equal(e.PREVIEW_MODE, 'artifact');
+    assert.notEqual(mode, 'stage');
+  }
   const id = identity({ pr: e.PREVIEW_PR, head: e.PREVIEW_HEAD, main: e.GITHUB_SHA, run: e.GITHUB_RUN_ID });
   assert.ok(['artifact', 'stage'].includes(e.PREVIEW_MODE), 'Incorrect dispatch mode');
   const folder = target && resolve(target);
@@ -246,6 +289,8 @@ async function main() {
     const review = await active(id);
     if (e.GITHUB_STEP_SUMMARY) appendFileSync(e.GITHUB_STEP_SUMMARY, `### PR review verified: ${review}\n`);
     output('pr', id.pr); output('head', id.head); output('version', id.version); output('tag', id.tag);
+    output('mode', e.PREVIEW_MODE);
+    output('self', e.PREVIEW_SELF_REVIEWED_HEAD === id.head ? id.head : '');
   } else if (mode === 'prepare') {
     assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: folder, encoding: 'utf8' }).trim(), id.head,
       'Checked-out PR head changed');

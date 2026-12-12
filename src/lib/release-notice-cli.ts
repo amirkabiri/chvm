@@ -3,7 +3,7 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { getChvmHome } from './storage.js';
 import {
-  claimCachedReleaseNotice,
+  readCachedReleaseNotice,
   eligibleForReleaseNotice,
   isStableReleaseVersion,
   reserveReleaseCheck,
@@ -115,8 +115,8 @@ export function setupReleaseNotice(
       if (!bundled) return;
       const home = resolve(getChvmHome());
       if (bare) {
-        // Claim before reserving so this invocation cannot show its own result.
-        const cached = claimCachedReleaseNotice(home, version, Date.now());
+        // Read before reserving so this invocation cannot show its own result.
+        const cached = readCachedReleaseNotice(home, version, Date.now());
         if (cached)
           process.stderr.write(
             `A newer chvm (${cached}) is available. Run chvm upgrade.\n`
