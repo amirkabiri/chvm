@@ -89,7 +89,7 @@ const fixture = http.createServer((req, res) => {
       assert.equal(token.browserPid, browser.pid);
       assert.ok(token.rendererIntegrityRid < token.browserIntegrityRid);
       assert.ok(token.rendererRestrictedSidCount > token.browserRestrictedSidCount);
-    });
+    }).catch(() => { throw new Error('Could not verify the private browser renderer token.'); });
     observer.then(() => res.end(), () => { res.end(); rejectProof(new Error('No attributed restricted renderer was observed.')); });
     return;
   }
