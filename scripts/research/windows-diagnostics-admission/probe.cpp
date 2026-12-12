@@ -4,7 +4,6 @@
 #include <windows.h>
 #include <sddl.h>
 #include <aclapi.h>
-#include <bcrypt.h>
 #include <shlobj.h>
 #include <vector>
 #include <utility>
@@ -36,7 +35,7 @@ struct Handle {
 };
 
 static constexpr DWORD share_read_write = FILE_SHARE_READ | FILE_SHARE_WRITE;
-static constexpr ULONG nt_open = 1, nt_create = 2;
+static constexpr ULONG nt_open = 1;
 static constexpr ULONG nt_sync_noalert = 0x20, nt_open_reparse = 0x00200000;
 using OpenRelative = NTSTATUS (NTAPI *)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES,
   PIO_STATUS_BLOCK, PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
@@ -51,7 +50,7 @@ static OpenRelative relative_api() {
 }
 
 static Handle relative(HANDLE parent, const wchar_t* leaf, ACCESS_MASK access,
-                       ULONG shares, ULONG disposition, PSECURITY_DESCRIPTOR acl = nullptr, bool create_directory = false) {
+                       ULONG shares, ULONG disposition) {
   const size_t count = std::wcslen(leaf);
   require(count > 0 && count <= 200 && std::wcspbrk(leaf, L"/\\:") == nullptr &&
           std::wcscmp(leaf, L".") != 0 && std::wcscmp(leaf, L"..") != 0,
@@ -63,11 +62,10 @@ static Handle relative(HANDLE parent, const wchar_t* leaf, ACCESS_MASK access,
   attr.RootDirectory = parent;
   attr.ObjectName = &name;
   attr.Attributes = 0x00000040;  // OBJ_CASE_INSENSITIVE
-  attr.SecurityDescriptor = acl;
   IO_STATUS_BLOCK io{};
   Handle out;
   const auto status = relative_api()(&out.value, access | SYNCHRONIZE, &attr, &io, nullptr,
-    FILE_ATTRIBUTE_NORMAL, shares, disposition, nt_sync_noalert | nt_open_reparse | (create_directory ? 0x1 : 0),
+    FILE_ATTRIBUTE_NORMAL, shares, disposition, nt_sync_noalert | nt_open_reparse,
     nullptr, 0);
   require(status >= 0, "native single-leaf open", static_cast<DWORD>(status));
   return out;
@@ -129,6 +127,30 @@ static bool trusted(PSID sid, PSID owner) {
     IsWellKnownSid(sid, WinBuiltinAdministratorsSid);
 }
 
+static const char* exact_windows_modules_installer(PSID owner) {
+  if (!owner || !IsValidSid(owner)) return "no-valid-owner";
+  std::array<wchar_t, MAX_COMPUTERNAME_LENGTH + 1> computer{};
+  DWORD computer_length = static_cast<DWORD>(computer.size());
+  checked(GetComputerNameW(computer.data(), &computer_length), "local machine name");
+  alignas(DWORD) std::array<BYTE, SECURITY_MAX_SID_SIZE> value{};
+  std::array<wchar_t, 32> domain{};
+  DWORD value_bytes = static_cast<DWORD>(value.size());
+  DWORD domain_chars = static_cast<DWORD>(domain.size());
+  SID_NAME_USE type{};
+  constexpr wchar_t service[] = L"NT SERVICE\\TrustedInstaller";
+  const BOOL found = LookupAccountNameW(computer.data(), service, value.data(),
+    &value_bytes, domain.data(), &domain_chars, &type);
+  if (!found || !IsValidSid(value.data()) ||
+      CompareStringOrdinal(domain.data(), -1, L"NT SERVICE", -1, TRUE) != CSTR_EQUAL)
+    return "local-lookup-unavailable";
+  const SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
+  // S-1-5-80 is the service SID authority; only the exact resolved service
+  // identity is compared, not an allowlist of all service SIDs.
+  if (memcmp(GetSidIdentifierAuthority(value.data()), &nt, sizeof(nt)) != 0 ||
+      *GetSidSubAuthorityCount(value.data()) < 1 ||
+      *GetSidSubAuthority(value.data(), 0) != 80) return "not-service-authority";
+  return EqualSid(owner, value.data()) ? "equal" : "different";
+}
 static const char* role(PSID sid) {
   if (IsWellKnownSid(sid, WinAuthenticatedUserSid)) return "authenticated-users";
   if (IsWellKnownSid(sid, WinBuiltinUsersSid)) return "builtin-users";
@@ -138,11 +160,15 @@ static const char* role(PSID sid) {
 
 static bool adequate(HANDLE handle, PSID owner, bool final_parent, size_t depth) {
   Security security(handle);
-  if (!security.owner || !IsValidSid(security.owner) ||
-      !trusted(security.owner, owner)) {
-    std::cout << "Refused depth " << depth << ": unrecognized owner class.\n";
-    return false;
+  const bool owner_in_policy = security.owner && IsValidSid(security.owner) &&
+    trusted(security.owner, owner);
+  if (depth == 0) {
+    std::cout << "Drive-root owner: exact Windows Modules Installer match="
+      << exact_windows_modules_installer(security.owner)
+      << "; original policy match=" << owner_in_policy << "\n";
   }
+  if (!owner_in_policy)
+    std::cout << "Owner refused at depth " << depth << " (unchanged policy).\n";
   if (!security.dacl || !IsValidAcl(security.dacl) || security.dacl->AceCount > 96) {
     std::cout << "Refused depth " << depth << ": invalid or unbounded DACL.\n";
     return false;
@@ -182,50 +208,7 @@ static bool adequate(HANDLE handle, PSID owner, bool final_parent, size_t depth)
     }
   }
   if (accepted) std::cout << "Read-only depth " << depth << ": admitted ACL shape.\n";
-  return accepted;
-}
-
-static void check_private(HANDLE handle, PSID owner) {
-  Security security(handle);
-  SECURITY_DESCRIPTOR_CONTROL control{};
-  DWORD revision = 0;
-  require(security.owner && IsValidSid(security.owner) && EqualSid(security.owner, owner) &&
-    security.dacl && IsValidAcl(security.dacl) && security.dacl->AceCount == 2 &&
-    GetSecurityDescriptorControl(security.value, &control, &revision) &&
-    (control & SE_DACL_PROTECTED), "fresh child has protected owner DACL");
-  bool found_owner = false, found_system = false;
-  for (DWORD i = 0; i < security.dacl->AceCount; ++i) {
-    void* raw = nullptr;
-    require(GetAce(security.dacl, i, &raw) && raw, "read child ACE");
-    const auto* h = static_cast<const ACE_HEADER*>(raw);
-    require(h->AceType == ACCESS_ALLOWED_ACE_TYPE && h->AceFlags == 0 &&
-            h->AceSize >= sizeof(ACCESS_ALLOWED_ACE), "plain protected child ACE");
-    auto* ace = static_cast<ACCESS_ALLOWED_ACE*>(raw);
-    PSID sid = &ace->SidStart;
-    require(IsValidSid(sid) && ace->Mask == FILE_ALL_ACCESS, "exact private ACE mask");
-    if (!found_owner && EqualSid(sid, owner)) found_owner = true;
-    else if (!found_system && IsWellKnownSid(sid, WinLocalSystemSid)) found_system = true;
-    else throw Failure{"unexpected private ACE identity", 0};
-  }
-  require(found_owner && found_system, "only owner and SYSTEM accepted");
-}
-
-struct OwnedLocal {
-  HLOCAL value = nullptr;
-  ~OwnedLocal() { if (value) LocalFree(value); }
-};
-
-static std::wstring new_leaf() {
-  std::array<UCHAR, 16> bytes{};
-  require(BCryptGenRandom(nullptr, bytes.data(), static_cast<ULONG>(bytes.size()),
-    BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0, "fixture-only random name");
-  constexpr wchar_t hex[] = L"0123456789abcdef";
-  std::wstring name = L"chvm-diag-";
-  for (const auto b : bytes) {
-    name += hex[b >> 4];
-    name += hex[b & 15];
-  }
-  return name;
+  return owner_in_policy && accepted;
 }
 
 static std::wstring profile_local() {
@@ -291,55 +274,8 @@ static void verify() {
   const auto location = profile_local();
   bool admitted = false;
   auto held = open_path(location, owner_sid, admitted);
-  require(admitted, "read-only stock walk refused before writing");
-  const auto final_leaf = location.substr(location.find_last_of(L'\\') + 1);
-  auto parent = relative(held[held.size() - 2].value, final_leaf.c_str(),
-    FILE_READ_ATTRIBUTES | FILE_TRAVERSE | FILE_ADD_SUBDIRECTORY, share_read_write, nt_open);
-  const auto original = check_object(held.back().value, true);
-  const auto reopened = check_object(parent.value, true);
-  require(same_volume(original, reopened) &&
-          memcmp(&original.FileId, &reopened.FileId, sizeof(original.FileId)) == 0,
-          "final parent is the same held object");
-
-  const auto rule = L"O:" + owner_literal + L"D:P(A;;FA;;;SY)(A;;FA;;;" + owner_literal + L")";
-  OwnedLocal descriptor;
-  PSECURITY_DESCRIPTOR sd = nullptr;
-  checked(ConvertStringSecurityDescriptorToSecurityDescriptorW(rule.c_str(),
-    SDDL_REVISION_1, &sd, nullptr), "isolated child descriptor");
-  descriptor.value = sd;
-  const auto leaf = new_leaf();
-  auto child = relative(parent.value, leaf.c_str(),
-    FILE_READ_ATTRIBUTES | READ_CONTROL | DELETE, 0, nt_create, sd, true);
-  // Only this new empty child can be removed: an existing name was never opened.
-  struct Cleanup {
-    Handle& child;
-    ~Cleanup() {
-      if (child.value == INVALID_HANDLE_VALUE) return;
-      FILE_DISPOSITION_INFO remove{TRUE};
-      SetFileInformationByHandle(child.value, FileDispositionInfo, &remove,
-        static_cast<DWORD>(sizeof(remove)));
-    }
-  } cleanup{child};
-  FILE_DISPOSITION_INFO removal{TRUE};
-  require(same_volume(check_object(held.back().value, true), check_object(child.value, true)),
-          "fresh child on held parent volume");
-  check_private(child.value, owner_sid);
-  checked(SetFileInformationByHandle(child.value, FileDispositionInfo, &removal,
-      static_cast<DWORD>(sizeof(removal))), "delete only created empty child by handle");
-  const HANDLE child_handle = child.value;
-  child.value = INVALID_HANDLE_VALUE;
-  checked(CloseHandle(child_handle), "close owned child and complete deletion");
-  bool absent = false;
-  try {
-    static_cast<void>(relative(held.back().value, leaf.c_str(),
-      FILE_READ_ATTRIBUTES, share_read_write, nt_open));
-  } catch (const Failure& reason) {
-    absent = std::string_view(reason.stage) == "native single-leaf open" &&
-      reason.code == 0xC0000034U;  // STATUS_OBJECT_NAME_NOT_FOUND
-  }
-  require(absent, "confirm owned empty child was removed");
-  std::cout << "Stock LocalAppData opened ancestry accepted ("
-            << held.size() - 1 << " components); verified and removed a fresh protected empty child.\n";
+  std::cout << "Read-only classification finished for " << held.size() - 1
+    << " components; unchanged full admission=" << admitted << "; no writes.\n";
 }
 
 int wmain() {
