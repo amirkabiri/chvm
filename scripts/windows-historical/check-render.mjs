@@ -102,17 +102,27 @@ try {
   const fixturePort = await listen(fixture);
   // Only the generated loopback URL is given to the browser. A loopback reject proxy,
   // disabled background requests and failed DNS are browser-level controls, not a host firewall.
+  // Google's legacy headless documentation recommends software rendering on Windows.
   browser = spawn(browserPath, [
-    '--headless', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check',
+    '--headless', '--disable-gpu', '--enable-logging=stderr', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-component-update', '--disable-quic',
     '--proxy-server=http://127.0.0.1:' + proxyPort,
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
     'http://127.0.0.1:' + fixturePort + visibleUri,
-  ], { windowsHide: true, stdio: 'ignore' });
+  ], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+  let diagnostic = '';
+  browser.stderr.setEncoding('utf8');
+  browser.stderr.on('data', chunk => { diagnostic = (diagnostic + chunk).slice(-4_096); });
   closed = new Promise(resolve => browser.once('close', resolve));
   const exit = new Promise((_, reject) => {
     browser.once('error', () => reject(new Error('The stock runner could not start the verified executable.')));
-    browser.once('exit', code => reject(new Error('The browser exited before rendering was confirmed: ' + code)));
+    browser.once('close', code => {
+      const knownCategories = ['sandbox', 'gpu', 'headless', 'network'].filter(name =>
+        diagnostic.toLowerCase().includes(name));
+      reject(new Error('Browser closed before verified rendering: exit ' + code +
+        '; local GETs ' + getCount + '; local POSTs ' + postCount +
+        '; diagnostic categories ' + knownCategories.join(',')));
+    });
   });
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error('Timed out awaiting local layout and renderer evidence.')), 60_000);
