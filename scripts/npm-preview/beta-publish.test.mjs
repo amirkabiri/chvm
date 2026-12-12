@@ -28,6 +28,27 @@ test('accepts only the reviewed successful artifact run and refuses ambiguous ev
   jobs.push({ name: 'Protected npm staging', conclusion: 'skipped' });
   const descriptor = { id: 4567, name: 'verified-downloadable-pr-preview', expired: false, digest: 'sha256:' + 'b'.repeat(64) };
   assert.equal(verifySource(request, run, jobs, [descriptor]), '4567');
+  // A matching title and green run do not authorize another workflow revision.
+  assert.throws(() => verifySource(request, { ...run, head_sha: 'e'.repeat(40) }, jobs, [descriptor]),
+    /Source workflow revision is not yet admitted/);
+  for (const change of [
+    { workflow_id: run.workflow_id + 1 },
+    { head_branch: 'unreviewed' },
+    { repository: { id: 101 } },
+    { path: '.github/workflows/another-preview.yml' },
+    { status: 'in_progress' },
+  ]) assert.throws(() => verifySource(request, { ...run, ...change }, jobs, [descriptor]));
+  const consumer = jobs.find(job => job.name === 'Consume exact package on ubuntu-24.04');
+  assert.ok(consumer);
+  assert.throws(() => verifySource(request, run, [...jobs, { ...consumer }], [descriptor]),
+    /Missing unique source check/);
+  for (const conclusion of ['failure', 'skipped', 'cancelled']) {
+    assert.throws(() => verifySource(request, run, jobs.map(job => job === consumer
+      ? { ...job, conclusion } : job), [descriptor]));
+  }
+  assert.throws(() => verifySource(request, run, jobs, [{ ...descriptor, expired: true }]));
+  assert.throws(() => verifySource(request, run, jobs, [{ ...descriptor, digest: null }]));
+
   assert.throws(() => verifySource(request, { ...run, run_attempt: 2 }, jobs, [descriptor]));
   assert.throws(() => verifySource(request, run, jobs.slice(1), [descriptor]));
   assert.throws(() => verifySource(request, run, jobs, [{ ...descriptor, name: 'sealed-pr-preview-candidate' }]));
