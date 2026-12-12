@@ -50,6 +50,30 @@ jobs:
         working-directory: ${{ env.CONSUMER_DIR }}
         shell: bash
         run: npm run e2e
+      - name: Rehearse the project-local Playwright recipe
+        working-directory: ${{ env.CONSUMER_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset LAB_CHROME LAB_ORIGIN LAB_PROFILE LAB_DENY_PROXY
+          export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+          empty="$CONSUMER_DIR/empty standalone browser home"
+          if CHVM_HOME="$empty" ./node_modules/.bin/playwright test --list --config=playwright.standalone.config.cjs > absent.txt 2>&1; then
+            echo 'Expected missing install to fail before test collection' >&2
+            exit 1
+          fi
+          grep -F 'Install the exact managed Chrome before running Playwright.' absent.txt
+          test ! -e "$empty"
+          export CHVM_HOME="$CONSUMER_DIR/standalone browser home"
+          ./node_modules/.bin/chvm install 158.0.8127.107 --provider chrome-for-testing
+          sudo unshare --net -- /bin/bash -ceu '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$3:/usr/bin:/bin" \
+              CHVM_HOME="$4" PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+              "$5" test --config="$6"
+          ' sh "$(id -un)" "$HOME" "$(dirname "$(command -v node)")" "$CHVM_HOME" \
+            "$CONSUMER_DIR/node_modules/.bin/playwright" "$CONSUMER_DIR/playwright.standalone.config.cjs"
       - name: Remove copied consumer and npm cache
         if: always() && env.CONSUMER_DIR != ''
         shell: bash
