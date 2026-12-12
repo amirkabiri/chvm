@@ -59,20 +59,20 @@ describe('chvm ls (bundled CLI)', () => {
     expect(JSON.parse(runBuiltCli(['ls', '--json'], home).stdout)).toEqual({ available: [version], installed });
   });
 
-  it('prefers Stable across old and new Chromium rows without altering structured output', () => {
+  it('sorts by complete numeric version regardless of channel without changing JSON', () => {
     const available = [
-      { version: '159.0.8150.0', chromium_main_branch_position: 1701200, channel: 'Canary' },
       { version: '158.0.8127.107', chromium_main_branch_position: 1697500, channel: 'Stable' },
-      { version: '158.0.8127.0', chromium_main_branch_position: 1696100, channel: 'Canary' },
+      { version: '158.0.8127.99', chromium_main_branch_position: 1696100, channel: 'Canary' },
       { version: '143.0.7448.0', chromium_main_branch_position: 1524024, channel: 'Canary' },
       version,
+      { version: '159.0.8150.0', chromium_main_branch_position: 1701200, channel: 'Canary' },
     ];
     writeFileSync(join(home, 'available.json'), JSON.stringify(available));
     const result = runBuiltCli(['ls'], home);
     expect(result.status).toBe(0);
     const listed = result.stdout.split(/\r?\n/).map(line => line.split(/\s+/)[0]);
     expect(listed.filter(label => available.some(row => row.version === label))).toEqual(
-      [available[1], available[4], available[0], available[2], available[3]].map(row => row.version),
+      [available[4], available[0], available[1], available[2], available[3]].map(row => row.version),
     );
     const json = runBuiltCli(['ls', '--json'], home);
     expect(json.status).toBe(0);
