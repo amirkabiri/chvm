@@ -1,3 +1,9 @@
+## [1.18.1](https://github.com/amirkabiri/chvm/compare/v1.18.0...v1.18.1) (2026-12-12)
+
+### 🐛 Bug Fixes
+
+* highlight the update notice and simplify top-level help ([#386](https://github.com/amirkabiri/chvm/issues/386)) ([39e2ad3](https://github.com/amirkabiri/chvm/commit/39e2ad36eafbf18c37257ed0db3dedbe84811eed)), closes [#385](https://github.com/amirkabiri/chvm/issues/385)
+
 ## [1.18.0](https://github.com/amirkabiri/chvm/compare/v1.17.0...v1.18.0) (2026-12-12)
 
 ### ✨ Features
