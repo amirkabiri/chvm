@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { comparePreviewPolicy, previewPolicyFiles } from './beta-source-policy.mjs';
 import { test } from 'node:test';
 import { npmArgs, verifySource, verifyNpmReceipt, reconciliationReceipt, npmFailureCode, npmFailureCategory, readPublishRequest } from './beta-publish.mjs';
 const tag = 'pr-290-g' + 'a'.repeat(40);
@@ -126,4 +127,24 @@ test('records only bounded reconciliation identifiers and the pre-publish stable
     [id, integrity, '1.16.3', '3333\nunexpected']]) {
     assert.throws(() => reconciliationReceipt(...values));
   }
+});
+
+
+test('compares the exact reviewed preview policy without granting publish authority', () => {
+  const rows = previewPolicyFiles.map((path, i) => ({ path, mode: '100644', type: 'blob', sha: String(i + 1).repeat(40) }));
+  const fingerprint = comparePreviewPolicy(rows, [...rows].reverse());
+  assert.match(fingerprint, /^sha256:[a-f0-9]{64}$/);
+  assert.equal(comparePreviewPolicy(rows, rows), fingerprint);
+  for (const replaced of [
+    { ...rows[0], sha: 'a'.repeat(40) },
+    { ...rows[0], mode: '120000' },
+    { ...rows[0], mode: '100755' },
+    { ...rows[0], type: 'tree' },
+    { ...rows[0], sha: '123' },
+    { ...rows[0], sha: 123 },
+    { ...rows[0], path: 'scripts/npm-preview/another.mjs' },
+    rows[1],
+  ]) assert.throws(() => comparePreviewPolicy(rows, [replaced, ...rows.slice(1)]));
+  assert.throws(() => comparePreviewPolicy(rows, rows.slice(1)));
+  assert.throws(() => comparePreviewPolicy([...rows, rows[0]], rows));
 });
