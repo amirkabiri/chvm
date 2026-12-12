@@ -1,0 +1,48 @@
+name: Historical Chromium Linux x64 qualification
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/historical-chromium-linux-x64.yml'
+      - 'tests/smoke/legacy_chromium_linux.py'
+
+permissions:
+  contents: read
+
+jobs:
+  local-render:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ matrix.runner }}
+    name: Chromium M${{ matrix.milestone }} on ${{ matrix.runner }} (x64)
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-24.04]
+        milestone: [50, 70]
+    env:
+      MILESTONE: ${{ matrix.milestone }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - name: Verify generation-pinned archive and stage native binary
+        run: |
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" -ne 0
+          . /etc/os-release
+          printf 'Runner: %s; image: %s; kernel: %s\n' "$PRETTY_NAME" "${ImageVersion:-unknown}" "$(uname -r)"
+          case_dir="$(mktemp -d "$RUNNER_TEMP/chvm-linux-legacy.XXXXXXXX")"
+          printf 'CASE_DIR=%s\n' "$case_dir" >> "$GITHUB_ENV"
+          /usr/bin/python3 tests/smoke/legacy_chromium_linux.py stage "$MILESTONE" "$case_dir"
+      - name: Require a local render and observed Chromium renderer sandbox
+        run: |
+          test -x /usr/bin/Xvfb
+          host_net="$(readlink /proc/self/ns/net)"
+          sudo --non-interactive unshare --net -- /bin/bash -ceu '
+            /usr/sbin/ip link set lo up
+            exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$2" \
+              /usr/bin/python3 "$3" probe "$4" "$2" "$5"
+          ' sh "$(id -un)" "$CASE_DIR" "$GITHUB_WORKSPACE/tests/smoke/legacy_chromium_linux.py" "$MILESTONE" "$host_net"
