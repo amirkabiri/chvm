@@ -19,7 +19,7 @@ import {
 import { createLogger } from '../lib/logger.js';
 import { resolveVersion } from '../lib/chromium-selector.js';
 import { appleSiliconHostPreviewEnabled, withAppleSiliconPreview, appleSiliconHostPin } from '../lib/apple-silicon-host-catalog.js';
-import { stageManagedAppleSiliconSnapshot } from '../lib/experimental-mac-staging.js';
+import { resolveManagedAppleSiliconPython, stageManagedAppleSiliconSnapshot } from '../lib/experimental-mac-staging.js';
 import {
   fetchRevisionArchive,
   downloadSnapshotArchive,
@@ -207,6 +207,7 @@ export async function installChromium(
       try {
         const previewPin = resolved.appleSiliconPreview ? appleSiliconHostPin(installKey, revision) : undefined;
         if (resolved.appleSiliconPreview && !previewPin) throw new Error('Reviewed preview pin does not match the selection.');
+        const previewPython = previewPin ? await resolveManagedAppleSiliconPython() : undefined;
         const archiveObject = previewPin?.archive ?? await fetchRevisionArchive(revision);
 
         if (spinner) spinner.text = `Downloading Chromium ${displayVersion}...`;
@@ -226,8 +227,8 @@ export async function installChromium(
             const extractPath = join(stagingDir, 'extracted');
             if (spinner) spinner.text = 'Extracting zip...';
             let stagedPath: string;
-            if (previewPin) {
-              stagedPath = (await stageManagedAppleSiliconSnapshot(revision, archive, stagingDir)).bundle;
+            if (previewPython) {
+              stagedPath = (await stageManagedAppleSiliconSnapshot(revision, archive, stagingDir, previewPython)).bundle;
             } else {
               await extractZip(archive, extractPath, progress => {
                 if (spinner) spinner.text = `Extracting: ${progress.extractedFiles} files...`;
