@@ -33,3 +33,23 @@ export function comparePreviewPolicy(approvedEntries, sourceEntries) {
   assert.deepEqual(source, approved, 'Source preview policy differs from reviewed policy');
   return 'sha256:' + createHash('sha256').update(JSON.stringify(approved)).digest('hex');
 }
+
+// get is a repo-bound, read-only GitHub API adapter. Do not substitute a
+// branch/ref, unverified tree, or data supplied by the preview artifact.
+export async function loadPreviewPolicy(commitSha, get) {
+  assert.equal(typeof commitSha, 'string');
+  assert.match(commitSha, /^[a-f0-9]{40}$/, 'Expected an exact preview source commit');
+  const commit = await get('git/commits/' + commitSha);
+  assert.equal(commit?.sha, commitSha, 'GitHub returned a different commit');
+  const treeSha = commit?.tree?.sha;
+  assert.equal(typeof treeSha, 'string');
+  assert.match(treeSha, /^[a-f0-9]{40}$/, 'Expected an exact Git tree');
+  const reply = await get('git/trees/' + treeSha + '?recursive=1');
+  assert.equal(reply?.sha, treeSha, 'GitHub returned a different tree');
+  assert.equal(reply?.truncated, false, 'Incomplete Git tree');
+  assert.ok(Array.isArray(reply.tree) && reply.tree.length <= 10_000, 'Invalid or oversized Git tree');
+  const entries = reply.tree.filter(row => row && previewPolicyFiles.includes(row.path))
+    .map(({ path, mode, type, sha }) => ({ path, mode, type, sha }));
+  policyTuple(entries);
+  return entries;
+}
