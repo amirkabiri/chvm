@@ -128,5 +128,5 @@ jobs:
           sudo unshare --net -- /bin/bash -ceu '
             ip link set lo up
             exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
-              /usr/bin/python3 "$2" "$3" "$4"
-          ' sh "$(id -un)" "$GITHUB_WORKSPACE/tests/smoke/firefox_profile_coexistence.py" "$FX_BROWSER" "$FX_BUILD_ID"
+              /usr/bin/python3 "$2" "$3" "$4" "$5"
+          ' sh "$(id -un)" "$GITHUB_WORKSPACE/tests/smoke/firefox_profile_coexistence.py" "$FX_BROWSER" "$FX_BUILD_ID" "$FX_LAB/firefox-$FX_VERSION.tar.xz"

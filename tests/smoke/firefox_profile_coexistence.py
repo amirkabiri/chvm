@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Observe two fixture-owned headless Firefox processes in one network namespace."""
 import configparser
+import hashlib
 import http.server
 import json
 import os
@@ -11,6 +12,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -51,14 +53,45 @@ def owns_peer(group, inode):
     return False
 
 
+def verified_executables(browser, archive_path):
+    expected = {}
+    names = {"firefox/firefox", "firefox/firefox-bin"}
+    with tarfile.open(archive_path, "r|xz") as archive:
+        for member in archive:
+            if member.name not in names:
+                continue
+            require(member.name not in expected and member.isfile() and 0 < member.size <= 32 * 1024 * 1024,
+                    "Unexpected executable member in the pinned archive")
+            with archive.extractfile(member) as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            expected[member.name] = digest
+    require("firefox/firefox" in expected, "Missing launcher in the pinned archive")
+    approved = {}
+    for name, digest in expected.items():
+        entry = browser.parent / name.split("/")[-1]
+        require(entry.is_file() and not entry.is_symlink(), "Missing regular installed Firefox executable")
+        identity(entry)
+        with entry.open("rb") as stream:
+            require(hashlib.file_digest(stream, "sha256").hexdigest() == digest,
+                    "Installed Firefox executable differs from the pinned archive")
+            stat = os.fstat(stream.fileno())
+        approved[entry] = (stat.st_dev, stat.st_ino)
+    return approved
+
+
 def main():
-    require(len(sys.argv) == 3, "Expected the managed Firefox path and build ID")
+    require(len(sys.argv) == 4, "Expected the managed Firefox path, build ID and checked archive")
     require(platform.system() == "Linux" and platform.machine() == "x86_64",
             "This is a Linux x64 test")
     require(os.geteuid() != 0 and {name for _, name in socket.if_nameindex()} == {"lo"},
             "Refusing to start outside a non-root loopback-only namespace")
     browser = Path(sys.argv[1]).resolve(strict=True)
-    identity(browser)
+    archive_path = Path(sys.argv[3])
+    with archive_path.open("rb") as stream:
+        require(hashlib.file_digest(stream, "sha256").hexdigest()
+                == "59d3245692ab4522bac50a8fe06d55e5783f95fe0bae9416bc93b113d3d8bc99",
+                "Wrong pinned archive")
+    approved_executables = verified_executables(browser, archive_path)
     ini = configparser.ConfigParser()
     ini.read(browser.parent / "application.ini")
     require(sys.argv[2] == "20261202012535" and ini["App"]["BuildID"] == sys.argv[2],
@@ -94,14 +127,17 @@ def main():
                 inode = peer_inode(self.client_address[1], self.server.server_port)
                 try:
                     cmd = (Path("/proc") / str(proc.pid) / "cmdline").read_bytes().split(b"\0")
-                    executable = (Path("/proc") / str(proc.pid) / "exe").resolve(strict=True)
+                    exec_link = Path("/proc") / str(proc.pid) / "exe"
+                    executable = exec_link.resolve(strict=True)
+                    stat = exec_link.stat()
+                    pinned_exe = approved_executables.get(executable) == (stat.st_dev, stat.st_ino)
                 except OSError:
-                    executable, cmd = None, []
+                    pinned_exe, cmd = False, []
                 sandbox = content_sandbox_evidence(proc.pid, baseline)
                 checks = {
                     "attemptedRenderProof": True,
                     "live": proc.poll() is None,
-                    "expectedExecutable": executable == browser,
+                    "expectedExecutable": pinned_exe,
                     "expectedProfileArg": os.fsencode(profile) in cmd,
                     "clientSocketSeen": bool(inode and inode != "0"),
                     "clientSocketOwned": owns_peer(proc.pid, inode),
