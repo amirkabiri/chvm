@@ -90,11 +90,18 @@ jobs:
           if-no-files-found: error
 
   consume:
+    name: Consume ${{ matrix.host }} (${{ matrix.allocation }})
     needs: seal
     strategy:
       fail-fast: false
       matrix:
-        host: [macos-15, macos-26, xcode-27]
+        # Keep results separate by allocation. All consumers install the same sealed bytes.
+        include:
+          - {host: macos-15, allocation: floor}
+          - {host: macos-26, allocation: A}
+          - {host: macos-26, allocation: B}
+          - {host: xcode-27, allocation: A}
+          - {host: xcode-27, allocation: B}
     runs-on: ${{ matrix.host }}
     timeout-minutes: 5
     steps:

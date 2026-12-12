@@ -8,6 +8,7 @@ import pty
 import re
 import select
 import shutil
+from statistics import median
 import subprocess
 import sys
 import tempfile
@@ -205,11 +206,14 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     recorded = [r for r in samples if r["status"] == 0 and r["code"] is None]
     assert recorded, "native helper never succeeded"
     print(json.dumps({"nativeCalls": len(samples), "nativeAccepted": len(recorded),
+          "directNativeSampleCount": len(samples[2:]),
+          "directNativeP50Ms": round(median([r["durationMs"] for r in samples[2:]]), 2),
           "directNativeP95Ms": round(p95([r["durationMs"] for r in samples[2:]]), 2)}), flush=True)
     assert len(recorded) == len(samples), "a native write did not finish within the production deadline"
     assert all(len(rows) == 20 for rows in by_order.values())
     print(json.dumps({"shimPairs": len(enabled), "withHelperP95Ms": round(p95(enabled), 2),
           "withoutHelperP95Ms": round(p95(disabled), 2),
+          "pairedDeltaP50Ms": round(median([a-b for a,b in zip(enabled,disabled)]), 2),
           "pairedDeltaP95Ms": round(p95([a-b for a,b in zip(enabled,disabled)]), 2),
           "pairedDeltaP95MsByOrder": {name: round(p95(rows), 2)
                                        for name, rows in by_order.items()}}))
