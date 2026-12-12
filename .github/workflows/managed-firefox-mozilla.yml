@@ -11,6 +11,7 @@ on:
       - 'src/commands/install.ts'
       - 'src/commands/which.ts'
       - 'tests/smoke/firefox_linux_loopback.py'
+      - 'tests/smoke/firefox_profile_coexistence.py'
   workflow_dispatch:
 
 permissions:
@@ -120,3 +121,12 @@ jobs:
           ' sh "$(id -un)" "$HOME" "$(dirname "$(command -v node)")" "$FX_CHVM_HOME" \
             "$FX_LAB/consumer/node_modules/.bin/chvm" "$GITHUB_WORKSPACE/tests/smoke/firefox_linux_loopback.py" \
             "$FX_BROWSER" "$FX_LAB/firefox-$FX_VERSION.tar.xz" "$FX_VERSION"
+      - name: Test two private profiles with the same pinned build
+        if: matrix.version == '153.9.0esr'
+        shell: bash
+        run: |
+          sudo unshare --net -- /bin/bash -ceu '
+            ip link set lo up
+            exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
+              /usr/bin/python3 "$2" "$3" "$4" "$5"
+          ' sh "$(id -un)" "$GITHUB_WORKSPACE/tests/smoke/firefox_profile_coexistence.py" "$FX_BROWSER" "$FX_BUILD_ID" "$FX_LAB/firefox-$FX_VERSION.tar.xz"
