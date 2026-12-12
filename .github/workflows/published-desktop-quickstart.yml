@@ -140,6 +140,27 @@ jobs:
             }
             node ./scripts/check-native-chromium.mjs $package 1465706 $env:CHVM_HOME $which[0]
             if ($LASTEXITCODE -ne 0) { throw 'Published quickstart native verification failed' }
+            if ('${{ matrix.os }}' -eq 'windows-2025' -or '${{ matrix.node }}' -eq '26.14.0') {
+              # The legacy demo pin needs install and identity evidence first.
+              # Do not execute the older browser on the hosted runner.
+              $env:CHVM_HOME = Join-Path $root 'separate legacy demo home'
+              if (Test-Path -LiteralPath $env:CHVM_HOME) { throw 'Legacy recipe must start with an absent home' }
+              Push-Location $consumer
+              try {
+                npx --yes chvm@1.16.1 update
+                if ($LASTEXITCODE -ne 0) { throw 'Legacy demo update failed' }
+                npx --yes chvm@1.16.1 install 1048383
+                if ($LASTEXITCODE -ne 0) { throw 'Legacy demo install failed' }
+                $legacy = @(npx --yes chvm@1.16.1 which 1048383)
+                if ($LASTEXITCODE -ne 0 -or $legacy.Count -ne 1 -or -not (Test-Path -LiteralPath $legacy[0] -PathType Leaf)) {
+                  throw 'Legacy demo locator did not return one existing executable'
+                }
+              } finally {
+                Pop-Location
+              }
+              node ./scripts/check-legacy-demo-install.mjs $package $env:CHVM_HOME $legacy[0]
+              if ($LASTEXITCODE -ne 0) { throw 'Legacy demo install verification failed' }
+            }
           } finally {
             Remove-Item -LiteralPath $root -Recurse -Force
           }
