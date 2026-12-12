@@ -184,18 +184,36 @@ static BOOL lock_now(HANDLE lock) {
     0, 1, 0, &range);
 }
 
-static void install_stage(HANDLE stage, HANDLE private_dir) {
+// Native FILE_RENAME_INFORMATION: a bare name with RootDirectory NULL
+// means a simple rename in the source's directory. The fixture separately
+// puts CWD in the control directory to catch any unintended interpretation.
+struct NativeRename {
+  BOOLEAN replace;
+  HANDLE root;
+  ULONG name_bytes;
+  WCHAR name[1];
+};
+using SetInformation = NTSTATUS (NTAPI *)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, FILE_INFORMATION_CLASS);
+
+static void install_stage(HANDLE stage) {
   constexpr wchar_t dest[] = L"record";
   constexpr size_t n = sizeof(dest) - sizeof(wchar_t);
-  alignas(FILE_RENAME_INFO) std::array<BYTE, sizeof(FILE_RENAME_INFO) + sizeof(dest)> bytes{};
-  auto* rename = reinterpret_cast<FILE_RENAME_INFO*>(bytes.data());
-  rename->ReplaceIfExists = TRUE;
-  rename->RootDirectory = private_dir;
-  rename->FileNameLength = static_cast<DWORD>(n);
-  memcpy(rename->FileName, dest, n);
-  checked(SetFileInformationByHandle(stage, FileRenameInfo, rename,
-    static_cast<DWORD>(offsetof(FILE_RENAME_INFO, FileName) + n)),
-    "atomic replacement relative to held private directory");
+  alignas(NativeRename) std::array<BYTE, sizeof(NativeRename) + sizeof(dest)> bytes{};
+  auto* rename = reinterpret_cast<NativeRename*>(bytes.data());
+  rename->replace = TRUE;
+  rename->root = nullptr;
+  rename->name_bytes = static_cast<ULONG>(n);
+  memcpy(rename->name, dest, n);
+  const auto address = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtSetInformationFile");
+  require(address != nullptr, "native same-directory rename API");
+  SetInformation call = nullptr;
+  static_assert(sizeof(call) == sizeof(address));
+  memcpy(&call, &address, sizeof(call));
+  IO_STATUS_BLOCK result{};
+  const auto status = call(stage, &result, rename, static_cast<ULONG>(bytes.size()),
+    static_cast<FILE_INFORMATION_CLASS>(10)); // FileRenameInformation
+  require(status >= 0, "atomic replacement by source handle and same-directory leaf",
+          static_cast<DWORD>(status));
 }
 
 static Handle open_private(const wchar_t* base) {
@@ -297,7 +315,9 @@ static void verify(const std::wstring& base) {
   checked(lock_now(rival.value), "new writer acquires released lock");
   auto complete = create_file(store.value, L"complete-stage", acl, "new complete");
   require(read_file(store.value, L"record") == "old complete", "old bytes until commit");
-  install_stage(complete.value, store.value);
+  checked(SetCurrentDirectoryW(target_path.c_str()), "select unrelated synthetic working directory");
+  install_stage(complete.value);
+  checked(SetCurrentDirectoryW(base.c_str()), "restore fixture working directory");
   require(read_file(store.value, L"record") == "new complete", "atomically published new bytes");
   require(read_file(target.value, L"record") == "target sentinel", "control never altered");
   require(read_file(store.value, L"interrupted") == "known partial", "no destructive recovery");
