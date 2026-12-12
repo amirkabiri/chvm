@@ -72,6 +72,40 @@ jobs:
           SH
           chmod 0700 old-python
           export PREVIEW_NETWORK_ATTEMPTS="$scratch/network-attempts"
+          # Check the installed beta's human table and machine output without network.
+          mixed="$scratch/mixed-catalog-home"
+          mkdir -m 0700 "$mixed"
+          cat > "$mixed/available.json" <<'JSON'
+          [{"version":"138.0.7204.185","channel":"Stable","chromium_main_branch_position":1465706},{"version":"143.0.7448.0","channel":"Canary","chromium_main_branch_position":1524024}]
+          JSON
+          cat > "$mixed/installed.json" <<'JSON'
+          {"138.0.7204.185":{"revision":"1465706"}}
+          JSON
+          CHVM_HOME="$mixed" NODE_OPTIONS="--require=$scratch/deny-preview-network.cjs" NO_COLOR=1 FORCE_COLOR=0 "$cli" ls > mixed-table.txt
+          CHVM_HOME="$mixed" NODE_OPTIONS="--require=$scratch/deny-preview-network.cjs" "$cli" ls --json > mixed-catalog.json
+          test ! -e "$PREVIEW_NETWORK_ATTEMPTS"
+          node --input-type=commonjs -e '
+            const assert=require("node:assert/strict"),fs=require("node:fs");
+            const lines=fs.readFileSync("mixed-table.txt","utf8").split("\n");
+            const row=(version)=>lines.findIndex(line=>line.startsWith(version+" "));
+            assert.match(lines[row("138.0.7204.185")], /Stable \(snapshot\).*\* installed/);
+            assert.match(lines[row("143.0.7448.0")], /Canary/);
+            assert.ok(row("138.0.7204.185") < row("143.0.7448.0"));
+            assert.match(lines[row("50.0.2661.0")], /Preview/);
+            assert.match(lines[row("80.0.3987.0")], /Preview/);
+            const out=JSON.parse(fs.readFileSync("mixed-catalog.json","utf8"));
+            const expected=JSON.parse(fs.readFileSync(process.argv[1]+"/available.json","utf8"));
+            const installed=JSON.parse(fs.readFileSync(process.argv[1]+"/installed.json","utf8"));
+            assert.deepEqual(out.available.map(x=>+x.version.split(".")[0]), Array.from({length:110},(_,i)=>159-i));
+            for (const item of expected) {
+              assert.deepEqual(out.available.find(x=>x.version===item.version),item);
+            }
+            assert.deepEqual(out.installed,installed);
+            for (const version of ["50.0.2661.0","80.0.3987.0"]) {
+              assert.equal(out.available.find(x=>x.version===version).channel,"Preview");
+            }
+            console.log("Packaged Apple Silicon beta lists Stable-labeled snapshots first without changing JSON or removing M50/M80.");
+          ' "$mixed"
           for python in "$scratch/missing-python" "$scratch/old-python"; do
             if NODE_OPTIONS="--require=$scratch/deny-preview-network.cjs" CHVM_PREVIEW_PYTHON="$python" \
                 "$cli" install 50 --quiet > preflight-error.txt 2>&1; then

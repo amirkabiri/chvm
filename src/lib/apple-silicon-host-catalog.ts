@@ -30,6 +30,14 @@ export function withAppleSiliconPreview(
   return [...catalog, ...missing].sort((a, b) => major(b.version) - major(a.version));
 }
 
+/** Put Stable catalog entries first in the human table without changing selector chronology. */
+export function stableCatalogRowsFirst<T extends CachedChromiumVersion>(rows: readonly T[]): T[] {
+  const stable: T[] = [];
+  const remaining: T[] = [];
+  for (const row of rows) (row.channel === 'Stable' ? stable : remaining).push(row);
+  return [...stable, ...remaining];
+}
+
 /** Stored records only reference reviewed preview identities, never their path hints. */
 export function appleSiliconHostPin(version: string, revision: string) {
   const pin = findAppleSiliconTrialPin(revision);
