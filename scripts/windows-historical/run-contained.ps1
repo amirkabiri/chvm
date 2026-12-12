@@ -27,7 +27,8 @@ $image = Join-Path $tree 'chrome-win32\chrome.exe'
 if ($testImages.Count -lt 1 -or $testImages.Count -gt 20 -or $testImages -notcontains $image) {
   throw 'Unexpected fixture executable set'
 }
-if (@(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object Enabled -ne 'True').Count -ne 0) {
+$profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
+if ($profiles.Count -ne 3 -or @($profiles | Where-Object Enabled -ne 'True').Count -ne 0) {
   throw 'The stock runner firewall must already be enabled on every profile.'
 }
 
