@@ -148,6 +148,10 @@ Automatic error reporting is separate and off by default. Set `CHVM_ERROR_REPORT
 
 `chvm ls` shows the full catalog label and snapshot revision. `* installed` means the recorded revision matches the catalog; if they differ, the table shows the recorded revision separately. Use `chvm which <revision>` to locate an installed executable. If more than one receipt matches, use the exact four-part label.
 
+### `chvm` shows CrewHaus commands
+
+Install the unscoped npm package `chvm` for Chromium Version Manager, not [`@crewhaus/chvm`](https://crewhaus.ai/docs/quickstart/). If you use both tools, install an exact `chvm` version in a separate project and run its local shim (`./node_modules/.bin/chvm` or `.\node_modules\.bin\chvm.cmd` on Windows). Set `CHVM_HOME` to a separate directory first. Both tools can use `~/.chvm` by default; don't delete that directory to fix a command-name mix-up.
+
 ### `HTTP request failed` on Node.js 26
 
 If `chvm update` fails and `chvm --version` is older than 1.12.2, update chvm with the same package manager you used to install it. Then retry `chvm update --force`. Version 1.12.2 fixed a Node.js 26 HTTP compatibility problem. If the error persists on a newer release, check the proxy settings below.
