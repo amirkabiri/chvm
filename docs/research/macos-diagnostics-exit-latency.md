@@ -42,3 +42,35 @@ The current Node exit listener covers direct `process.exit(1)` in update, instal
 1. **Find the cost before changing the write path.** Use an unshipped, separately signed build with phase timestamps to distinguish process/pipe startup, home and store admission, slot inspection, and the synchronized write. Print only phase durations from fixtures. Do not enable instrumentation or extra output in the ship candidate. Compare against an equally sized, inert input and include fresh-store, warm-store, and full-slot cases. Keep raw samples separate for 26 and 27, alternating order and reporting completion rate alongside p50 and p95.
 2. **Optimize only a measured phase.** If syscall overhead dominates, examine identical descriptor snapshots; preserve all handoff-time rechecks. If cold process startup dominates, a separate prototype may start a per-command helper before the command finishes, accepting at most one bounded record on stdin. It must do no filesystem writes before a complete record, exit on EOF without writing, and leave neither an unbounded background process nor modified primary output. Do not put diagnostic data in arguments or environment variables. Discard this option if preserving direct-exit coverage requires broad lifecycle changes without measurable benefit.
 3. **Rehearse from installed bytes.** Recheck macOS 15 zero invocations; macOS 26 and 27 exact package/architecture/signature; one row per tracked successful or failed command; primary output/exit parity on forced stalls; no partial or expired records; no data sent on cancel; text-only when unavailable. Measure clean installed-shim latency and completion rate on both qualified host families before requesting a release.
+
+## A decision gate for the installed command
+
+The release-shaped fixture in #389 first verified a single offline package on
+macOS 15.8.3, 26.7.3 and 27.0.1. Its four supported-host allocations completed 42
+of 42 normal writes each. Full-ring helper p95 was 7.22 and 11.54 ms on 26, and
+5.00 and 12.89 ms on 27. A fresh-store p95 was 15.51 ms on one 27 allocation.
+These results neither prove the 10 ms helper target nor isolate added CLI time.
+The write and read stall injections did preserve the command result and safe
+feedback fallback.
+
+On the exact privately packed bundle, the follow-up test times all installed
+CLI exit callbacks, from immediately before their dispatch to after the last
+returns. It compares two copies with identical bundle and manifest bytes and
+the same npm shim shape; the control lacks only the helper. Balanced four-run
+blocks switch between helper-first and control-first, with 60 measured blocks
+per allocation and command after warm-ups. A dedicated inherited pipe receives
+one timing-only record after the timer stops, so per-invocation tracing does
+not write to disk inside the measured interval. Report cached update and failed
+open separately. The direct-helper and outer subprocess timings are secondary
+context, not things to subtract across independent cohorts or runner images.
+
+**Proposed release decision, not an override of the 10 ms target:** Require no
+unexpected failed writes or CLI output/status changes in measured normal cases,
+and require the 45 ms write stall configuration to kill the inert child and
+leave history unchanged. For customer-visible cost, consider a p95 of at most
+20 ms inside enabled exit callbacks and at most 50 ms added wall time per
+matched block on each allocation. If one allocation misses, treat the result as
+unqualified; do not average it away or claim a platform-wide cap from hosted
+samples. These are measurement criteria the maintainer must accept or revise
+before activation. Exact protected packaging and same-byte runtime verification
+are separate gates. This changes neither the timeout nor native storage behavior.

@@ -173,3 +173,6 @@ jobs:
             test "$(lipo -archs "$helper")" = arm64
           fi
           python3 "$GITHUB_WORKSPACE/tests/native/macos-cli-package/rehearse.py" "$installed/dist/cli.cjs" "$destination/node_modules/.bin/chvm" "$(command -v node)"
+          if [[ "${CHVM_FIXTURE_DENY_HELPER:-0}" != 1 ]]; then
+            python3 "$GITHUB_WORKSPACE/tests/native/macos-cli-package/measure-exit-cost.py" "$destination/node_modules/.bin/chvm" "$installed"
+          fi
