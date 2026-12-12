@@ -11,12 +11,23 @@ const repo = 'amirkabiri/chvm';
 const registry = 'https://registry.npmjs.org';
 const sourceWorkflow = 447734246;
 const trustedSourceCommit = '5817e33f4488d960cdce053eaee6e597b6d5f48b';
-// Only this reviewed read-only owner push is eligible for the host preview.
-const reviewedHostArtifact = Object.freeze({
-  pr: '316',
-  head: '036f2d1bc87d8b1a8b9ff6ec51eef277e2f9367c',
-  run: '48869522232',
-  commit: '5193cab38cc770c5fd88349c6ac352fbf892b8e0',
+// Only these exact reviewed read-only owner pushes are eligible for a host preview.
+const reviewedHostArtifacts = Object.freeze({
+  '369': Object.freeze({
+    pr: '369',
+    head: '03b30381a2d19dfbdba80727f4a3d5da98b3e96e',
+    run: '49028670214',
+    commit: '55bec86fb4129758f7400008586fd02be552eaaf',
+    artifact: '16639478091',
+    digest: 'sha256:5c944181c72bf63407f31fd1924be264f63bd703e729b5e453a579b78680d794',
+    integrity: 'sha512-bbgSt9al7G2LM/9ZpQSMY39aobsqtFhUWR8rchqIMdjFEfuyuA8Bwj6oqBrFZZ1M7OcoMy8wkN18Y1Nh25lnqw==',
+  }),
+  '316': Object.freeze({
+    pr: '316',
+    head: '036f2d1bc87d8b1a8b9ff6ec51eef277e2f9367c',
+    run: '48869522232',
+    commit: '5193cab38cc770c5fd88349c6ac352fbf892b8e0',
+  }),
 });
 const requiredJobs = [
   'Verify the reviewed exact PR head',
@@ -70,8 +81,11 @@ export function verifySource(request, run, jobs, artifacts) {
   assert.equal(run.head_branch, 'main');
   assert.equal(String(run.repository?.id), request.repoId);
   assert.equal(run.path, '.github/workflows/npm-pr-preview.yml');
+  let host;
   if (run.event === 'push') {
-    const { pr, head, run: source, commit } = reviewedHostArtifact;
+    assert.ok(Object.hasOwn(reviewedHostArtifacts, request.pr), 'Owner-push source is not the reviewed host beta run');
+    host = reviewedHostArtifacts[request.pr];
+    const { pr, head, run: source, commit } = host;
     assert.deepEqual([request.pr, request.head, request.source, run.head_sha],
       [pr, head, source, commit], 'Owner-push source is not the reviewed host beta run');
     assert.equal(run.display_title?.split('\n')[0], `chore: prepare artifact for npm beta #${pr} ${head}`);
@@ -97,6 +111,11 @@ export function verifySource(request, run, jobs, artifacts) {
   assert.equal(ready[0].expired, false);
   assert.match(String(ready[0].id), idPattern);
   assert.match(ready[0].digest ?? '', /^sha256:[a-f0-9]{64}$/);
+  if (host?.artifact) {
+    assert.equal(String(ready[0].id), host.artifact, 'Unexpected verified artifact ID');
+    assert.equal(ready[0].digest, host.digest, 'Unexpected verified artifact digest');
+    assert.equal(request.integrity, host.integrity, 'Unexpected sealed npm integrity');
+  }
   return String(ready[0].id);
 }
 
