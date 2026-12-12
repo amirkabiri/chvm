@@ -250,7 +250,7 @@ async function observeBrowser(executable, profile, target, snapshot) {
   }
 }
 
-async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath, installOnly) {
+async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath) {
   const { revision, catalogVersion } = snapshot;
   const host = process.platform + '-' + process.arch;
   const target = targets[host];
@@ -318,11 +318,6 @@ async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath
   if (target.runnerArch === 'ARM64' && snapshot.macHeadless === '--headless') {
     assert.deepEqual(executableArch, ['arm64'], 'Classic Mac snapshot must have only a native ARM64 slice');
   }
-  if (installOnly) {
-    console.log(JSON.stringify({ host, packageVersion: manifest.version, revision, catalogVersion,
-      executableArch, launch: 'not attempted' }));
-    return;
-  }
   const profile = await mkdtemp(join(scratch, 'isolated-profile-'));
   console.log('Packaged CLI which returned the independently verified executable. Launching with a disposable profile and local-only fixture.');
   const asset = [target.assetPrefix, revision, target.archive].join('/');
@@ -351,11 +346,10 @@ async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath
   }
 }
 
-const [packageDir, revision, existingHome, quickstartPath, mode] = process.argv.slice(2);
-const installOnly = mode === '--install-only';
+const [packageDir, revision, existingHome, quickstartPath] = process.argv.slice(2);
 assert.ok(packageDir, 'Pass the path of the packed-and-installed chvm package');
-assert.ok(process.argv.length === 3 || process.argv.length === 6 || (process.argv.length === 7 && installOnly),
-  'Pass the package path, or package path, exact revision, installed home and observed npx path (optional --install-only)');
+assert.ok(process.argv.length === 3 || process.argv.length === 6,
+  'Pass either the package path or the package path, exact revision, installed home and observed npx path');
 if (existingHome !== undefined) {
   assert.ok(isAbsolute(existingHome), 'The quickstart home must be absolute');
   assert.ok(isAbsolute(quickstartPath), 'The npx quickstart must report an absolute executable');
@@ -368,7 +362,7 @@ try {
   const failures = [];
   for (const snapshot of selectedSnapshots) {
     try {
-      await smoke(packageDir, scratch, snapshot, existingHome, quickstartPath, installOnly);
+      await smoke(packageDir, scratch, snapshot, existingHome, quickstartPath);
     } catch (error) {
       console.error('Snapshot ' + snapshot.revision + ' failed:', error);
       failures.push(error);

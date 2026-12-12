@@ -158,7 +158,7 @@ jobs:
               } finally {
                 Pop-Location
               }
-              node ./scripts/check-native-chromium.mjs $package 1048383 $env:CHVM_HOME $legacy[0] --install-only
+              node ./scripts/check-legacy-demo-install.mjs $package $env:CHVM_HOME $legacy[0]
               if ($LASTEXITCODE -ne 0) { throw 'Legacy demo install verification failed' }
             }
           } finally {
