@@ -45,6 +45,14 @@ node scripts/npm-preview/beta-reconcile.mjs \
 
 Exit 0 means the immutable tag, exact package metadata and public tarball matched and stable `latest` agrees with the recorded baseline. Exit 2 means a public read is still pending; repeat **only this check** later. Exit 1 means a mismatch, missing evidence or an unavailable service; investigate without publishing again. The checker uses fixed public npm GETs, no credentials, no npm CLI, and does not run the archive.
 
+### If acknowledgment is missing
+
+1. Preserve the failed run and its logs. A timeout, runner cancellation, or missing receipt does not establish that npm rejected the write.
+2. Recover the original exact PR head, source workflow commit and run, sealed artifact, SHA-512, and pre-publish stable `latest` from trusted workflow evidence. Use the logged baseline even if the current npm tag differs. If the evidence is missing, stop and investigate; don't invent values or take them from the public version you're trying to verify.
+3. Run the same read-only check. A match verifies the package without another write. Pending visibility, an integrity mismatch, or a later stable release moving `latest` is not permission to retry publishing. Check stable release records separately if the baseline has changed; do not substitute the current stable version to make the check pass. Do not move a tag, recreate a marker, or rerun the protected publish job as part of reconciliation.
+
+The direct publisher currently accepts only specifically reviewed source workflow revisions. A successful downloadable preview is not permission to publish it. For a new source revision, review and admit it through a separate change, then verify the exact artifact in the read-only rehearsal before requesting publication. `CHVM_NPM_BETA_ENABLED=false` disables the protected writer for new runs; it cannot undo a write npm accepted.
+
 ## Trust boundary
 
 The dispatched workflow and validation scripts are from `main` across all jobs. Fork source is fetched as an exact PR head, checked, and built once on a separate GitHub-hosted runner without secrets, OIDC, persistent Git credentials, or shared caches. Only isolated consumer jobs run the packaged CLI, from the same immutable sealed artifact ID. The protected job never checks out PR code or runs the package, its build, or its lifecycle scripts. It checks its tar members, identity, run, tag, digest and successful rehearsal before using the pinned official npm CLI. Review source changes and dependency changes before dispatch: smoke tests are not a malicious-code detector. Any npm provenance is the standard trusted dispatch workflow attestation; use the sealed descriptor for the reviewed PR head.
