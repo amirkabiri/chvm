@@ -50,6 +50,7 @@ def main():
     baseline = int(process_status(os.getpid())["Seccomp_filters"])
     processes = {}
     evidence = set()
+    observed = {}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -63,13 +64,18 @@ def main():
             kind, token = path[1:]
             pid, _profile, _window = processes[token]
             if kind == "local":
+                observed.setdefault(token, {})["page"] = True
                 body = (f'<title>{token}</title><div style="width:42px" id="sample">Firefox</div>'
                         f'<script>if(document.getElementById("sample").offsetWidth===42){{'
                         f'let i=new Image;i.src="/rendered/{token}";document.body.append(i);}}</script>').encode()
                 content_type = "text/html; charset=utf-8"
             else:
                 inode = peer_inode(self.client_address[1], self.server.server_port)
-                if not owns_peer(pid, inode) or not content_sandbox_evidence(pid, baseline):
+                owned_socket = owns_peer(pid, inode)
+                sandbox = bool(content_sandbox_evidence(pid, baseline))
+                observed.setdefault(token, {}).update(marker=True, socketSeen=bool(inode and inode != "0"),
+                                                       ownedSocket=owned_socket, contentSandbox=sandbox)
+                if not owned_socket or not sandbox:
                     self.send_error(409)
                     return
                 evidence.add(token)
@@ -119,11 +125,29 @@ def main():
         window = wait_for(lambda: next(iter(windows(pid)), None), "No visible Firefox window")
         require(run("xdotool", "getwindowpid", window) == str(pid), "Window PID mismatch")
         processes[token] = (pid, profile, window)
-        run("xdotool", "windowactivate", "--sync", window)
-        run("xdotool", "key", "--clearmodifiers", "ctrl+l")
-        run("xdotool", "type", "--clearmodifiers", f"http://127.0.0.1:{server.server_port}/local/{token}")
-        run("xdotool", "key", "Return")
-        wait_for(lambda: token in evidence, "No process-owned sandboxed loopback render")
+        def navigate():
+            run("xdotool", "windowactivate", "--sync", window)
+            require(run("xdotool", "getactivewindow") == window, "Firefox window never received focus")
+            run("xdotool", "key", "--clearmodifiers", "ctrl+l")
+            run("xdotool", "type", "--clearmodifiers", "--delay", "15",
+                f"http://127.0.0.1:{server.server_port}/local/{token}")
+            run("xdotool", "key", "Return")
+
+        try:
+            navigate()
+            # First launch may map a window before its normal UI accepts keys.
+            for _ in range(50):
+                if observed.get(token, {}).get("page", False):
+                    break
+                time.sleep(0.1)
+            else:
+                navigate()
+            wait_for(lambda: token in evidence, "No process-owned sandboxed loopback render")
+        except (RuntimeError, subprocess.SubprocessError):
+            print(json.dumps({"launchNumber": len(processes), "ownedProcess": still_owned(pid, profile),
+                              "visibleWindow": window in windows(pid), "sandboxNow": bool(content_sandbox_evidence(pid, baseline)),
+                              "requestEvidence": observed.get(token, {})}), flush=True)
+            raise
         require(still_owned(pid, profile) and token in run("xdotool", "getwindowname", window),
                 "Local page title not in the exact Firefox window")
         return pid, profile, window
