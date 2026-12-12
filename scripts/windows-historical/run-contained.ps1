@@ -12,6 +12,11 @@ if ((Split-Path -Parent $root) -ne $runnerRoot -or
     (Split-Path -Leaf $root) -cnotmatch '^chvm-win-legacy-[0-9a-f]{32}$') {
   throw 'Unexpected staging root'
 }
+$observerPath = Join-Path $PSScriptRoot 'check-renderer-token.ps1'
+$tokens = $null
+$parseErrors = $null
+$null = [System.Management.Automation.Language.Parser]::ParseFile($observerPath, [ref]$tokens, [ref]$parseErrors)
+if (@($parseErrors).Count -ne 0) { throw 'The renderer observer did not parse; no browser was started.' }
 $tree = Join-Path $root 'browser'
 $testImages = @(
   Get-ChildItem -LiteralPath $tree -File -Recurse -Filter '*.exe' |
