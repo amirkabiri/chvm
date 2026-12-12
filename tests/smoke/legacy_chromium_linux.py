@@ -118,23 +118,35 @@ def renderer_is_sandboxed(browser, binary):
     return False
 
 
-def probe(root, pin, host_net):
+def probe(root, pin, host_net, case):
     require(os.getuid() != 0, "Browser probe must be unprivileged")
     require(os.readlink("/proc/self/ns/net") != host_net, "Network namespace was not separated")
     interfaces = json.loads(subprocess.check_output(["/usr/sbin/ip", "-j", "link", "show"]))
     require([item["ifname"] for item in interfaces] == ["lo"]
             and "UP" in interfaces[0]["flags"], "Network namespace is not loopback-only")
 
+    require(case in {"legacy", "control"}, "Unknown fixture case")
     expected = pin[4]
-    binary = root / "unpacked/chrome-linux/chrome"
+    if case == "control":
+        binary = Path("/opt/google/chrome/chrome").resolve(strict=True)
+    else:
+        binary = root / "unpacked/chrome-linux/chrome"
     version = subprocess.run(
         [str(binary), "--version"], capture_output=True, text=True, errors="replace", timeout=12)
     if version.returncode:
         detail = version.stderr[-1500:].replace(str(root), "<scratch>")
         raise RuntimeError(f"Version probe exit {version.returncode}: {detail}")
-    require(re.search(r"(?<!\d)" + re.escape(expected) + r"(?![\d.])", version.stdout),
-            "Unexpected browser version")
-    print(f"Actual executable reports Chromium {expected}", flush=True)
+    if case == "control":
+        match = re.search(r"(?<!\d)(\d+(?:\.\d+){3})(?![\d.])", version.stdout)
+        require(match is not None and int(match[1].split(".")[0]) > 100,
+                "Runner-provided positive-control Chrome is missing or unexpected")
+        expected = match[1]
+        ua_marker = "Chrome/" + expected.split(".")[0] + "."
+    else:
+        require(re.search(r"(?<!\d)" + re.escape(expected) + r"(?![\d.])", version.stdout),
+                "Unexpected browser version")
+        ua_marker = f"Chrome/{expected}"
+    print(f"Actual {case} executable reports {expected}", flush=True)
 
     marker = secrets.token_hex(16)
     result = threading.Event()
@@ -152,11 +164,11 @@ function report(stage) {{
 report('script');
 var node = document.getElementById('fixture');
 if (node.getBoundingClientRect().width === 137) report('layout');
-if (navigator.userAgent.indexOf('Chrome/{expected}') >= 0) report('identity');
+if (navigator.userAgent.indexOf('{ua_marker}') >= 0) report('identity');
 requestAnimationFrame(function () {{
   requestAnimationFrame(function () {{
     if (node.getBoundingClientRect().width === 137 &&
-        navigator.userAgent.indexOf('Chrome/{expected}') >= 0) report('frames');
+        navigator.userAgent.indexOf('{ua_marker}') >= 0) report('frames');
   }});
 }});
 </script>""".encode()
@@ -250,7 +262,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     if sys.argv[1] == "stage" and len(sys.argv) == 4:
         stage(Path(sys.argv[3]).resolve(strict=True), PINS[sys.argv[2]])
-    elif sys.argv[1] == "probe" and len(sys.argv) == 5:
-        probe(Path(sys.argv[3]).resolve(strict=True), PINS[sys.argv[2]], sys.argv[4])
+    elif sys.argv[1] == "probe" and len(sys.argv) == 6:
+        probe(Path(sys.argv[3]).resolve(strict=True), PINS[sys.argv[2]], sys.argv[4], sys.argv[5])
     else:
-        raise SystemExit("Expected stage MILESTONE CASE_DIR or probe MILESTONE CASE_DIR HOST_NET")
+        raise SystemExit("Expected stage MILESTONE CASE_DIR or probe MILESTONE CASE_DIR HOST_NET CASE")
