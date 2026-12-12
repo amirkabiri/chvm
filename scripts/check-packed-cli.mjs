@@ -110,8 +110,9 @@ try {
       assert.match(run('--help'), /Usage: chvm/);
       const listing = parse(run('ls', '--json'));
       const universalStablePreview = expectedVersion === '1.12.1-beta.pr369.g03b30381a2d19dfbdba80727f4a3d5da98b3e96e';
+      const newestFirstPreview = expectedVersion === '1.12.1-beta.pr374.g67b55564c2abb150b81775053a1658c20e903590';
       const reviewedMacHostBeta = process.platform === 'darwin' && process.arch === 'arm64' &&
-        (universalStablePreview || [
+        (universalStablePreview || newestFirstPreview || [
           '1.12.1-beta.pr316.g036f2d1bc87d8b1a8b9ff6ec51eef277e2f9367c',
           '1.12.1-beta.pr358.ga0ed85552f0ac3271a5a5533614be943e4114e63',
         ].includes(expectedVersion));
@@ -138,17 +139,21 @@ try {
       } else {
         assert.deepEqual(listing, { available: [], installed: {} });
       }
-      if (universalStablePreview) {
+      if (universalStablePreview || newestFirstPreview) {
         const sample = [
-          { version: '158.0.8127.0', channel: 'Canary', chromium_main_branch_position: 1696100 },
+          { version: '158.0.8127.99', channel: 'Canary', chromium_main_branch_position: 1696100 },
           { version: '158.0.8127.107', channel: 'Stable', chromium_main_branch_position: 1697500 },
           { version: '143.0.7448.0', channel: 'Canary', chromium_main_branch_position: 1524024 },
           { version: '92.0.4515.159', channel: 'Stable', chromium_main_branch_position: 882387 },
         ];
+        if (newestFirstPreview) sample.push(
+          { version: '159.0.8150.0', channel: 'Canary', chromium_main_branch_position: 1701200 },
+        );
         writeFileSync(join(home, 'available.json'), JSON.stringify(sample));
         const rows = run('ls').split(/\r?\n/).map(row => row.split(/\s+/)[0]);
+        const order = newestFirstPreview ? [4, 1, 0, 2, 3] : [1, 3, 0, 2];
         assert.deepEqual(rows.filter(row => sample.some(entry => entry.version === row)),
-          [sample[1], sample[3], sample[0], sample[2]].map(entry => entry.version));
+          order.map(index => sample[index].version));
         const cached = parse(run('ls', '--json')).available;
         if (!reviewedMacHostBeta) assert.deepEqual(cached, sample);
         for (const entry of sample) assert.deepEqual(cached.find(row => row.version === entry.version), entry);
