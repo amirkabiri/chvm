@@ -12,6 +12,9 @@ on:
       - 'src/commands/which.ts'
       - 'tests/smoke/firefox_linux_loopback.py'
       - 'tests/smoke/firefox_profile_coexistence.py'
+      - 'src/lib/firefox-launch-tree.ts'
+      - 'tests/smoke/check-firefox-launch-tree.ts'
+      - 'tests/fixtures/firefox-launch/153.9.0esr-linux64.json'
   workflow_dispatch:
 
 permissions:
@@ -103,6 +106,27 @@ jobs:
           ' "$browser" "$FX_VERSION" "$FX_BUILD_ID"
           echo "FX_BROWSER=$browser" >> "$GITHUB_ENV"
           echo "FX_CHVM_HOME=$CHVM_HOME" >> "$GITHUB_ENV"
+      - name: Verify the exact installed Firefox tree before starting any browser
+        if: matrix.version == '153.9.0esr'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(dirname "$FX_BROWSER")"
+          pnpm exec tsx tests/smoke/check-firefox-launch-tree.ts "$root"
+          changed="$FX_LAB/changed-tree"
+          cp -a -- "$root" "$changed"
+          python3 -c 'from pathlib import Path; import sys; p = Path(sys.argv[1]); f = p.open("r+b"); b = f.read(1); f.seek(0); f.write(bytes([b[0] ^ 1])); f.close()' "$changed/firefox"
+          test "$(stat -c '%s' "$changed/firefox")" = "$(stat -c '%s' "$root/firefox")"
+          before="$(sha256sum "$changed/firefox")"
+          if pnpm exec tsx tests/smoke/check-firefox-launch-tree.ts "$changed" > "$FX_LAB/admission-refusal.txt" 2>&1; then
+            echo 'Expected the same-length altered Firefox tree to be refused' >&2
+            exit 1
+          fi
+          grep -Fx 'The installed Firefox files do not match the reviewed archive.' "$FX_LAB/admission-refusal.txt"
+          test "$before" = "$(sha256sum "$changed/firefox")"
+          pnpm exec tsx tests/smoke/check-firefox-launch-tree.ts "$root"
+          rm -r -- "$changed"
+          echo 'Altered same-length Firefox install refused and unchanged; original still verified.'
       - name: Independently verify the pinned Mozilla input for the test record
         run: |
           archive="$FX_LAB/firefox-$FX_VERSION.tar.xz"
