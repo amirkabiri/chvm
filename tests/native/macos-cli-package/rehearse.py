@@ -182,6 +182,36 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     baseline_shim.parent.mkdir(mode=0o700)
     baseline_shim.symlink_to(shim_target)
     assert baseline_shim.resolve() == baseline_cli.resolve()
+    # Exercise the first synchronized write through the same installed shim.
+    # Each sample starts with a clean private home, not an empty existing slot.
+    fresh_timings = root / "fresh-helper-timings"
+    for index in range(20):
+        fresh_home = root / f"fresh-{index}"
+        fresh_home.mkdir(mode=0o700)
+        fresh_env = {**env, "CHVM_HOME": str(fresh_home),
+                     "CHVM_FIXTURE_HELPER_TIMES": str(fresh_timings)}
+        result = run_cli(shim, ["open", "fixture-private-selector"], fresh_env)
+        assert (result.returncode, result.stdout, result.stderr) == (
+            failed.returncode, failed.stdout, failed.stderr)
+        fresh_slots = list((fresh_home / "command-diagnostics-macos-v1").glob("slot-*"))
+        assert len(fresh_slots) == 1, "first write did not create exactly one slot"
+    first_writes = [json.loads(line) for line in fresh_timings.read_text().splitlines()]
+    assert len(first_writes) == 20 and all(
+        row["operation"] == "write-v1" and row["status"] == 0 and row["code"] is None
+        for row in first_writes)
+    first_ms = [row["durationMs"] for row in first_writes]
+    print(json.dumps({"freshNativeSampleCount": len(first_ms),
+                      "freshNativeP50Ms": round(median(first_ms), 2),
+                      "freshNativeP95Ms": round(p95(first_ms), 2)}), flush=True)
+
+    # Fill the production 16-slot ring using normal commands before measuring.
+    # Keep these warmup calls out of the installed-shim timing records.
+    for _ in range(16):
+        result = run_cli(shim, ["open", "fixture-private-selector"], env)
+        assert (result.returncode, result.stdout, result.stderr) == (
+            failed.returncode, failed.stdout, failed.stderr)
+    slots = list((home / "command-diagnostics-macos-v1").glob("slot-*"))
+    assert len(slots) == 16 and all(slot.is_file() for slot in slots), "fixture ring not full"
     timings = root / 'helper-timings'
     env['CHVM_FIXTURE_HELPER_TIMES'] = str(timings)
     enabled, disabled = [], []
@@ -206,9 +236,9 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     recorded = [r for r in samples if r["status"] == 0 and r["code"] is None]
     assert recorded, "native helper never succeeded"
     print(json.dumps({"nativeCalls": len(samples), "nativeAccepted": len(recorded),
-          "directNativeSampleCount": len(samples[2:]),
-          "directNativeP50Ms": round(median([r["durationMs"] for r in samples[2:]]), 2),
-          "directNativeP95Ms": round(p95([r["durationMs"] for r in samples[2:]]), 2)}), flush=True)
+          "fullRingNativeSampleCount": len(samples[2:]),
+          "fullRingNativeP50Ms": round(median([r["durationMs"] for r in samples[2:]]), 2),
+          "fullRingNativeP95Ms": round(p95([r["durationMs"] for r in samples[2:]]), 2)}), flush=True)
     assert len(recorded) == len(samples), "a native write did not finish within the production deadline"
     assert all(len(rows) == 20 for rows in by_order.values())
     print(json.dumps({"shimPairs": len(enabled), "withHelperP95Ms": round(p95(enabled), 2),
