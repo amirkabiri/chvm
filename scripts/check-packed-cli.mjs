@@ -109,11 +109,12 @@ try {
       assert.equal(run('--version').trim(), expectedVersion);
       assert.match(run('--help'), /Usage: chvm/);
       const listing = parse(run('ls', '--json'));
+      const universalStablePreview = expectedVersion === '1.12.1-beta.pr369.g03b30381a2d19dfbdba80727f4a3d5da98b3e96e';
       const reviewedMacHostBeta = process.platform === 'darwin' && process.arch === 'arm64' &&
-        [
+        (universalStablePreview || [
           '1.12.1-beta.pr316.g036f2d1bc87d8b1a8b9ff6ec51eef277e2f9367c',
           '1.12.1-beta.pr358.ga0ed85552f0ac3271a5a5533614be943e4114e63',
-        ].includes(expectedVersion);
+        ].includes(expectedVersion));
       if (reviewedMacHostBeta) {
         // The reviewed host beta embeds a catalog even when its local cache is empty.
         assert.deepEqual(Object.keys(listing).sort(), ['available', 'installed']);
@@ -136,6 +137,21 @@ try {
         }
       } else {
         assert.deepEqual(listing, { available: [], installed: {} });
+      }
+      if (universalStablePreview) {
+        const sample = [
+          { version: '158.0.8127.0', channel: 'Canary', chromium_main_branch_position: 1696100 },
+          { version: '158.0.8127.107', channel: 'Stable', chromium_main_branch_position: 1697500 },
+          { version: '143.0.7448.0', channel: 'Canary', chromium_main_branch_position: 1524024 },
+          { version: '92.0.4515.159', channel: 'Stable', chromium_main_branch_position: 882387 },
+        ];
+        writeFileSync(join(home, 'available.json'), JSON.stringify(sample));
+        const rows = run('ls').split(/\r?\n/).map(row => row.split(/\s+/)[0]);
+        assert.deepEqual(rows.filter(row => sample.some(entry => entry.version === row)),
+          [sample[1], sample[3], sample[0], sample[2]].map(entry => entry.version));
+        const cached = parse(run('ls', '--json')).available;
+        if (!reviewedMacHostBeta) assert.deepEqual(cached, sample);
+        for (const entry of sample) assert.deepEqual(cached.find(row => row.version === entry.version), entry);
       }
       console.log(`Verified installed chvm@${expectedVersion} in ${label}`);
     }
