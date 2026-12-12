@@ -1,0 +1,129 @@
+name: Apple Silicon M80 graphics inert dispatch
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/apple-silicon-m80-graphics-inert.yml'
+      - 'src/commands/open.ts'
+      - 'src/lib/apple-silicon-rendering.ts'
+      - 'tests/unit/apple-silicon-rendering.test.ts'
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      PR_NUMBER: ${{ github.event.number }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      CHVM_TELEMETRY: 'off'
+      CHVM_DISABLE_UPDATE_CHECK: '1'
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061
+        with:
+          version: '10.14.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - name: Verify both argument arrays without a Chromium executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PR_HEAD"
+          test "$(node -p 'process.platform + "/" + process.arch')" = darwin/arm64
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && "$PR_HEAD" =~ ^[a-f0-9]{40}$ ]]
+          version="1.12.1-beta.pr$PR_NUMBER.g$PR_HEAD"
+          pnpm install --frozen-lockfile --ignore-scripts
+          npm pkg set "version=$version"
+          pnpm run build
+          scratch="$(mktemp -d "$RUNNER_TEMP/chvm-m80-graphics.XXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          scratch="$(cd "$scratch" && pwd -P)"
+          npm pack --offline --ignore-scripts --pack-destination "$scratch"
+          cd "$scratch"
+          npm install --offline --ignore-scripts --no-save --no-package-lock "./chvm-$version.tgz"
+          export CHVM_HOME="$scratch/isolated-home"
+          export CHVM_PREVIEW_PYTHON="$(command -v python3)"
+          cli=./node_modules/.bin/chvm
+          test "$("$cli" --version)" = "$version"
+          export DISPATCH_LOG="$scratch/dispatch.jsonl"
+          export INERT_RAN="$scratch/launcher-ran"
+          export EXPECTED_BUNDLE="$CHVM_HOME/installs/80.0.3987.0.app"
+          cat > "$scratch/intercept.cjs" <<'NODE'
+          const cp = require('node:child_process');
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const net = require('node:net'), tls = require('node:tls'), dns = require('node:dns');
+          const original = cp.execFile;
+          function unexpected() { throw Error('Unexpected child process or network access in inert dispatch test'); }
+          net.connect = net.createConnection = net.Socket.prototype.connect = tls.connect = dns.lookup = globalThis.fetch = unexpected;
+          cp.spawn = cp.spawnSync = cp.exec = cp.execSync = cp.execFileSync = cp.fork = unexpected;
+          cp.execFile = function (file, args, opts, done) {
+            assert.equal(opts.shell, false);
+            const call = JSON.stringify([file, args]);
+            const plist = process.env.EXPECTED_BUNDLE + '/Contents/Info.plist';
+            if (call === JSON.stringify(['/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleExecutable', plist]]) ||
+                call === JSON.stringify(['/usr/bin/arch', ['-x86_64', '/usr/sbin/sysctl', '-in', 'sysctl.proc_translated']])) {
+              return original.call(cp, file, args, opts, done);
+            }
+            assert.equal(file, '/usr/bin/open');
+            assert.deepEqual(args.slice(0, 4), ['-n', '-a', process.env.EXPECTED_BUNDLE, '--args']);
+            fs.appendFileSync(process.env.DISPATCH_LOG, JSON.stringify(args) + '\n', {mode: 0o600});
+            process.nextTick(() => done(null, '', ''));
+          };
+          Object.defineProperty(cp.execFile, require('node:util').promisify.custom, {
+            value: (file, args, opts) => new Promise((resolve, reject) => {
+              cp.execFile(file, args, opts, (error, stdout, stderr) =>
+                error ? reject(error) : resolve({stdout, stderr}));
+            }),
+          });
+          require('node:module').syncBuiltinESMExports();
+          NODE
+          fixture_open() { NODE_OPTIONS="--require=$scratch/intercept.cjs" "$cli" open "$@"; }
+          if fixture_open 80 --software-rendering > refused.txt 2>&1; then exit 1; fi
+          grep -F 'before testing software rendering.' refused.txt
+          if fixture_open 70 --software-rendering > refused.txt 2>&1; then exit 1; fi
+          grep -F 'only supports the exact Chromium 80' refused.txt
+          if fixture_open 80 --software-rendering --disable-cors > refused.txt 2>&1; then exit 1; fi
+          grep -F 'must retain normal browser security.' refused.txt
+          test ! -e "$DISPATCH_LOG"
+
+          "$cli" install 80 --quiet
+          browser="$("$cli" which 722274)"
+          test "$browser" = "$EXPECTED_BUNDLE/Contents/MacOS/Chromium"
+          test "$(/usr/bin/lipo -archs "$browser")" = x86_64
+          # Remove the entire real bundle before calling either open. Preserve
+          # the locator receipt and verified bundle metadata, but use a shell
+          # marker that never starts a browser even if interception fails.
+          cp "$EXPECTED_BUNDLE/Contents/Info.plist" "$scratch/checked-info.plist"
+          rm -rf -- "$EXPECTED_BUNDLE"
+          mkdir -p "$EXPECTED_BUNDLE/Contents/MacOS"
+          mv "$scratch/checked-info.plist" "$EXPECTED_BUNDLE/Contents/Info.plist"
+          printf '#!/bin/sh\nprintf "inert fallback\n" > "$INERT_RAN"\nexit 29\n' > "$browser"
+          chmod 0700 "$browser"
+          fixture_open 80
+          fixture_open 80 --software-rendering
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const prefix = '--user-data-dir=' + process.env.CHVM_HOME + '/profiles/preview-';
+          const [normal, experimental, ...extra] = fs.readFileSync(process.env.DISPATCH_LOG, 'utf8').trim().split('\n').map(JSON.parse);
+          assert.deepEqual(extra, []);
+          assert.ok(normal[4].startsWith(prefix));
+          assert.ok(experimental[4].startsWith(prefix));
+          assert.notEqual(normal[4], experimental[4]);
+          assert.deepEqual(normal.slice(5), ['about:blank']);
+          assert.deepEqual(experimental.slice(5), ['--disable-gpu', '--disable-software-rasterizer', 'about:blank']);
+          assert.ok(!fs.existsSync(process.env.INERT_RAN));
+          console.log('Exact installed Chromium 80 receipt: normal and CPU-only argv verified; no browser executed');
+          NODE

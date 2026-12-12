@@ -20,9 +20,11 @@ import { findSelectedSnapshotLaunch } from '../lib/installed-executable.js';
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
 import { appleSiliconHostPreviewEnabled, withAppleSiliconPreview, appleSiliconHostPin } from '../lib/apple-silicon-host-catalog.js';
 import { canRunIntelMacPreview } from '../lib/experimental-mac-launch.js';
+import { m80SoftwareRenderingFlags, m80SoftwareRenderingVersion } from '../lib/apple-silicon-rendering.js';
 
 export interface OpenCommandOptions {
   disableCors?: boolean;
+  softwareRendering?: boolean;
 }
 
 // LaunchServices selects an executable from the bundle metadata, not from
@@ -63,26 +65,35 @@ export async function openCommand(
   options: OpenCommandOptions
 ): Promise<void> {
   try {
+    const hostPreview = appleSiliconHostPreviewEnabled(isMacOSArm());
+    const selector = options.softwareRendering
+      ? m80SoftwareRenderingVersion(version, hostPreview, options.disableCors)
+      : version;
     const chvmHome = getChvmHome();
     const { decodeChromiumLocatorRegistry } = await import('../lib/chromium-locator-registry.js');
     const readSnapshots = () => readInstalledRegistry(chvmHome, decodeChromiumLocatorRegistry);
     const installed = await readSnapshots();
     const versionToOpen = await prepareVersionToOpen(
-      version,
+      selector,
       installed,
-      async () => withAppleSiliconPreview(await readAvailableVersions(chvmHome), appleSiliconHostPreviewEnabled(isMacOSArm())),
+      async () => withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview),
       async (selector, installOptions) => {
+        if (options.softwareRendering) {
+          throw new Error('Install the reviewed Chromium 80 snapshot (revision 722274) before testing software rendering.');
+        }
         console.log(chalk.blue(`${selector} not installed. Installing...`));
         return installChromium(selector, installOptions ?? {});
       }
     );
+
+    const preview = hostPreview ? appleSiliconHostPin(versionToOpen.version, versionToOpen.revision) : undefined;
+    const renderingFlags = options.softwareRendering ? m80SoftwareRenderingFlags(versionToOpen, preview) : [];
 
     // Auto-install may have changed the registry. Re-read it and verify that
     // the selected label still identifies the same pinned revision.
     const { canonicalHome, directory, executablePath } = await findSelectedSnapshotLaunch(
       versionToOpen, await readSnapshots(), chvmHome
     );
-    const preview = appleSiliconHostPreviewEnabled(isMacOSArm()) ? appleSiliconHostPin(versionToOpen.version, versionToOpen.revision) : undefined;
     if (isMacOSArm()) await verifyMacBundleEntry(directory);
     if (preview && options.disableCors) throw new Error('Preview Chromium must retain normal browser security.');
     if (preview?.architecture === 'x86_64' && !(await canRunIntelMacPreview())) {
@@ -106,7 +117,10 @@ export async function openCommand(
     const args: string[] = [`--user-data-dir=${profileDir}`];
     if (preview) {
       console.warn('Historical Chromium preview: use trusted local test pages, not everyday browsing.');
-      args.push('about:blank');
+      if (options.softwareRendering) {
+        console.warn('Experimental Chromium 80 software rendering: GPU acceleration and WebGL are disabled.');
+      }
+      args.push(...renderingFlags, 'about:blank');
     }
     if (options.disableCors) {
       args.push('--disable-web-security');
@@ -169,5 +183,6 @@ export function registerOpenCommand(program: Command): void {
     .command('open <version>')
     .description('Open a specific Chromium version')
     .option('--disable-cors', 'Disable CORS (useful for development)')
+    .option('--software-rendering', 'Test CPU rendering in the exact Chromium 80 Apple Silicon preview')
     .action(openCommand);
 }
