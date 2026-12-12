@@ -16,7 +16,6 @@ import {
 } from '../lib/storage.js';
 import { prepareVersionToOpen } from '../lib/prepare-open.js';
 import { installChromium } from './install.js';
-import { openFirefoxMozilla } from '../lib/firefox-open.js';
 import { firefoxMozillaProvider } from '../lib/firefox-mozilla.js';
 import { findSelectedSnapshotLaunch, snapshotProvider } from '../lib/installed-executable.js';
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
@@ -67,6 +66,7 @@ export async function openCommand(
     const chvmHome = getChvmHome();
     const provider = options.provider ?? snapshotProvider;
     if (provider === firefoxMozillaProvider) {
+      const { openFirefoxMozilla } = await import('../lib/firefox-open.js');
       await openFirefoxMozilla(version, chvmHome, options.disableCors);
       return;
     }
