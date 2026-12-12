@@ -9,6 +9,18 @@ const call = (...args) => spawnSync(process.execPath, [cli, ...args], {
   env: { ...process.env, CI: 'true', CHVM_TELEMETRY: 'off' },
 });
 const options = ['--archive','/no-archive-was-read.zip','--python','/no-python-was-executed'];
+test('top-level help hides research, but explicit research help is available', () => {
+  for (const args of [[], ['--help'], ['help']]) {
+    const result = call(...args);
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stdout, /^\s+research(?:\s|$)/m);
+    assert.match(result.stdout, /^\s+install\|i\s/m);
+  }
+  const direct = call('research', '--help');
+  assert.equal(direct.status, 0, direct.stderr);
+  assert.match(direct.stdout, /fetch-mac/);
+});
+
 test('the packaged CLI exposes both exact-local trial commands',()=>{
   for (const verb of ['open-mac','stage-mac']) {
     const p = call('research',verb,'--help');
