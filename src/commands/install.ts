@@ -18,6 +18,8 @@ import {
 } from '../lib/storage.js';
 import { createLogger } from '../lib/logger.js';
 import { resolveVersion } from '../lib/chromium-selector.js';
+import { appleSiliconHostPreviewEnabled, withAppleSiliconPreview, appleSiliconHostPin } from '../lib/apple-silicon-host-catalog.js';
+import { stageManagedAppleSiliconSnapshot } from '../lib/experimental-mac-staging.js';
 import {
   fetchRevisionArchive,
   downloadSnapshotArchive,
@@ -127,7 +129,7 @@ export async function installChromium(
   return withLock(
     chvmHome,
     async () => {
-      const available = await readAvailableVersions(chvmHome);
+      const available = withAppleSiliconPreview(await readAvailableVersions(chvmHome), appleSiliconHostPreviewEnabled(isMacOSArm()));
 
       if (available.length === 0) {
         throw new Error(
@@ -203,7 +205,9 @@ export async function installChromium(
       });
       const spinner = options.quiet ? undefined : ora('Fetching revision metadata...').start();
       try {
-        const archiveObject = await fetchRevisionArchive(revision);
+        const previewPin = resolved.appleSiliconPreview ? appleSiliconHostPin(installKey, revision) : undefined;
+        if (resolved.appleSiliconPreview && !previewPin) throw new Error('Reviewed preview pin does not match the selection.');
+        const archiveObject = previewPin?.archive ?? await fetchRevisionArchive(revision);
 
         if (spinner) spinner.text = `Downloading Chromium ${displayVersion}...`;
         const size = await withSnapshotWorkspace(tmp, async downloadDir => {
@@ -221,15 +225,19 @@ export async function installChromium(
           return withSnapshotWorkspace(installs, async stagingDir => {
             const extractPath = join(stagingDir, 'extracted');
             if (spinner) spinner.text = 'Extracting zip...';
-            await extractZip(archive, extractPath, progress => {
-              if (spinner) spinner.text = `Extracting: ${progress.extractedFiles} files...`;
-            });
-
-            const stagedPath = await findStagedApp(extractPath);
+            let stagedPath: string;
+            if (previewPin) {
+              stagedPath = (await stageManagedAppleSiliconSnapshot(revision, archive, stagingDir)).bundle;
+            } else {
+              await extractZip(archive, extractPath, progress => {
+                if (spinner) spinner.text = `Extracting: ${progress.extractedFiles} files...`;
+              });
+              stagedPath = await findStagedApp(extractPath);
+            }
             if (spinner) spinner.text = 'Verifying installation...';
             const valid = await verifyAppBundle(stagedPath, {
               requireFullBrowser: true,
-              repairMacExecutableMode: true,
+              repairMacExecutableMode: !previewPin,
             });
             if (!valid) {
               throw new Error(

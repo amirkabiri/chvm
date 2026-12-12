@@ -1,0 +1,200 @@
+{
+  "evidence": "plist-and-main-header-only",
+  "run": "https://github.com/amirkabiri/chvm/actions/runs/48673053122/job/149603856352",
+  "head": "cf46b776e4a17d4cbc4fe2c5612d9c046789fc07",
+  "caveats": "Not full ZIP verification, runtime evidence or published support.",
+  "rows": [
+    {
+      "milestone": 144,
+      "source": "chromium-browser-snapshots",
+      "object": {
+        "name": "Mac_Arm/1552476/chrome-mac.zip",
+        "generation": "1764642133009466",
+        "size": 154101580,
+        "crc32c": "3pftvw=="
+      },
+      "version": "144.0.7559.0",
+      "evidence": "plist-and-main-header-only"
+    },
+    {
+      "milestone": 145,
+      "source": "chromium-browser-snapshots",
+      "object": {
+        "name": "Mac_Arm/1568193/chrome-mac.zip",
+        "generation": "1768272039787705",
+        "size": 155864037,
+        "crc32c": "qr+AFA=="
+      },
+      "version": "145.0.7632.0",
+      "evidence": "plist-and-main-header-only"
+    },
+    {
+      "milestone": 146,
+      "source": "chromium-browser-snapshots",
+      "object": {
+        "name": "Mac_Arm/1582188/chrome-mac.zip",
+        "generation": "1770691149720077",
+        "size": 161734259,
+        "crc32c": "tv6bhg=="
+      },
+      "version": "146.0.7680.0",
+      "evidence": "plist-and-main-header-only"
+    },
+    {
+      "milestone": 147,
+      "source": "chromium-browser-snapshots",
+      "object": {
+        "name": "Mac_Arm/1596531/chrome-mac.zip",
+        "generation": "1773088262462552",
+        "size": 158400582,
+        "crc32c": "8h9yAA=="
+      },
+      "version": "147.0.7727.0",
+      "evidence": "plist-and-main-header-only"
+    },
+    {
+      "milestone": 148,
+      "source": "chromium-browser-snapshots",
+      "object": {
+        "name": "Mac_Arm/1610473/chrome-mac.zip",
+        "generation": "1775515699684399",
+        "size": 160327462,
+        "crc32c": "VooFrw=="
+      },
+      "version": "148.0.7778.0",
+      "evidence": "plist-and-main-header-only"
+    },
+    {
+      "milestone": 149,
+      "source": "chromium-browser-snapshots",
+      "object": {
+        "name": "Mac_Arm/1625085/chrome-mac.zip",
+        "generation": "1777945616867949",
+        "size": 161522496,
+        "crc32c": "NPQLXQ=="
+      },
+      "version": "149.0.7827.0",
+      "evidence": "plist-and-main-header-only"
+    },
+    {
+      "milestone": 150,
+      "source": "chromium-browser-snapshots",
+      "object": {
+        "name": "Mac_Arm/1639818/chrome-mac.zip",
+        "generation": "1780362524717320",
+        "size": 175304456,
+        "crc32c": "WngRBw=="
+      },
+      "version": "150.0.7871.0",
+      "evidence": "plist-and-main-header-only"
+    },
+    {
+      "milestone": 151,
+      "source": "chromium-browser-snapshots",
+      "object": {
+        "name": "Mac_Arm/1654411/chrome-mac.zip",
+        "generation": "1782773095386936",
+        "size": 167624451,
+        "crc32c": "9eGQxQ=="
+      },
+      "version": "151.0.7922.0",
+      "evidence": "plist-and-main-header-only"
+    },
+    {
+      "milestone": 152,
+      "source": "chromium-browser-snapshots",
+      "object": {
+        "name": "Mac_Arm/1669021/chrome-mac.zip",
+        "generation": "1785190481571679",
+        "size": 168165343,
+        "crc32c": "3HXzrA=="
+      },
+      "version": "152.0.7977.0",
+      "evidence": "plist-and-main-header-only"
+    },
+    {
+      "milestone": 153,
+      "source": "chromium-browser-snapshots",
+      "object": {
+        "name": "Mac_Arm/1681088/chrome-mac.zip",
+        "generation": "1787027400094895",
+        "size": 172170509,
+        "crc32c": "FP8FQA=="
+      },
+      "version": "153.0.8010.0",
+      "evidence": "plist-and-main-header-only"
+    },
+    {
+      "milestone": 154,
+      "source": "chromium-browser-snapshots",
+      "object": {
+        "name": "Mac_Arm/1689411/chrome-mac.zip",
+        "generation": "1788220884700505",
+        "size": 172690420,
+        "crc32c": "5VCIiw=="
+      },
+      "version": "154.0.8037.0",
+      "evidence": "plist-and-main-header-only"
+    },
+    {
+      "milestone": 155,
+      "source": "chromium-browser-snapshots",
+      "object": {
+        "name": "Mac_Arm/1697602/chrome-mac.zip",
+        "generation": "1789426161977320",
+        "size": 173717316,
+        "crc32c": "zgJaeg=="
+      },
+      "version": "155.0.8059.0",
+      "evidence": "plist-and-main-header-only"
+    },
+    {
+      "milestone": 156,
+      "source": "chromium-browser-snapshots",
+      "object": {
+        "name": "Mac_Arm/1706535/chrome-mac.zip",
+        "generation": "1790642159159473",
+        "size": 175147516,
+        "crc32c": "Ygh20Q=="
+      },
+      "version": "156.0.8078.0",
+      "evidence": "plist-and-main-header-only"
+    },
+    {
+      "milestone": 157,
+      "source": "chromium-browser-snapshots",
+      "object": {
+        "name": "Mac_Arm/1717349/chrome-mac.zip",
+        "generation": "1791869677517009",
+        "size": 176737577,
+        "crc32c": "ehQpSw=="
+      },
+      "version": "157.0.8103.0",
+      "evidence": "plist-and-main-header-only"
+    },
+    {
+      "milestone": 158,
+      "source": "chromium-browser-snapshots",
+      "object": {
+        "name": "Mac_Arm/1727462/chrome-mac.zip",
+        "generation": "1793059994040447",
+        "size": 180339357,
+        "crc32c": "x40dYw=="
+      },
+      "version": "158.0.8127.0",
+      "evidence": "plist-and-main-header-only"
+    },
+    {
+      "milestone": 159,
+      "source": "chromium-browser-snapshots",
+      "object": {
+        "name": "Mac_Arm/1739876/chrome-mac.zip",
+        "generation": "1794272760418884",
+        "size": 183378894,
+        "crc32c": "to5GUA=="
+      },
+      "version": "159.0.8154.0",
+      "evidence": "plist-and-main-header-only"
+    }
+  ]
+}

@@ -35,9 +35,9 @@ The [moving upstream ARM pointer](https://storage.googleapis.com/chromium-browse
 3. Test the ARM build first. Require the expected browser version, actual native execution, and a rendered local page in a fresh profile. Test M50 separately on an eligible guest with Rosetta already available and verified translation. [Old headless mode started at milestone 59 on Mac](https://developer.chrome.com/docs/automation-and-testing/headless-chrome-shell); M50 needs a GUI test. Never install or activate Rosetta automatically.
 4. Only after a successful trial, offer the verified build by explicit exact revision, without changing the other architecture's selection or existing installs. Use more verified milestone samples to fill gaps rather than claiming a continuous range.
 
-**M92 staging requirement.** The ordinary installer extracts a ZIP link entry as a regular file, as an inert archive test confirmed. For M92, preserve and verify the six exact framework links using the layout checked by the [pinned static inspection script](../scripts/stage-mac-arm-historical-archive.py). That script cleans up its temporary bundle and does not launch Chromium. Do not use ordinary installation as the preparation step for this runtime trial.
+**M92 staging requirement.** The ordinary installer extracts a ZIP link entry as a regular file, as an inert archive test confirmed. For M92, preserve and verify the six exact framework links using the layout checked by the [pinned static inspection script](../scripts/stage-mac-arm-historical-archive.py). That script removes its temporary bundle by default and does not launch Chromium. Do not use ordinary installation as the preparation step for this runtime trial.
 
-**M50 staging requirement.** Use the same static script with `--intel-m50` and the exact local `Mac/378085` ZIP. Its older framework layout has no symlinks. The helper checks the archive digest, staged bundle version and x86_64 headers, and removes the temporary bundle. It does not launch Chromium, invoke Rosetta, or add catalog support.
+**M50 staging requirement.** Use the same static script with `--intel-m50` and the exact local `Mac/378085` ZIP. Its older framework layout has no symlinks. The helper checks the archive digest, staged bundle version and x86_64 headers, and removes the temporary bundle by default. It does not launch Chromium, invoke Rosetta, or add catalog support.
 
 ## Admit and transfer an offline run
 
@@ -46,6 +46,20 @@ Prepare the tools before the final disconnected boot. Bring a supported, checksu
 Use a clean disposable guest with no personal account or ordinary browsing profile. Before launching Chromium, record the host VM settings showing zero network devices and, after boot, confirm the guest has only loopback for connectivity and no external default route. Check both IPv4 and IPv6; a failed internet request or disabled Wi-Fi alone is not evidence of disconnection. Disable host-integration channels such as shared folders and clipboard for the trial. Transfer the pinned ZIP, inert fixture and their hashes via a dedicated read-only disk image, copy them within the guest, then shut down and remove that disk attachment before the trial. Recheck the settings at the final boot and verify the copied hashes inside the guest. Do not run if the VM manager cannot establish these conditions or if the browser requires a trust or sandbox override.
 
 Keep the result tied to the exact host and guest OS builds, archive hash/revision, and observed process architecture. Browser identity, the width receipt and stock sandbox behavior are separate checks. Record an unknown as unverified rather than counting a rendered page alone as a pass. Start a new clean profile for each candidate.
+
+## Stage the test bundles inside the disconnected guest
+
+After the guest and transfer checks above, run the static stager from a verified chvm source checkout in the guest. The ZIP arguments below are placeholder filenames for the already verified files; the stager independently enforces the pinned hashes.
+
+| Trial order | Static staging command | Loopback fixture command |
+| --- | --- | --- |
+| M108 native control | `python3 scripts/stage-mac-arm-historical-archive.py --arm-m108-control --keep-staged chromium-m108.zip` | `node scripts/fixtures/historical-mac-loopback.mjs arm108` |
+| M92 native candidate | `python3 scripts/stage-mac-arm-historical-archive.py --keep-staged chromium-m92.zip` | `node scripts/fixtures/historical-mac-loopback.mjs arm92` |
+| M50 Intel candidate | `python3 scripts/stage-mac-arm-historical-archive.py --intel-m50 --keep-staged chromium-m50.zip` | `node scripts/fixtures/historical-mac-loopback.mjs intel50` |
+
+The stager prints `stagedBundle` and preserves that app in a newly created private temporary directory only on success. It does not launch anything. Keep the directory inside the test guest and remove it when done. A static unsigned or seal result is not a pass and is not a reason to override a stock security decision. For the Intel trial, complete the translation check below first. Do not forward the loopback address out of the guest.
+
+The first npm beta can offer only the exact revisions that actually pass. M50, M92 and the control are admission points, not evidence for the intervening milestones; evaluate each additional revision separately. No default catalog change or Chrome Stable claim is implied.
 
 ## Check translation before an Intel browser trial
 

@@ -18,6 +18,8 @@ import { prepareVersionToOpen } from '../lib/prepare-open.js';
 import { installChromium } from './install.js';
 import { findSelectedSnapshotLaunch } from '../lib/installed-executable.js';
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
+import { appleSiliconHostPreviewEnabled, withAppleSiliconPreview, appleSiliconHostPin } from '../lib/apple-silicon-host-catalog.js';
+import { canRunIntelMacPreview } from '../lib/experimental-mac-launch.js';
 
 export interface OpenCommandOptions {
   disableCors?: boolean;
@@ -68,7 +70,7 @@ export async function openCommand(
     const versionToOpen = await prepareVersionToOpen(
       version,
       installed,
-      () => readAvailableVersions(chvmHome),
+      async () => withAppleSiliconPreview(await readAvailableVersions(chvmHome), appleSiliconHostPreviewEnabled(isMacOSArm())),
       async (selector, installOptions) => {
         console.log(chalk.blue(`${selector} not installed. Installing...`));
         return installChromium(selector, installOptions ?? {});
@@ -80,7 +82,12 @@ export async function openCommand(
     const { canonicalHome, directory, executablePath } = await findSelectedSnapshotLaunch(
       versionToOpen, await readSnapshots(), chvmHome
     );
+    const preview = appleSiliconHostPreviewEnabled(isMacOSArm()) ? appleSiliconHostPin(versionToOpen.version, versionToOpen.revision) : undefined;
     if (isMacOSArm()) await verifyMacBundleEntry(directory);
+    if (preview && options.disableCors) throw new Error('Preview Chromium must retain normal browser security.');
+    if (preview?.architecture === 'x86_64' && !(await canRunIntelMacPreview())) {
+      throw new Error('This Chromium snapshot needs working Rosetta on Apple Silicon.');
+    }
 
     if (options.disableCors) {
       console.log(
@@ -92,11 +99,15 @@ export async function openCommand(
 
     // Prepare profile directory
     const profiles = join(canonicalHome, 'profiles');
-    const profileDir = join(profiles, versionToOpen.version);
     await ensureDirectProfileDirectory(profiles);
-    await ensureDirectProfileDirectory(profileDir);
+    const profileDir = preview ? await fs.mkdtemp(join(profiles, 'preview-')) : join(profiles, versionToOpen.version);
+    if (!preview) await ensureDirectProfileDirectory(profileDir);
 
     const args: string[] = [`--user-data-dir=${profileDir}`];
+    if (preview) {
+      console.warn('Historical Chromium preview: use trusted local test pages, not everyday browsing.');
+      args.push('about:blank');
+    }
     if (options.disableCors) {
       args.push('--disable-web-security');
     }
