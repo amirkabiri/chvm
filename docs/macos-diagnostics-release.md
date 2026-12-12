@@ -1,7 +1,9 @@
 # Candidate macOS helper release handoff
 
-No workflow imports this validator yet. It checks the source, target and native
-bytes before packaging, not Sentry, provenance, or code-signing trust. The
+No release workflow builds or admits a macOS helper yet. The validator checks
+the source, target, and native bytes before packaging, not Sentry, provenance,
+or code-signing trust. Without a trusted handoff, an archive containing the helper
+is still rejected. The
 SHA-256 must come from the expected native build's same-run output, not from a
 field in the downloaded artifact alone.
 
