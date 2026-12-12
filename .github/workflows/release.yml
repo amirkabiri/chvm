@@ -12,6 +12,7 @@ on:
       - '.github/workflows/sentry-release-backfill.yml'
       - '.releaserc.json'
       - 'scripts/release/**'
+      - 'src/**'
       - 'scripts/check-packed-proxy.mjs'
       - 'scripts/run-packed-proxy-isolated-linux.sh'
 
