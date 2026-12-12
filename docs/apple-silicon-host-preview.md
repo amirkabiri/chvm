@@ -1,6 +1,6 @@
 # Apple Silicon Chromium compatibility preview
 
-On an Apple Silicon Mac with native ARM64 Node, run `chvm eap` and select **Historical Chromium on Apple Silicon**. The choice is saved for your current chvm home. Then use the normal commands:
+On an Apple Silicon Mac with native ARM64 Node, run `chvm eap` and highlight **Historical Chromium on Apple Silicon**, press Space to toggle it, then Enter to save. The choice is saved for your current chvm home. Then use the normal commands:
 
 ```sh
 chvm ls
