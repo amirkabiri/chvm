@@ -4,7 +4,8 @@
 param(
   [Parameter(Mandatory)][ValidateRange(1, 2147483647)][int] $BrowserPid,
   [Parameter(Mandatory)][string] $BrowserPath,
-  [Parameter(Mandatory)][string] $ProfilePath
+  [Parameter(Mandatory)][string] $ProfilePath,
+  [ValidateSet('headless','graphical')][string] $Mode = 'headless'
 )
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess -or -not $env:RUNNER_TEMP) {
@@ -148,6 +149,51 @@ if (-not $brokerRow -or -not $brokerRow.CommandLine -or -not $brokerRow.Creation
   throw 'Fixture broker is not observable.'
 }
 $brokerArgs = [ChvmRendererObservation]::SplitArgs($brokerRow.CommandLine)
+$matchingMode = [bool](@($brokerArgs | Where-Object { $_ -cmatch '^--headless(?:=chrome|=new)? | Where-Object { $_.StartsWith('--user-data-dir=', [StringComparison]::Ordinal) })
+if ($profiles.Count -ne 1 -or -not (Is-Same $profiles[0] ('--user-data-dir=' + $profile)) -or
+    $matchingMode -ne ($Mode -eq 'headless') -or
+    @($brokerArgs | Where-Object { $_ -cmatch '^--type=' }).Count) {
+  throw 'Observation target is not the expected fixture broker and requested display mode.'
+}
+$broker = [ChvmRendererObservation]::Read($BrowserPid)
+if (-not (Is-Same $broker.Image $image) -or -not (Test-Creation $brokerRow $broker)) {
+  throw 'Fixture broker identity did not match.'
+}
+
+$timer = [Diagnostics.Stopwatch]::StartNew()
+do {
+  foreach ($row in @(Get-CimProcess "ParentProcessId = $BrowserPid")) {
+    if (-not $row.CommandLine -or -not $row.CreationDate) { continue }
+    $argsForChild = [ChvmRendererObservation]::SplitArgs($row.CommandLine)
+    if ($argsForChild -cnotcontains '--type=renderer') { continue }
+    try { $renderer = [ChvmRendererObservation]::Read([int]$row.ProcessId) }
+    catch { continue } # Transient exits or ACL denial cannot count as observation.
+    if (-not (Is-Same $renderer.Image $image) -or -not (Test-Creation $row $renderer) -or
+        $renderer.Started -lt $broker.Started -or $renderer.IntegrityRid -gt 0x1000 -or
+        $renderer.IntegrityRid -ge $broker.IntegrityRid -or
+        $renderer.RestrictedSidCount -le $broker.RestrictedSidCount) { continue }
+    $again = [ChvmRendererObservation]::Read($BrowserPid)
+    if ($again.Started -ne $broker.Started -or -not (Is-Same $again.Image $image) -or
+        $again.IntegrityRid -ne $broker.IntegrityRid -or
+        $again.RestrictedSidCount -ne $broker.RestrictedSidCount) {
+      throw 'Fixture broker changed during observation.'
+    }
+    [ordered]@{
+      schemaVersion = 1
+      status = 'observed-restricted-renderer'
+      browserPid = $BrowserPid
+      rendererPid = [int]$row.ProcessId
+      browserIntegrityRid = $broker.IntegrityRid
+      rendererIntegrityRid = $renderer.IntegrityRid
+      browserRestrictedSidCount = $broker.RestrictedSidCount
+      rendererRestrictedSidCount = $renderer.RestrictedSidCount
+    } | ConvertTo-Json -Compress
+    exit 0
+  }
+  Start-Sleep -Milliseconds 200
+} while ($timer.Elapsed.TotalSeconds -lt 8)
+throw 'No attributable live renderer with lower integrity and more restricting SIDs was observed.'
+ }).Count)
 $profiles = @($brokerArgs | Where-Object { $_.StartsWith('--user-data-dir=', [StringComparison]::Ordinal) })
 if ($profiles.Count -ne 1 -or -not (Is-Same $profiles[0] ('--user-data-dir=' + $profile)) -or
     -not (@($brokerArgs | Where-Object { $_ -cmatch '^--headless(?:=chrome|=new)?$' }).Count) -or
