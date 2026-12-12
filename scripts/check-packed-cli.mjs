@@ -110,7 +110,10 @@ try {
       assert.match(run('--help'), /Usage: chvm/);
       const listing = parse(run('ls', '--json'));
       const reviewedMacHostBeta = process.platform === 'darwin' && process.arch === 'arm64' &&
-        expectedVersion === '1.12.1-beta.pr316.g036f2d1bc87d8b1a8b9ff6ec51eef277e2f9367c';
+        [
+          '1.12.1-beta.pr316.g036f2d1bc87d8b1a8b9ff6ec51eef277e2f9367c',
+          '1.12.1-beta.pr358.ga0ed85552f0ac3271a5a5533614be943e4114e63',
+        ].includes(expectedVersion);
       if (reviewedMacHostBeta) {
         // The reviewed host beta embeds a catalog even when its local cache is empty.
         assert.deepEqual(Object.keys(listing).sort(), ['available', 'installed']);
@@ -127,7 +130,7 @@ try {
           assert.ok(Number.isSafeInteger(entry.chromium_main_branch_position));
           assert.ok(entry.chromium_main_branch_position > 0);
         }
-        for (const [index, version, revision] of [[109, '50.0.2661.0', 378085], [67, '92.0.4506.0', 882387]]) {
+        for (const [index, version, revision] of [[109, '50.0.2661.0', 378085], [79, '80.0.3987.0', 722274], [67, '92.0.4506.0', 882387]]) {
           assert.equal(listing.available[index].version, version);
           assert.equal(listing.available[index].chromium_main_branch_position, revision);
         }
