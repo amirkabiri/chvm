@@ -1,0 +1,147 @@
+name: Apple Silicon compatibility preview smoke
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/apple-silicon-host-beta-smoke.yml'
+      - 'src/commands/**'
+      - 'src/lib/**'
+permissions:
+  contents: read
+jobs:
+  host-beta:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      PR_NUMBER: ${{ github.event.number }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      CHVM_TELEMETRY: 'off'
+      CHVM_DISABLE_UPDATE_CHECK: '1'
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061
+        with:
+          version: '10.14.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - name: Pack and install the exact release-shaped CLI in a scratch home
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && "$PR_HEAD" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$PR_HEAD"
+          test "$(node -p 'process.platform + "/" + process.arch')" = darwin/arm64
+          version="$(node -p 'require("./package.json").version')"
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm run build
+          scratch="$(mktemp -d "$RUNNER_TEMP/chvm-host-beta.XXXXXX")"
+          npm pack --offline --ignore-scripts --pack-destination "$scratch"
+          cd "$scratch"
+          npm install --offline --ignore-scripts --no-save --no-package-lock "./chvm-$version.tgz"
+          export CHVM_HOME="$scratch/isolated-browser-home"
+          export CHVM_PREVIEW_PYTHON="$(command -v python3)"
+          "$CHVM_PREVIEW_PYTHON" -I -B -c 'import sys; assert sys.version_info >= (3, 11)'
+          cli=./node_modules/.bin/chvm
+          test "$("$cli" --version)" = "$version"
+          CHVM_APPLE_SILICON_PREVIEW=0 "$cli" ls --json | node -e 'require("node:assert/strict").deepEqual(JSON.parse(require("node:fs").readFileSync(0,"utf8")), {available:[], installed:{}})'
+          export CHVM_APPLE_SILICON_PREVIEW=1
+          "$cli" ls --json > catalog.json
+          node --input-type=commonjs -e '
+            const assert=require("node:assert/strict"), fs=require("node:fs");
+            const a=JSON.parse(fs.readFileSync("catalog.json")).available;
+            assert.deepEqual(a.map(x=>+x.version.split(".")[0]), Array.from({length:110},(_,i)=>159-i));
+          '
+          cat > deny-preview-network.cjs <<'NODE'
+          const fs = require('node:fs');
+          const net = require('node:net'), tls = require('node:tls'), dns = require('node:dns');
+          function deny() {
+            fs.appendFileSync(process.env.PREVIEW_NETWORK_ATTEMPTS, 'unexpected request\n');
+            throw new Error('Preview preflight fixture prohibits live requests');
+          }
+          net.connect = net.createConnection = net.Socket.prototype.connect = tls.connect = dns.lookup = globalThis.fetch = deny;
+          NODE
+          cat > old-python <<'SH'
+          #!/bin/sh
+          printf '0\n'
+          SH
+          chmod 0700 old-python
+          export PREVIEW_NETWORK_ATTEMPTS="$scratch/network-attempts"
+          # Check the installed beta's human table and machine output without network.
+          mixed="$scratch/mixed-catalog-home"
+          mkdir -m 0700 "$mixed"
+          cat > "$mixed/available.json" <<'JSON'
+          [{"version":"138.0.7204.185","channel":"Stable","chromium_main_branch_position":1465706},{"version":"143.0.7448.0","channel":"Canary","chromium_main_branch_position":1524024}]
+          JSON
+          cat > "$mixed/installed.json" <<'JSON'
+          {"138.0.7204.185":{"revision":"1465706"}}
+          JSON
+          CHVM_HOME="$mixed" NODE_OPTIONS="--require=$scratch/deny-preview-network.cjs" NO_COLOR=1 FORCE_COLOR=0 "$cli" ls > mixed-table.txt
+          CHVM_HOME="$mixed" NODE_OPTIONS="--require=$scratch/deny-preview-network.cjs" "$cli" ls --json > mixed-catalog.json
+          test ! -e "$PREVIEW_NETWORK_ATTEMPTS"
+          node --input-type=commonjs -e '
+            const assert=require("node:assert/strict"),fs=require("node:fs");
+            const lines=fs.readFileSync("mixed-table.txt","utf8").split("\n");
+            const row=(version)=>lines.findIndex(line=>line.startsWith(version+" "));
+            assert.match(lines[row("138.0.7204.185")], /Stable \(snapshot\).*\* installed/);
+            assert.match(lines[row("143.0.7448.0")], /Canary/);
+            assert.ok(row("159.0.8154.0") < row("143.0.7448.0"));
+            assert.ok(row("143.0.7448.0") < row("138.0.7204.185"));
+            assert.match(lines[row("50.0.2661.0")], /Preview/);
+            assert.match(lines[row("80.0.3987.0")], /Preview/);
+            const out=JSON.parse(fs.readFileSync("mixed-catalog.json","utf8"));
+            const expected=JSON.parse(fs.readFileSync(process.argv[1]+"/available.json","utf8"));
+            const installed=JSON.parse(fs.readFileSync(process.argv[1]+"/installed.json","utf8"));
+            assert.deepEqual(out.available.map(x=>+x.version.split(".")[0]), Array.from({length:110},(_,i)=>159-i));
+            for (const item of expected) {
+              assert.deepEqual(out.available.find(x=>x.version===item.version),item);
+            }
+            assert.deepEqual(out.installed,installed);
+            for (const version of ["50.0.2661.0","80.0.3987.0"]) {
+              assert.equal(out.available.find(x=>x.version===version).channel,"Preview");
+            }
+            console.log("Packaged Apple Silicon beta lists versions newest first without changing JSON or removing M50/M80.");
+          ' "$mixed"
+          for python in "$scratch/missing-python" "$scratch/old-python"; do
+            if NODE_OPTIONS="--require=$scratch/deny-preview-network.cjs" CHVM_PREVIEW_PYTHON="$python" \
+                "$cli" install 50 --quiet > preflight-error.txt 2>&1; then
+              echo 'Invalid preview Python unexpectedly accepted' >&2
+              exit 1
+            fi
+            grep -F 'Install Python 3.11+ or set CHVM_PREVIEW_PYTHON to its absolute path.' preflight-error.txt
+            test ! -e "$PREVIEW_NETWORK_ATTEMPTS"
+            "$cli" ls --json | node -e 'const a=JSON.parse(require("fs").readFileSync(0,"utf8")); if(Object.keys(a.installed).length) process.exit(1)'
+          done
+          "$cli" install 50 --quiet
+          NODE_OPTIONS="--require=$scratch/deny-preview-network.cjs" CHVM_PREVIEW_PYTHON="$scratch/missing-python" \
+            "$cli" install 50 --quiet
+          test ! -e "$PREVIEW_NETWORK_ATTEMPTS"
+          "$cli" install 92 --quiet
+          m50="$("$cli" which 378085)"
+          m92="$("$cli" which 882387)"
+          test "$(/usr/bin/lipo -archs "$m50")" = x86_64
+          test "$(/usr/bin/lipo -archs "$m92")" = arm64
+          "$cli" ls --json > installed.json
+          node --input-type=commonjs -e '
+            const assert=require("node:assert/strict"),fs=require("node:fs");
+            const rows=JSON.parse(fs.readFileSync("installed.json")).installed;
+            assert.equal(rows["50.0.2661.0"].revision,"378085");
+            assert.equal(rows["92.0.4506.0"].revision,"882387");
+          '
+          if "$cli" open 50 --disable-cors > launch-refusal.txt 2>&1; then
+            echo "Preview unexpectedly accepted a security-off flag" >&2
+            exit 1
+          fi
+          grep -F 'Preview Chromium must retain normal browser security.' launch-refusal.txt
+          if CHVM_APPLE_SILICON_PREVIEW=0 "$cli" open 50.0.2661.0 --disable-cors > preexisting-refusal.txt 2>&1; then
+            echo "Previously installed preview unexpectedly accepted a security-off flag" >&2
+            exit 1
+          fi
+          grep -F 'Preview Chromium must retain normal browser security.' preexisting-refusal.txt
+          echo 'Normal ls and install passed; verified managed binaries and receipts without launching a legacy browser.'

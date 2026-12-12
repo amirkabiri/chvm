@@ -19,6 +19,8 @@ import { installChromium } from './install.js';
 import { firefoxMozillaProvider } from '../lib/firefox-mozilla.js';
 import { findSelectedSnapshotLaunch, snapshotProvider } from '../lib/installed-executable.js';
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
+import { appleSiliconHostPreviewEnabled, withAppleSiliconPreview, appleSiliconHostPin } from '../lib/apple-silicon-host-catalog.js';
+import { canRunIntelMacPreview } from '../lib/experimental-mac-launch.js';
 
 export interface OpenCommandOptions {
   disableCors?: boolean;
@@ -63,6 +65,7 @@ export async function openCommand(
   options: OpenCommandOptions
 ): Promise<void> {
   try {
+    const hostPreview = appleSiliconHostPreviewEnabled(isMacOSArm());
     const chvmHome = getChvmHome();
     const provider = options.provider ?? snapshotProvider;
     if (provider === firefoxMozillaProvider) {
@@ -79,12 +82,18 @@ export async function openCommand(
     const versionToOpen = await prepareVersionToOpen(
       version,
       installed,
-      () => readAvailableVersions(chvmHome),
+      async () => withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview),
       async (selector, installOptions) => {
         console.log(chalk.blue(`${selector} not installed. Installing...`));
         return installChromium(selector, installOptions ?? {});
       }
     );
+
+    // A previously installed beta snapshot must keep preview protections even
+    // when the overlay is disabled for listing and new installation.
+    const priorPreview = Number(versionToOpen.version.split('.')[0]) < 93;
+    const preview = isMacOSArm() && (hostPreview || priorPreview)
+      ? appleSiliconHostPin(versionToOpen.version, versionToOpen.revision) : undefined;
 
     // Auto-install may have changed the registry. Re-read it and verify that
     // the selected label still identifies the same pinned revision.
@@ -92,6 +101,10 @@ export async function openCommand(
       versionToOpen, await readSnapshots(), chvmHome
     );
     if (isMacOSArm()) await verifyMacBundleEntry(directory);
+    if (preview && options.disableCors) throw new Error('Preview Chromium must retain normal browser security.');
+    if (preview?.architecture === 'x86_64' && !(await canRunIntelMacPreview())) {
+      throw new Error('This Chromium snapshot needs working Rosetta on Apple Silicon.');
+    }
 
     if (options.disableCors) {
       console.log(
@@ -103,11 +116,15 @@ export async function openCommand(
 
     // Prepare profile directory
     const profiles = join(canonicalHome, 'profiles');
-    const profileDir = join(profiles, versionToOpen.version);
     await ensureDirectProfileDirectory(profiles);
-    await ensureDirectProfileDirectory(profileDir);
+    const profileDir = preview ? await fs.mkdtemp(join(profiles, 'preview-')) : join(profiles, versionToOpen.version);
+    if (!preview) await ensureDirectProfileDirectory(profileDir);
 
     const args: string[] = [`--user-data-dir=${profileDir}`];
+    if (preview) {
+      console.warn('Historical Chromium preview: use trusted local test pages, not everyday browsing.');
+      args.push('about:blank');
+    }
     if (options.disableCors) {
       args.push('--disable-web-security');
     }
