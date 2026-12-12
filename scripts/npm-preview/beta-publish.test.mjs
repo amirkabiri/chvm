@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { comparePreviewPolicy, previewPolicyFiles } from './beta-source-policy.mjs';
+import { comparePreviewPolicy, loadPreviewPolicy, previewPolicyFiles } from './beta-source-policy.mjs';
 import { test } from 'node:test';
 import { npmArgs, verifySource, verifyNpmReceipt, reconciliationReceipt, npmFailureCode, npmFailureCategory, readPublishRequest } from './beta-publish.mjs';
 const tag = 'pr-290-g' + 'a'.repeat(40);
@@ -147,4 +147,31 @@ test('compares the exact reviewed preview policy without granting publish author
   ]) assert.throws(() => comparePreviewPolicy(rows, [replaced, ...rows.slice(1)]));
   assert.throws(() => comparePreviewPolicy(rows, rows.slice(1)));
   assert.throws(() => comparePreviewPolicy([...rows, rows[0]], rows));
+});
+
+test('binds the preview policy projection to exact GitHub commit and tree replies', async () => {
+  const commitSha = 'a'.repeat(40), treeSha = 'b'.repeat(40);
+  const rows = previewPolicyFiles.map((path, i) => ({ path, mode: '100644', type: 'blob', sha: String(i + 1).repeat(40) }));
+  const commit = { sha: commitSha, tree: { sha: treeSha } };
+  const reply = { sha: treeSha, truncated: false, tree: [...rows, { path: 'README.md' }] };
+  const calls = [];
+  const get = async path => {
+    calls.push(path);
+    if (path === 'git/commits/' + commitSha) return commit;
+    assert.equal(path, 'git/trees/' + treeSha + '?recursive=1');
+    return reply;
+  };
+  assert.deepEqual(await loadPreviewPolicy(commitSha, get), rows);
+  assert.deepEqual(calls, ['git/commits/' + commitSha, 'git/trees/' + treeSha + '?recursive=1']);
+  await assert.rejects(loadPreviewPolicy('main', () => assert.fail('a mutable ref must not be fetched')));
+  await assert.rejects(loadPreviewPolicy(commitSha, async () => ({ ...commit, sha: treeSha })), /different commit/);
+  for (const changed of [
+    { ...reply, sha: commitSha },
+    { ...reply, truncated: true },
+    { ...reply, truncated: undefined },
+    { ...reply, tree: [...rows, rows[0]] },
+    { ...reply, tree: rows.slice(1) },
+    { ...reply, tree: [ { ...rows[0], mode: '120000' }, ...rows.slice(1) ] },
+  ]) await assert.rejects(loadPreviewPolicy(commitSha, async path =>
+    path.startsWith('git/commits/') ? commit : changed));
 });
