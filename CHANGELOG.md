@@ -1,3 +1,19 @@
+## [1.16.3](https://github.com/amirkabiri/chvm/compare/v1.16.2...v1.16.3) (2026-12-11)
+
+### 🐛 Bug Fixes
+
+* keep showing a cached update while chvm is outdated ([#298](https://github.com/amirkabiri/chvm/issues/298)) ([af2fc6e](https://github.com/amirkabiri/chvm/commit/af2fc6e5b104d3dbdac909dbe70099f1553b06f8))
+
+### ✅ Tests
+
+* diagnose the npm beta auth path without publishing ([#302](https://github.com/amirkabiri/chvm/issues/302)) ([e3d06b3](https://github.com/amirkabiri/chvm/commit/e3d06b38d179d08fd2dc73706ec07ea0f149ff0a))
+* prove GitHub beta requests without write access ([#300](https://github.com/amirkabiri/chvm/issues/300)) ([c482de7](https://github.com/amirkabiri/chvm/commit/c482de798dc39ecfa703b38c0e8af6affddbaf26))
+
+### 👷 CI/CD
+
+* publish reviewed sealed npm betas on owner request ([#301](https://github.com/amirkabiri/chvm/issues/301)) ([5cb4cf2](https://github.com/amirkabiri/chvm/commit/5cb4cf25652669396c01e49c05535bb1239bdff1))
+* use a reviewed main push for npm beta publishing ([#303](https://github.com/amirkabiri/chvm/issues/303)) ([40699fa](https://github.com/amirkabiri/chvm/commit/40699fa6492028cf739eff3cef75ee3a96dfec9f))
+
 ## [1.16.2](https://github.com/amirkabiri/chvm/compare/v1.16.1...v1.16.2) (2026-12-10)
 
 ### 🐛 Bug Fixes
