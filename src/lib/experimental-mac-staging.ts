@@ -37,9 +37,10 @@ export async function stageExperimentalMacSnapshot(
 
 const exec = promisify(execFile);
 
-export async function stageManagedAppleSiliconSnapshot(
-  revision: string, archive: string, ownedWorkspace: string,
-): Promise<StagedMacTrial> {
+declare const managedPython: unique symbol;
+type ManagedPython = string & { readonly [managedPython]: true };
+
+export async function resolveManagedAppleSiliconPython(): Promise<ManagedPython> {
   if (process.platform !== 'darwin' || process.arch !== 'arm64') {
     throw new Error('This preview needs native Apple Silicon Node.');
   }
@@ -56,6 +57,12 @@ export async function stageManagedAppleSiliconSnapshot(
     } catch { /* Try the next fixed candidate. */ }
   }
   if (!python) throw new Error('Install Python 3.11+ or set CHVM_PREVIEW_PYTHON to its absolute path.');
+  return python as ManagedPython;
+}
+
+export async function stageManagedAppleSiliconSnapshot(
+  revision: string, archive: string, ownedWorkspace: string, python: ManagedPython,
+): Promise<StagedMacTrial> {
   return stageReviewedMacArchive(revision, archive, python, ownedWorkspace);
 }
 
