@@ -2,7 +2,7 @@ const commandNames = ['update', 'open', 'install', 'uninstall', 'upgrade'] as co
 const outcomeNames = ['ok', 'launch-dispatched', 'command-failed', 'interrupted'] as const;
 const commands: ReadonlySet<string> = new Set(commandNames);
 const outcomes: ReadonlySet<string> = new Set(outcomeNames);
-const maxElapsedMs = 300_000;
+export const maxElapsedMs = 300_000;
 
 export interface CommandDiagnostic {
   readonly v: 1;

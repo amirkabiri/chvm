@@ -1,0 +1,156 @@
+name: npm PR beta
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/npm-beta-request.json'
+  issue_comment:
+    types: [created]
+  pull_request:
+    paths:
+      - '.github/workflows/npm-pr-beta.yml'
+      - 'scripts/npm-preview/beta-*.mjs'
+
+permissions: {}
+cache-mode: none
+
+jobs:
+  test:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'amirkabiri/chvm' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - run: node --test scripts/npm-preview/beta-request.test.mjs scripts/npm-preview/beta-publish.test.mjs scripts/npm-preview/beta-reconcile.test.mjs
+
+  request:
+    if: >-
+      github.event_name == 'issue_comment' &&
+      github.repository == 'amirkabiri/chvm' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.issue.pull_request &&
+      github.event.comment.author_association == 'OWNER' &&
+      startsWith(github.event.comment.body, '/chvm-beta-check ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - run: node scripts/npm-preview/beta-request.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  admit:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'amirkabiri/chvm' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      artifact: ${{ steps.gate.outputs.artifact }}
+      source: ${{ steps.gate.outputs.source }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - id: gate
+        run: node scripts/npm-preview/beta-publish.mjs admit
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  rehearse:
+    needs: admit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.admit.outputs.source }}
+          artifact-ids: ${{ needs.admit.outputs.artifact }}
+          path: ${{ runner.temp }}/beta-sealed
+          merge-multiple: true
+      - name: Install the pinned npm CLI
+        run: |
+          npm install --global npm@11.6.2 --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund
+          test "$(npm --version)" = '11.6.2'
+          echo "BETA_NPM_CLI=$(readlink -f "$(command -v npm)")" >> "$GITHUB_ENV"
+      - run: node scripts/npm-preview/beta-publish.mjs rehearse "$RUNNER_TEMP/beta-sealed"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BETA_ARTIFACT: ${{ needs.admit.outputs.artifact }}
+
+  publish:
+    needs: [admit, rehearse]
+    if: vars.CHVM_NPM_BETA_ENABLED == 'true'
+    concurrency:
+      group: npm-direct-beta-chvm
+      cancel-in-progress: false
+    environment: npm-pr-beta
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.admit.outputs.source }}
+          artifact-ids: ${{ needs.admit.outputs.artifact }}
+          path: ${{ runner.temp }}/beta-sealed
+          merge-multiple: true
+      - name: Install the pinned npm CLI
+        run: |
+          npm install --global npm@11.6.2 --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund
+          test "$(npm --version)" = '11.6.2'
+          echo "BETA_NPM_CLI=$(readlink -f "$(command -v npm)")" >> "$GITHUB_ENV"
+      - run: node scripts/npm-preview/beta-publish.mjs publish "$RUNNER_TEMP/beta-sealed"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BETA_ARTIFACT: ${{ needs.admit.outputs.artifact }}
+          BETA_ENABLED: ${{ vars.CHVM_NPM_BETA_ENABLED }}
+

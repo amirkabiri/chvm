@@ -4,7 +4,7 @@ import {
 } from 'node:fs';
 import { release } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { commandDiagnostic, isDiagnosticCommand, validRecord, type CommandDiagnostic } from './command-diagnostics-schema.js';
+import { commandDiagnostic, isDiagnosticCommand, maxElapsedMs, validRecord, type CommandDiagnostic } from './command-diagnostics-schema.js';
 import { runMacDiagnosticsHelper } from './command-diagnostics-native-driver.js';
 import { approvedLinuxDiagnosticMounts, linuxOpenMountId } from './command-diagnostics-mounts.js';
 
@@ -230,7 +230,8 @@ export function diagnosticExcerpt(rows: readonly CommandDiagnostic[], byteLimit:
   let bytes = Buffer.byteLength(heading);
   for (const row of rows.slice(0, slotCount)) {
     if (!validRecord(row)) continue;
-    const line = `- ${row.command} | ${row.outcome} | ${row.elapsedMs} ms`;
+    const elapsed = row.elapsedMs === maxElapsedMs ? 'about 5 min or longer' : `${row.elapsedMs} ms`;
+    const line = `- ${row.command} | ${row.outcome} | ${elapsed}`;
     const cost = Buffer.byteLength(line) + 1;
     if (bytes + cost > byteLimit) break;
     bytes += cost;
