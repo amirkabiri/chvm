@@ -77,7 +77,7 @@ export async function lsCommand(options: LsCommandOptions): Promise<void> {
         console.log(chalk.gray(tableRow('VERSION', 'CATALOG REVISION', 'CHANNEL', 'STATUS', channelWidth)));
         console.log(chalk.gray('─'.repeat(56 + channelWidth)));
 
-        for (const item of hostPreview ? stableCatalogRowsFirst(available) : available) {
+        for (const item of stableCatalogRowsFirst(available)) {
           const catalogRevision = item.chromium_main_branch_position?.toString();
           const key = item.version || catalogRevision;
           if (key) catalogKeys.add(key);
