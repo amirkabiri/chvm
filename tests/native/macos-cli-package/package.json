@@ -1,0 +1,12 @@
+{
+  "name": "chvm-diagnostics-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "bin": {
+    "chvm": "dist/cli.cjs"
+  },
+  "files": [
+    "dist/cli.cjs",
+    "dist/chvm-diagnostics-macos-arm64"
+  ]
+}
