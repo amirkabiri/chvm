@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { chalkStderr } from 'chalk';
 import { getChvmHome } from './storage.js';
 import {
   readCachedReleaseNotice,
@@ -117,10 +118,11 @@ export function setupReleaseNotice(
       if (bare) {
         // Read before reserving so this invocation cannot show its own result.
         const cached = readCachedReleaseNotice(home, version, Date.now());
-        if (cached)
-          process.stderr.write(
-            `A newer chvm (${cached}) is available. Run chvm upgrade.\n`
-          );
+        if (cached) {
+          const message = `A newer chvm (${cached}) is available. Run chvm upgrade.`;
+          const notice = process.env.NO_COLOR ? message : chalkStderr.yellow(message);
+          process.stderr.write(`${notice}\n`);
+        }
       }
       const reserved = reserveReleaseCheck(home, Date.now());
       if (!reserved) return;

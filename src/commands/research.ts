@@ -44,7 +44,7 @@ async function researchAction(revision: string, options: ResearchOptions, instal
 }
 
 export function registerResearchCommand(program: Command): void {
-  const research = program.command('research')
+  const research = program.command('research', { hidden: true })
     .description('Opt-in Chromium snapshots for isolated local compatibility testing');
 
   research.command('mac-builds')
