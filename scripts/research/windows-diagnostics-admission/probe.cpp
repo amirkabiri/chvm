@@ -129,33 +129,59 @@ static bool trusted(PSID sid, PSID owner) {
     IsWellKnownSid(sid, WinBuiltinAdministratorsSid);
 }
 
-static bool adequate(HANDLE handle, PSID owner, bool final_parent) {
+static const char* role(PSID sid) {
+  if (IsWellKnownSid(sid, WinAuthenticatedUserSid)) return "authenticated-users";
+  if (IsWellKnownSid(sid, WinBuiltinUsersSid)) return "builtin-users";
+  if (IsWellKnownSid(sid, WinWorldSid)) return "everyone";
+  return "outside-trust-set";
+}
+
+static bool adequate(HANDLE handle, PSID owner, bool final_parent, size_t depth) {
   Security security(handle);
   if (!security.owner || !IsValidSid(security.owner) ||
-      !trusted(security.owner, owner) || !security.dacl ||
-      !IsValidAcl(security.dacl) || security.dacl->AceCount > 96) return false;
-  // Creating an unrelated sibling at a higher ancestor does not admit or
-  // replace that ancestor. On the final parent, also refuse broad creation.
-  constexpr DWORD mutate_existing = DELETE | WRITE_DAC | WRITE_OWNER |
-    FILE_DELETE_CHILD | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA |
-    GENERIC_WRITE | GENERIC_ALL | MAXIMUM_ALLOWED;
-  const DWORD risky = mutate_existing |
-    (final_parent ? FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY : 0);
+      !trusted(security.owner, owner)) {
+    std::cout << "Refused depth " << depth << ": unrecognized owner class.\n";
+    return false;
+  }
+  if (!security.dacl || !IsValidAcl(security.dacl) || security.dacl->AceCount > 96) {
+    std::cout << "Refused depth " << depth << ": invalid or unbounded DACL.\n";
+    return false;
+  }
+  constexpr DWORD security_changes = WRITE_DAC | WRITE_OWNER | GENERIC_ALL | MAXIMUM_ALLOWED;
+  constexpr DWORD replacement = DELETE | FILE_DELETE_CHILD;
+  constexpr DWORD metadata = FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA | GENERIC_WRITE;
+  constexpr DWORD create_children = FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY;
+  const DWORD risky = security_changes | replacement | metadata |
+    (final_parent ? create_children : 0);
   bool accepted = true;
   for (DWORD i = 0; i < security.dacl->AceCount; ++i) {
     void* raw = nullptr;
-    if (!GetAce(security.dacl, i, &raw) || !raw) return false;
+    if (!GetAce(security.dacl, i, &raw) || !raw) {
+      std::cout << "Refused depth " << depth << ": unreadable ACE.\n";
+      return false;
+    }
     const auto* header = static_cast<const ACE_HEADER*>(raw);
     if (header->AceFlags & INHERIT_ONLY_ACE) continue;
-    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE &&
-        header->AceType != ACCESS_DENIED_ACE_TYPE) return false;
-    if (header->AceSize < sizeof(ACCESS_ALLOWED_ACE)) return false;
+    if ((header->AceType != ACCESS_ALLOWED_ACE_TYPE &&
+         header->AceType != ACCESS_DENIED_ACE_TYPE) ||
+        header->AceSize < sizeof(ACCESS_ALLOWED_ACE)) {
+      std::cout << "Refused depth " << depth << ": unsupported effective ACE shape.\n";
+      return false;
+    }
     auto* ace = static_cast<ACCESS_ALLOWED_ACE*>(raw);
     PSID sid = &ace->SidStart;
     if (!IsValidSid(sid)) return false;
     if (header->AceType == ACCESS_ALLOWED_ACE_TYPE && !trusted(sid, owner) &&
-        (ace->Mask & risky)) accepted = false;
+        (ace->Mask & risky)) {
+      if (accepted) std::cout << "Refused depth " << depth << ": " << role(sid)
+        << " allow category; security=" << ((ace->Mask & security_changes) != 0)
+        << " replacement=" << ((ace->Mask & replacement) != 0)
+        << " metadata=" << ((ace->Mask & metadata) != 0)
+        << " creation=" << ((ace->Mask & create_children) != 0) << "\n";
+      accepted = false;
+    }
   }
+  if (accepted) std::cout << "Read-only depth " << depth << ": admitted ACL shape.\n";
   return accepted;
 }
 
@@ -217,7 +243,7 @@ static std::wstring profile_local() {
   return result;
 }
 
-static std::vector<Handle> open_path(const std::wstring& path, PSID owner) {
+static std::vector<Handle> open_path(const std::wstring& path, PSID owner, bool& admitted) {
   const std::wstring root = path.substr(0, 3);
   require(GetDriveTypeW(root.c_str()) == DRIVE_FIXED, "fixed drive");
   const ACCESS_MASK read_directory = FILE_LIST_DIRECTORY | FILE_TRAVERSE |
@@ -234,7 +260,7 @@ static std::vector<Handle> open_path(const std::wstring& path, PSID owner) {
     &flags, fs, 16), "identify stock opened volume");
   require((flags & FILE_PERSISTENT_ACLS) && std::wstring_view(fs) == L"NTFS",
           "stock root uses persistent-ACL NTFS");
-  require(adequate(held.back().value, owner, false), "reject stock ancestor DACL", 0);
+  admitted = adequate(held.back().value, owner, false, 0);
   size_t start = 3;
   while (start < path.size()) {
     const size_t split = path.find(L'\\', start);
@@ -243,10 +269,9 @@ static std::vector<Handle> open_path(const std::wstring& path, PSID owner) {
     require(held.size() < 20 && !leaf.empty() && leaf.back() != L'.' && leaf.back() != L' ',
             "bounded ordinary ancestor");
     auto next = relative(held.back().value, leaf.c_str(),
-      read_directory | (final ? FILE_ADD_SUBDIRECTORY : 0), share_read_write, nt_open);
+      read_directory, share_read_write, nt_open);
     require(same_volume(anchor, check_object(next.value, true)), "reject cross-volume ancestor");
-    require(adequate(next.value, owner, final), "reject stock ancestor DACL",
-            static_cast<DWORD>(held.size()));
+    if (!adequate(next.value, owner, final, held.size())) admitted = false;
     held.push_back(std::move(next));
     if (final) break;
     start = split + 1;
@@ -264,7 +289,17 @@ static void verify() {
   checked(ConvertStringSidToSidW(owner_literal.c_str(), &owner_sid), "decode exact token owner");
   owner.value = owner_sid;
   const auto location = profile_local();
-  auto held = open_path(location, owner_sid);
+  bool admitted = false;
+  auto held = open_path(location, owner_sid, admitted);
+  require(admitted, "read-only stock walk refused before writing");
+  const auto final_leaf = location.substr(location.find_last_of(L'\\') + 1);
+  auto parent = relative(held[held.size() - 2].value, final_leaf.c_str(),
+    FILE_READ_ATTRIBUTES | FILE_TRAVERSE | FILE_ADD_SUBDIRECTORY, share_read_write, nt_open);
+  const auto original = check_object(held.back().value, true);
+  const auto reopened = check_object(parent.value, true);
+  require(same_volume(original, reopened) &&
+          memcmp(&original.FileId, &reopened.FileId, sizeof(original.FileId)) == 0,
+          "final parent is the same held object");
 
   const auto rule = L"O:" + owner_literal + L"D:P(A;;FA;;;SY)(A;;FA;;;" + owner_literal + L")";
   OwnedLocal descriptor;
@@ -273,7 +308,7 @@ static void verify() {
     SDDL_REVISION_1, &sd, nullptr), "isolated child descriptor");
   descriptor.value = sd;
   const auto leaf = new_leaf();
-  auto child = relative(held.back().value, leaf.c_str(),
+  auto child = relative(parent.value, leaf.c_str(),
     FILE_READ_ATTRIBUTES | READ_CONTROL | DELETE, 0, nt_create, sd, true);
   // Only this new empty child can be removed: an existing name was never opened.
   struct Cleanup {
