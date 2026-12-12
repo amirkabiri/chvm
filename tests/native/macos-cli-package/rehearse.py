@@ -255,22 +255,32 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     assert helper.is_file() and not helper.is_symlink()
     valid = b"1\topen\tcommand-failed\t100\n"
     invalid = b"9" + valid[1:]
-    times = {0: [], 2: []}
-    deltas = []
+    groups = {state: {"accepted": [], "rejected": [], "paired": []}
+              for state in ("fresh", "fullRing")}
     for index in range(32):
-        pair = {}
-        order = [(0, valid), (2, invalid)]
-        for status, record in (order if index % 2 else reversed(order)):
-            start = time.monotonic_ns()
-            result = subprocess.run([str(helper), "write-v1", str(home)], env={},
-                                    input=record, capture_output=True, timeout=1)
-            pair[status] = (time.monotonic_ns() - start) / 1_000_000
-            assert (result.returncode, result.stdout, result.stderr) == (status, b"", b"")
-        if index >= 2:
-            for status in times:
-                times[status].append(pair[status])
-            deltas.append(pair[0] - pair[2])
-    print(json.dumps({"helperPairs": len(deltas),
-                      "helperEarlyRejectionP95Ms": round(p95(times[2]), 2),
-                      "helperCompleteWriteP95Ms": round(p95(times[0]), 2),
-                      "helperWriteMinusEarlyRejectionP95Ms": round(p95(deltas), 2)}))
+        fresh_home = root / f"direct-pair-{index}"
+        fresh_home.mkdir(mode=0o700)
+        stores = [("fresh", fresh_home), ("fullRing", home)]
+        if index % 2:
+            stores.reverse()
+        for state, store in stores:
+            pair = {}
+            order = [(0, valid), (2, invalid)]
+            if (index // 2 + (state == "fullRing")) % 2:
+                order.reverse()
+            for status, record in order:
+                start = time.monotonic_ns()
+                result = subprocess.run([str(helper), "write-v1", str(store)], env={},
+                                        input=record, capture_output=True, timeout=1)
+                pair[status] = (time.monotonic_ns() - start) / 1_000_000
+                assert (result.returncode, result.stdout, result.stderr) == (status, b"", b"")
+                if state == "fresh" and status == 2 and order[0][0] == 2:
+                    assert not (store / "command-diagnostics-macos-v1").exists()
+            if index >= 2:
+                groups[state]["accepted"].append(pair[0])
+                groups[state]["rejected"].append(pair[2])
+                groups[state]["paired"].append(pair[0] - pair[2])
+    print(json.dumps({"directHelperPairsByStore": {
+        state: {name: {"count": len(rows), "p50Ms": round(median(rows), 2),
+                       "p95Ms": round(p95(rows), 2)} for name, rows in data.items()}
+        for state, data in groups.items()}}))
