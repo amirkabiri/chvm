@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { withAppleSiliconPreview, appleSiliconHostPin, appleSiliconHostPreviewEnabled } from '../src/lib/apple-silicon-host-catalog.js';
+import { withAppleSiliconPreview, appleSiliconHostPin, appleSiliconHostPreviewEnabled, stableCatalogRowsFirst } from '../src/lib/apple-silicon-host-catalog.js';
 import { resolveVersion } from '../src/lib/chromium-selector.js';
 
 test('normal Apple Silicon selectors cover all reviewed milestones with an empty cache', () => {
@@ -30,4 +30,23 @@ test('only an immutable PR beta enables the Apple Silicon catalog overlay', () =
   assert.equal(appleSiliconHostPreviewEnabled(false, beta), false);
   assert.equal(appleSiliconHostPreviewEnabled(true, '1.16.3'), false);
   assert.equal(appleSiliconHostPreviewEnabled(true, '1.16.3-beta'), false);
+});
+
+test('Stable-first display leaves Preview distinct from Stable and does not reorder the underlying catalog', () => {
+  const newer = { version: '143.0.7448.0', channel: 'Canary', chromium_main_branch_position: 1524024 };
+  const stable = { version: '138.0.7204.185', channel: 'Stable', chromium_main_branch_position: 1465706 };
+  const rows = withAppleSiliconPreview([newer, stable], true);
+  const original = [...rows];
+  const latest = resolveVersion('latest', rows);
+  const oldest = resolveVersion('oldest', rows);
+  const exact = resolveVersion('1465706', rows);
+  const display = stableCatalogRowsFirst(rows);
+  assert.equal(display[0], stable);
+  assert.deepEqual(display.slice(1), rows.filter(row => row.channel !== 'Stable'));
+  assert.equal(display.find(row => row.version === '80.0.3987.0')?.channel, 'Preview');
+  assert.equal(display.find(row => row.version === '50.0.2661.0')?.channel, 'Preview');
+  assert.deepEqual(rows, original);
+  assert.equal(resolveVersion('latest', rows), latest);
+  assert.equal(resolveVersion('oldest', rows), oldest);
+  assert.equal(resolveVersion('1465706', rows), exact);
 });

@@ -6,7 +6,7 @@ import { ChromiumRegistryTooLarge } from '../lib/installed-registry-encoding.js'
 
 import chalk from 'chalk';
 import { Command } from 'commander';
-import { appleSiliconHostPreviewEnabled, withAppleSiliconPreview } from '../lib/apple-silicon-host-catalog.js';
+import { appleSiliconHostPreviewEnabled, stableCatalogRowsFirst, withAppleSiliconPreview } from '../lib/apple-silicon-host-catalog.js';
 import { isMacOSArm } from '../lib/platform-check.js';
 import {
   getChvmHome,
@@ -24,8 +24,8 @@ function tableCell(value: string): string {
   return value.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '?');
 }
 
-function tableRow(version: string, revision: string, channel: string, status: string): string {
-  return `${version.padEnd(16)}  ${revision.padEnd(16)}  ${channel.padEnd(8)}  ${status}`.trimEnd();
+function tableRow(version: string, revision: string, channel: string, status: string, channelWidth = 8): string {
+  return `${version.padEnd(16)}  ${revision.padEnd(16)}  ${channel.padEnd(channelWidth)}  ${status}`.trimEnd();
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -61,7 +61,8 @@ export async function lsCommand(options: LsCommandOptions): Promise<void> {
     const chvmHome = getChvmHome();
     await ensureChvmDir(chvmHome);
 
-    const available = withAppleSiliconPreview(await readAvailableVersions(chvmHome), appleSiliconHostPreviewEnabled(isMacOSArm()));
+    const hostPreview = appleSiliconHostPreviewEnabled(isMacOSArm());
+    const available = withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview);
     const installed = await readListRegistry(chvmHome);
 
     if (options.json) {
@@ -72,10 +73,11 @@ export async function lsCommand(options: LsCommandOptions): Promise<void> {
         console.log(chalk.yellow('No versions available. Run "chvm update" first.'));
       } else {
         console.log(chalk.bold('\nAvailable Chromium Versions:\n'));
-        console.log(chalk.gray(tableRow('VERSION', 'CATALOG REVISION', 'CHANNEL', 'STATUS')));
-        console.log(chalk.gray('─'.repeat(64)));
+        const channelWidth = hostPreview ? 17 : 8;
+        console.log(chalk.gray(tableRow('VERSION', 'CATALOG REVISION', 'CHANNEL', 'STATUS', channelWidth)));
+        console.log(chalk.gray('─'.repeat(56 + channelWidth)));
 
-        for (const item of available) {
+        for (const item of hostPreview ? stableCatalogRowsFirst(available) : available) {
           const catalogRevision = item.chromium_main_branch_position?.toString();
           const key = item.version || catalogRevision;
           if (key) catalogKeys.add(key);
@@ -87,11 +89,16 @@ export async function lsCommand(options: LsCommandOptions): Promise<void> {
           console.log(tableRow(
             tableCell(item.version || '-'),
             catalogRevision ?? '-',
-            tableCell(item.channel || '-'),
-            status
+            tableCell(hostPreview && item.channel === 'Stable' ? 'Stable (snapshot)' : item.channel || '-'),
+            status,
+            channelWidth
           ));
         }
         console.log();
+        if (hostPreview) {
+          console.log('Stable (snapshot) is a catalog label, not an official Chrome binary. Preview marks a fallback Chromium snapshot.');
+          console.log();
+        }
       }
 
       let printedHeading = false;
