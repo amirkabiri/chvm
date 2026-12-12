@@ -10,6 +10,9 @@ on:
       - 'src/lib/proxy-routing.ts'
       - 'src/commands/install.ts'
       - 'src/commands/which.ts'
+      - 'src/commands/open.ts'
+      - 'src/lib/firefox-open.ts'
+      - 'tests/smoke/firefox_packaged_gui.py'
       - 'tests/smoke/firefox_linux_loopback.py'
       - 'tests/smoke/firefox_profile_coexistence.py'
       - 'src/lib/firefox-launch-tree.ts'
@@ -133,6 +136,27 @@ jobs:
           curl --proto '=https' --fail --silent --show-error --retry 2 --max-time 180 \
             --output "$archive" "https://archive.mozilla.org/pub/firefox/releases/$FX_VERSION/linux-x86_64/en-US/firefox-$FX_VERSION.tar.xz"
           printf '%s  %s\n' "$FX_SHA256" "$archive" | sha256sum --check --strict
+      - name: Verify packaged chvm open with two private Firefox windows and a repeat
+        if: matrix.version == '153.9.0esr'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install --yes --no-install-recommends xvfb xauth openbox xdotool
+          install -d -m 0700 "$FX_LAB/gui-home" "$FX_LAB/gui-runtime"
+          sudo unshare --net -- /bin/bash -ceu '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            exec runuser -u "$1" -- env -i HOME="$2" XDG_RUNTIME_DIR="$3" PATH="$4:/usr/bin:/bin" \
+              LANG=C.UTF-8 CHVM_HOME="$5" CHVM_DISABLE_UPDATE_CHECK=1 \
+              xvfb-run -a /bin/bash -ceu "
+                openbox --sm-disable >/dev/null 2>&1 &
+                wm=\$!
+                trap \"kill \$wm 2>/dev/null || true\" EXIT
+                /usr/bin/python3 \"\$1\" \"\$2\" \"\$3\"
+              " sh "$6" "$7" "$8"
+          ' sh "$(id -un)" "$FX_LAB/gui-home" "$FX_LAB/gui-runtime" "$(dirname "$(command -v node)")" "$FX_CHVM_HOME" \
+            "$GITHUB_WORKSPACE/tests/smoke/firefox_packaged_gui.py" "$FX_LAB/consumer/node_modules/.bin/chvm" \
+            "$FX_LAB/firefox-$FX_VERSION.tar.xz"
       - name: Reuse the installed build offline and render with Firefox sandbox intact
         shell: bash
         run: |
