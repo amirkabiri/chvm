@@ -1,3 +1,24 @@
+## [1.16.4](https://github.com/amirkabiri/chvm/compare/v1.16.3...v1.16.4) (2026-12-12)
+
+### 🐛 Bug Fixes
+
+* **feedback:** label the capped command timing bucket ([b73a36c](https://github.com/amirkabiri/chvm/commit/b73a36cf91a85b9d3fe96e892810d3716480f155))
+
+### 📚 Documentation
+
+* align fresh-install examples with the verified desktop pin ([4062606](https://github.com/amirkabiri/chvm/commit/4062606928a0d8796280c98b61344faf0be4b61a))
+
+### ✅ Tests
+
+* **preview:** verify the sealed Apple Silicon host beta catalog ([c8864dd](https://github.com/amirkabiri/chvm/commit/c8864dd7118be32d1e826ab1c9249dc2782770bf))
+
+### 👷 CI/CD
+
+* move Firefox smoke tests to stock Ubuntu 24.04 x64 ([9029f8e](https://github.com/amirkabiri/chvm/commit/9029f8eb42d5ea24b9bd01583da247bad5c27f67))
+* prepare reviewed npm preview artifacts without manual dispatch ([#317](https://github.com/amirkabiri/chvm/issues/317)) ([a973dde](https://github.com/amirkabiri/chvm/commit/a973dde9f3ea60edb77ffce4204a4303ac2d75e1))
+* **preview:** use native Apple Silicon for read-only push artifacts ([4ebc83a](https://github.com/amirkabiri/chvm/commit/4ebc83a7167af509f6b95f6c51a0590155ee08c1))
+* use the proven direct npm CLI and classify beta failures ([#305](https://github.com/amirkabiri/chvm/issues/305)) ([64bb190](https://github.com/amirkabiri/chvm/commit/64bb190d804390bc0b7bc72947e38aa0c797c246))
+
 ## [1.16.3](https://github.com/amirkabiri/chvm/compare/v1.16.2...v1.16.3) (2026-12-11)
 
 ### 🐛 Bug Fixes
