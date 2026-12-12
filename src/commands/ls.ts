@@ -6,7 +6,7 @@ import { ChromiumRegistryTooLarge } from '../lib/installed-registry-encoding.js'
 
 import chalk from 'chalk';
 import { Command } from 'commander';
-import { appleSiliconHostPreviewEnabled, stableCatalogRowsFirst, withAppleSiliconPreview } from '../lib/apple-silicon-host-catalog.js';
+import { appleSiliconHostPreviewEnabled, catalogRowsNewestFirst, withAppleSiliconPreview } from '../lib/apple-silicon-host-catalog.js';
 import { isMacOSArm } from '../lib/platform-check.js';
 import {
   getChvmHome,
@@ -77,7 +77,7 @@ export async function lsCommand(options: LsCommandOptions): Promise<void> {
         console.log(chalk.gray(tableRow('VERSION', 'CATALOG REVISION', 'CHANNEL', 'STATUS', channelWidth)));
         console.log(chalk.gray('─'.repeat(56 + channelWidth)));
 
-        for (const item of stableCatalogRowsFirst(available)) {
+        for (const item of catalogRowsNewestFirst(available)) {
           const catalogRevision = item.chromium_main_branch_position?.toString();
           const key = item.version || catalogRevision;
           if (key) catalogKeys.add(key);
