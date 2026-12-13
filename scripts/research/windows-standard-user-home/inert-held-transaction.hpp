@@ -135,22 +135,37 @@ static void check_leaf(HANDLE parent, const wchar_t* name, std::string_view byte
   if (remove_after) absent(parent, name, false);
 }
 
+struct NativeRenameInfo {
+  BOOLEAN replace_if_exists;
+  HANDLE destination_directory;
+  ULONG name_size;
+  wchar_t name[64];
+};
+static_assert(offsetof(NativeRenameInfo, destination_directory) == 8 &&
+              offsetof(NativeRenameInfo, name) == 20, "AMD64 native rename record");
+using NativeSetInformation = NTSTATUS (NTAPI *)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, FILE_INFORMATION_CLASS);
 struct PromotionResult { bool committed; DWORD code; };
 
 static PromotionResult promote(HANDLE pending, HANDLE parent) {
-  // One fixed single-component destination, anchored to the still-held
-  // preview root. Never use an absolute path or a replacing/extended flag.
+  // Use the native relative rename contract directly. The initial Win32
+  // SetFileInformationByHandle wrapper refused this root-relative shape on
+  // the stock runner. There is no path fallback and no extended flags.
+  const auto proc = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtSetInformationFile");
+  need(proc != nullptr, "native transaction set-information API");
+  NativeSetInformation set_info = nullptr;
+  static_assert(sizeof(set_info) == sizeof(proc));
+  std::memcpy(&set_info, &proc, sizeof(set_info));
   const std::wstring name(installed_name);
-  need(single_leaf(name) && name.size() <= 64, "fixed relative promotion destination");
-  alignas(FILE_RENAME_INFO) std::array<BYTE, sizeof(FILE_RENAME_INFO) + 128> storage{};
-  auto* info = reinterpret_cast<FILE_RENAME_INFO*>(storage.data());
-  info->ReplaceIfExists = FALSE;
-  info->RootDirectory = parent;
-  info->FileNameLength = static_cast<DWORD>(name.size() * sizeof(wchar_t));
-  std::memcpy(info->FileName, name.data(), info->FileNameLength);
-  const auto size = static_cast<DWORD>(offsetof(FILE_RENAME_INFO, FileName) + info->FileNameLength + sizeof(wchar_t));
-  const BOOL result = SetFileInformationByHandle(pending, FileRenameInfo, info, size);
-  return {result != FALSE, result ? ERROR_SUCCESS : GetLastError()};
+  need(single_leaf(name) && name.size() < 64, "fixed relative promotion destination");
+  NativeRenameInfo info{};
+  info.replace_if_exists = FALSE;
+  info.destination_directory = parent;
+  info.name_size = static_cast<ULONG>(name.size() * sizeof(wchar_t));
+  std::memcpy(info.name, name.data(), info.name_size);
+  IO_STATUS_BLOCK io{};
+  const auto status = set_info(pending, &io, &info, static_cast<ULONG>(sizeof(info)),
+                               static_cast<FILE_INFORMATION_CLASS>(10));  // FileRenameInformation
+  return {status >= 0, static_cast<DWORD>(status)};
 }
 
 static void mark_directory_removed(HANDLE h) {
@@ -211,7 +226,7 @@ static void run(HANDLE local_data, const wchar_t* ordinary_name, const wchar_t* 
     Handle competing(opened(preview.value, duplicate_name, nt_create, stage_writer, true));
     admitted(competing.value, user, preview_id, true);
     const auto replaced = promote(competing.value, preview.value);
-    need(!replaced.committed && (replaced.code == ERROR_FILE_EXISTS || replaced.code == ERROR_ALREADY_EXISTS),
+    need(!replaced.committed && replaced.code == name_collision,
          "do not overwrite an existing inert commit", replaced.code);
     mark_directory_removed(competing.value);
   }

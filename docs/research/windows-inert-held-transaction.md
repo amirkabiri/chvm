@@ -14,10 +14,11 @@ files through a held stage directory, verifies the owner, ACL, link
 counts and volume by handle, writes and flushes both files, then promotes
 the directory using the exact held parent and a fixed relative name.
 [`NtCreateFile`](https://learn.microsoft.com/windows/win32/api/winternl/nf-winternl-ntcreatefile)
-and [`FILE_RENAME_INFO`](https://learn.microsoft.com/windows/win32/api/winbase/ns-winbase-file_rename_info)
-document the relative-directory inputs; the stock-runner result, not the
-documentation alone, determines whether this precise Win32 rename
-shape is accepted. There is no path-only fallback.
+and [`FILE_RENAME_INFORMATION`](https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)
+document the relative-directory inputs. The first stock run refused the
+Win32 wrapper approach (stage 38/87). The next head tests the documented
+native relative rename contract, not an absolute-path fallback. Its
+stock result determines whether that specific primitive is admissible.
 
 The fixture:
 - Closes and removes an incomplete stage without ever finding a committed
