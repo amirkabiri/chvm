@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
@@ -123,17 +125,83 @@ function direct(args, input, env = process.env) {
 function write(bytes) {
   return Buffer.concat([MAGIC,Buffer.from([2]),bytes,Buffer.from([0])]);
 }
-function samples(fn, n) {
-  const values=[];
-  for (let i=0;i<n;i++) {
-    const begin=performance.now();
-    fn();
-    values.push(performance.now()-begin);
-  }
-  return values.sort((a,b)=>a-b);
+const percentile=(xs, fraction)=>xs.slice().sort((a,b)=>a-b)[Math.ceil(xs.length*fraction)-1].toFixed(2);
+
+
+const callerFixture=path.join(base,'handoff-parent.cjs');
+const markerText='fixture-user-content-never-logged-924003';
+
+function runParent(entryPath, mode, code, row) {
+  const begin=performance.now();
+  const result=spawnSync(process.execPath,[callerFixture,entryPath,mode,String(code),row.toString('hex'),markerText],{
+    env:{...process.env,CHVM_SYNTHETIC_PRIVATE_TEXT:markerText},
+    timeout:3000,maxBuffer:65536,windowsHide:true,shell:false,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.equal(result.status,code,'ordinary command exit preserved');
+  assert.equal(result.stdout.toString(),'ordinary fixture stdout\n');
+  assert.equal(result.stderr.toString(),'ordinary fixture stderr\n');
+  return performance.now()-begin;
 }
-const p50 = a=>a[Math.floor(a.length/2)].toFixed(2);
-const p95 = a=>a[Math.ceil(a.length*.95)-1].toFixed(2);
+
+async function eventually(expected) {
+  const deadline=performance.now()+2000;
+  for (;;) {
+    const result=bridge.invoke(read);
+    assert.equal(result.available,true);
+    assert.equal(result.reply[3],0);
+    if (result.reply[4]===expected.length/5 &&
+        result.reply.subarray(5,5+expected.length).equals(expected)) {
+      reply(result,0,expected);
+      return;
+    }
+    assert.ok(performance.now()<deadline,'short-lived parent row did not arrive');
+    await delay(10);
+  }
+}
+
+async function busyStorage(expected) {
+  const holder=spawn('pwsh.exe',['-NoLogo','-NoProfile','-NonInteractive','-File',
+    path.join(base,'hold-lock.ps1'),path.join(fixture,'lock')],{
+    stdio:['pipe','pipe','pipe'],windowsHide:true,shell:false,
+  });
+  const exited=once(holder,'exit');
+  let error='';
+  holder.stderr.setEncoding('utf8');
+  holder.stderr.on('data', data=>{if(error.length<512) error+=(data.slice(0,512-error.length));});
+  try {
+    let stdout='';
+    const ready=new Promise((resolve,reject)=>{
+      holder.once('error',reject);
+      holder.stdout.setEncoding('utf8');
+      holder.stdout.on('data', piece=>{
+        stdout+=piece;
+        if (stdout==='locked\r\n' || stdout==='locked\n') resolve();
+        else if (stdout.length>16) reject(new Error('unexpected lock readiness'));
+      });
+    });
+    await Promise.race([ready,exited.then(()=>{throw new Error('fixture lock exited: '+error);}),
+      delay(4000).then(()=>{throw new Error('lock readiness timed out');})]);
+    const files=['slot-a','slot-b'];
+    const intact=files.map(f=>fs.readFileSync(path.join(fixture,f)));
+    const start=performance.now();
+    reply(bridge.invoke(write(row1)),3);
+    assert.ok(performance.now()-start<2000,'busy writer did not return within bounded invocation');
+    reply(bridge.invoke(read),0,expected);
+    for (let n=0;n<files.length;n++) assert.deepEqual(fs.readFileSync(path.join(fixture,files[n])),intact[n]);
+    holder.stdin.end('release\n');
+    const [code,signal]=await Promise.race([exited,delay(3500).then(()=>{throw new Error('lock release timed out');})]);
+    assert.equal(code,0,error);
+    assert.equal(signal,null);
+  } finally {
+    if (holder.exitCode===null && holder.signalCode===null) {
+      holder.kill();
+      await exited.catch(()=>{});
+    }
+  }
+}
+
 
 function cleanup() {
   if (!fs.existsSync(fixture)) return;
@@ -163,6 +231,7 @@ try {
   reply({available:true,reply:refusal.stdout},4);
   process.env.CHVM_HOME=custom;
   assert.deepEqual(bridge.invoke(write(row1)),{available:false,reason:'unsupported-home'});
+  assert.deepEqual(bridge.handoff(write(row1)),{queued:false,reason:'unsupported-home'});
   delete process.env.CHVM_HOME;
   assert.equal(fs.existsSync(custom),false);
   reply(bridge.invoke(read),0);
@@ -171,6 +240,7 @@ try {
   const altered=Buffer.from(bytes); altered[altered.length-1] ^= 1;
   fs.writeFileSync(installedExe,altered);
   assert.deepEqual(bridge.invoke(write(row1)),{available:false,reason:'untrusted-helper'});
+  assert.deepEqual(bridge.handoff(write(row1)),{queued:false,reason:'untrusted-helper'});
   assert.equal(fs.existsSync(fixture),false, 'modified image never launched');
   fs.unlinkSync(installedExe);
   assert.deepEqual(bridge.invoke(write(row1)),{available:false,reason:'untrusted-helper'});
@@ -190,15 +260,33 @@ try {
   reply(bridge.invoke(read),0,expected);
   assert.equal(hash(fs.readFileSync(installedExe)),blob.sha256);
 
-  const baseTime=samples(()=>assert.equal(baselineBridge.invoke(read).reason,'no-helper'),18);
-  const directTime=samples(()=>{const r=direct([],read);assert.equal(r.status,0);reply({available:true,reply:r.stdout},0,expected);},18);
-  const sealedTime=samples(()=>reply(bridge.invoke(read),0,expected),18);
-  console.log('Fixture milliseconds only: no-helper p50/p95='+p50(baseTime)+'/'+p95(baseTime)+
-    ', direct native p50/p95='+p50(directTime)+'/'+p95(directTime)+
-    ', installed verified wrapper p50/p95='+p50(sealedTime)+'/'+p95(sealedTime));
+  await busyStorage(expected);
+  assert.deepEqual(bridge.handoff(Buffer.alloc(10)),{queued:false,reason:'bad-frame'});
+  let timeline=expected;
+  const baselineTime=[],handoffTime=[];
+  for(let turn=0;turn<6;turn++){
+    const code=turn%2===0 ? 0 : 7;
+    const row=code===0 ? Buffer.from([1,0,41+turn,0,0]) : Buffer.from([2,1,41+turn,0,2]);
+    if (turn%2===0) baselineTime.push(runParent(path.join(emptyDist,'index.cjs'),'absent',code,row));
+    handoffTime.push(runParent(installedEntry,'native',code,row));
+    timeline=Buffer.concat([timeline,row]).subarray(-40);
+    await eventually(timeline);
+    if (turn%2!==0) baselineTime.push(runParent(path.join(emptyDist,'index.cjs'),'absent',code,row));
+    reply(bridge.invoke(read),0,timeline);
+  }
+  const fixtureFiles=['slot-a','slot-b'];
+  for (const file of fixtureFiles) {
+    const raw=fs.readFileSync(path.join(fixture,file));
+    assert.ok(raw.length<=92 && !raw.includes(Buffer.from(markerText)) &&
+              !raw.includes(Buffer.from(installedRoot)));
+  }
+  console.log('Installed handoff: six short-lived beforeExit producers, exact bounded rows, unchanged stdout/stderr and exits 0/7; busy lock and invalid/substituted transport left state intact.');
+  console.log('Short-lived fixture envelope ms only (six alternating samples per lane): no-helper p50/p95='+
+    percentile(baselineTime,0.5)+'/'+percentile(baselineTime,0.95)+
+    ', queued p50/p95='+percentile(handoffTime,0.5)+'/'+percentile(handoffTime,0.95));
 } finally {
   cleanup();
 }
 assert.equal(fs.existsSync(fixture),false);
-console.log('Unsigned private package only: build then exact native injection, offline package install in spaced path, fail-closed variants and fixed synthetic rows.');
+console.log('Unsigned private package only: installed native image and wrapper from exact local pack, no production Node collector or feedback transport.');
 console.log('Binding source commit='+sourceCommit+' source sha256='+blob.sourceSha256+' executable sha256='+blob.sha256+' tar '+packed.integrity);
