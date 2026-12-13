@@ -69,20 +69,6 @@ try {
         '1417e4856342a6a2510a3a00a19758499a5416a20d23d2205fbc0d4b4f2a8674') {
     throw 'Managed executable identity mismatch.'
   }
-  # Source is the exact generation/length/CRC32C/SHA-256 checked installer.
-  # Print only public object-relative names, sizes and hashes; never host paths.
-  $snapshotFiles = @(Get-ChildItem -LiteralPath $tree -File -Recurse -Force)
-  if ($snapshotFiles.Count -lt 2 -or $snapshotFiles.Count -gt 200) { throw 'Unexpected exact ZIP inventory length.' }
-  foreach ($entry in $snapshotFiles) {
-    if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-        -not $entry.FullName.StartsWith($tree + '\',[StringComparison]::OrdinalIgnoreCase)) {
-      throw 'Unexpected installed inventory path.'
-    }
-    $name = [IO.Path]::GetRelativePath($tree,$entry.FullName).Replace('\','/')
-    if ($name -cnotmatch '^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$') { throw 'Unexpected installed inventory filename.' }
-    $sha256 = (Get-FileHash -LiteralPath $entry.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    Write-Output ('Reviewed Windows M70 bundle entry: ' + $name + '|' + $entry.Length + '|' + $sha256)
-  }
   $env:CHVM_WINDOWS_M70_EXE = $image
   $observerPath = Join-Path $PSScriptRoot 'check-renderer-token.ps1'
   $tokens = $null
