@@ -20,7 +20,9 @@ function installMocks() {
   require('node:tls').connect = deny;
   require('node:http').request = deny;
   require('node:https').request = (url, options, callback) => {
-    if (String(url) !== env.UPDATE_CONTRACT_SENTRY || options.method !== 'POST') return deny();
+    // SDK auth query parameters do not change the destination.
+    if (url.origin + url.pathname !== env.UPDATE_CONTRACT_SENTRY ||
+        url.username || url.password || url.hash || options.method !== 'POST') return deny();
     const request = new EventEmitter();
     request.end = body => {
       const lines = Buffer.from(body).toString('utf8').trimEnd().split('\n');
