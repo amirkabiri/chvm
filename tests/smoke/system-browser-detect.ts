@@ -92,6 +92,30 @@ try {
     assert.deepEqual(v2.observations.slice(0, -1), report.observations);
     const chrome = v2.observations.at(-1);
     assert.equal(chrome.provider, 'chrome-system');
+    if (chrome.state !== 'found') {
+      // Public vendor identity from the fixed stock image only, never user files.
+      const signer = spawnSync('/usr/bin/codesign', ['--display', '--verbose=4', chromeApp], {
+        encoding: 'utf8', timeout: 5_000,
+      });
+      console.error(signer.stderr.split('\n').filter(
+        line => /^(Identifier|Authority|TeamIdentifier|Signature)=/.test(line),
+      ).join('\n'));
+      for (const [label, args] of [
+        ['plain', ['--verify']],
+        ['strict-all', ['--verify', '--strict', '--all-architectures']],
+        ['publisher', ['--verify', '--strict', '--all-architectures',
+          '-R=anchor apple generic and identifier = "com.google.Chrome" and ' +
+          'certificate 1[field.1.2.840.113635.100.6.2.6] and ' +
+          'certificate leaf[field.1.2.840.113635.100.6.1.13] and ' +
+          'certificate leaf[subject.OU] = "EQHXZ8M8AV"']],
+      ] as const) {
+        const verified = spawnSync('/usr/bin/codesign', [...args, chromeApp], {
+          encoding: 'utf8', timeout: 20_000,
+        });
+        console.error(label + ' status=' + verified.status + ': ' +
+          (verified.stderr ?? '').replaceAll(chromeApp, '[stock Chrome]').trim().slice(0, 800));
+      }
+    }
     assert.equal(chrome.state, 'found', 'Expected the stock signed Chrome app: ' + JSON.stringify(chrome));
     assert.ok(chrome.artifactArchitectures.includes('arm64'));
     assert.match(chrome.version, /^\d+\.\d+\.\d+\.\d+$/);
