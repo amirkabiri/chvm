@@ -20,9 +20,7 @@ function installMocks() {
   require('node:tls').connect = deny;
   require('node:http').request = deny;
   require('node:https').request = (url, options, callback) => {
-    if (url.hostname !== 'o4504731452833792.ingest.us.sentry.io' ||
-        url.pathname !== '/api/4512573981065216/envelope/' ||
-        options.method !== 'POST') return deny();
+    if (String(url) !== env.UPDATE_CONTRACT_SENTRY || options.method !== 'POST') return deny();
     const request = new EventEmitter();
     request.end = body => {
       const lines = Buffer.from(body).toString('utf8').trimEnd().split('\n');
@@ -93,6 +91,15 @@ export function checkPackedUpdateContract(installed, scratch) {
     'darwin/x64': 'mac', 'win32/x64': 'win_x64',
   })[`${platform}/${arch}`];
   assert.ok(target, 'The update contract needs an explicit CI catalog target.');
+  const bin = join(installed, 'dist', 'cli.cjs');
+  // Use the packed client configuration rather than a second account/project
+  // literal. This route is always mocked; every other request is denied.
+  const ingress = [...new Set(readFileSync(bin, 'utf8').match(
+    /https:\/\/[a-f0-9]{32}@o\d+\.ingest\.[a-z]+\.sentry\.io\/\d+/g
+  ))];
+  assert.equal(ingress.length, 1, 'Expected one Sentry DSN in the packed client');
+  const dsn = new URL(ingress[0]);
+  const envelope = new URL(`/api${dsn.pathname}/envelope/`, dsn.origin).href;
   const root = join(scratch, 'packed update contract');
   mkdirSync(root);
   const preload = join(root, 'preload.cjs');
@@ -118,7 +125,7 @@ export function checkPackedUpdateContract(installed, scratch) {
       }
     }
     const result = spawnSync(process.execPath,
-      ['--require', preload, join(installed, 'dist', 'cli.cjs'), ...args], {
+      ['--require', preload, bin, ...args], {
         encoding: 'utf8',
         cwd: home,
         timeout: 10_000,
@@ -128,7 +135,7 @@ export function checkPackedUpdateContract(installed, scratch) {
           UPDATE_CONTRACT_TRACE: trace, UPDATE_CONTRACT_CASE: mode,
           UPDATE_CONTRACT_TARGET: target, UPDATE_CONTRACT_CACHE: cache,
           UPDATE_CONTRACT_NEW_CATALOG: JSON.stringify(updatedCatalog),
-          UPDATE_CONTRACT_REPORT_FAIL: failReport ? '1' : '0',
+          UPDATE_CONTRACT_REPORT_FAIL: failReport ? '1' : '0', UPDATE_CONTRACT_SENTRY: envelope,
           NO_PROXY: '*', CI: 'true', TERM: 'xterm-256color',
         },
       });
@@ -151,15 +158,13 @@ export function checkPackedUpdateContract(installed, scratch) {
         (!leaf.startsWith('.manifest-') && !leaf.endsWith('.lock') && !leaf.endsWith('.pending')),
         `${label} left a new lock or pending file`);
     }
-    const expected = [...categories, { category: 'exit', event: { lockSignalListeners: platform !== 'win32' } }];
     const observed = existsSync(trace) ? readFileSync(trace, 'utf8').trim().split('\n').map(JSON.parse) : [];
-    // Windows supports a subset of POSIX signals; the main/base comparison
-    // proves listeners are not edited there without requiring a POSIX count.
-    if (platform === 'win32' && observed.at(-1)?.category === 'exit') {
-      assert.equal(typeof observed.at(-1).event?.lockSignalListeners, 'boolean', label);
-      expected.at(-1).event.lockSignalListeners = observed.at(-1).event.lockSignalListeners;
-    }
-    assert.deepEqual(observed, expected, label);
+    const exit = observed.pop();
+    assert.equal(exit?.category, 'exit', label);
+    // The POSIX runners verify that the existing lock-cleanup listeners remain
+    // registered. Windows checks exit and lock isolation, not listener parity.
+    if (platform !== 'win32') assert.equal(exit.event?.lockSignalListeners, true, label);
+    assert.deepEqual(observed, categories, label);
     return clean(result.stdout);
   }
 
