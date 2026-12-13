@@ -282,8 +282,12 @@ static std::vector<std::unique_ptr<Handle>> admit_profile_path(const std::wstrin
   }
   need(held.size() >= 3, "profile is neither drive root nor direct drive child");
   ScopedSecurity home(held.back()->value);
-  need(home.owner && IsValidSid(home.owner) && EqualSid(home.owner, user),
-       "actual standard Windows profile owner is the standard user");
+  if (!home.owner || !IsValidSid(home.owner) || !EqualSid(home.owner, user)) {
+    const DWORD category = !home.owner || !IsValidSid(home.owner) ? 1
+      : IsWellKnownSid(home.owner, WinLocalSystemSid) ? 2
+      : IsWellKnownSid(home.owner, WinBuiltinAdministratorsSid) ? 3 : 4;
+    throw Failure{"actual standard Windows profile owner is the standard user", category};
+  }
   return held;
 }
 
@@ -364,19 +368,35 @@ static void check_siblings() {
   std::cout << "User-owned sibling identities stayed distinct; case alias matched only ordinary; held preview rename refused and unheld control succeeded.\n";
 }
 
+static int child_failure(const Failure& e) {
+  const std::string_view stage(e.stage);
+  DWORD category = 34;
+  if (stage == "bounded actual Windows user profile") category = 20;
+  else if (stage == "resolve the actual loaded Windows user profile") category = 21;
+  else if (stage == "absolute local Windows profile path") category = 22;
+  else if (stage == "profile is on a fixed local drive") category = 23;
+  else if (stage == "hold Windows profile volume root") category = 24;
+  else if (stage == "profile is neither drive root nor direct drive child") category = 25;
+  else if (stage == "actual standard Windows profile owner is the standard user") category = 26;
+  else if (stage == "stock ancestor ACL admitted") category = 27;
+  else if (stage == "stock drive root ACL admitted") category = 28;
+  else if (stage == "open single leaf by held ancestor") category = 29;
+  else if (stage == "opened object attributes" || stage == "plain opened object" ||
+           stage == "opened object volume" || stage == "opened object on persistent-ACL NTFS" ||
+           stage == "every profile segment stays on the same volume") category = 30;
+  else if (stage == "unheld positive rename control") category = 31;
+  else if (stage == "held preview root cannot be renamed by the test owner") category = 32;
+  else if (stage.find("identity") != std::string_view::npos) category = 33;
+  return static_cast<int>(0x3C000000 | (category << 16) | (e.code & 0xffff));
+}
+
 int wmain(int argc, wchar_t** argv) {
   if (argc == 2 && std::wstring_view(argv[1]) == L"--inspect-profile") {
     try {
       check_siblings();
       return 0;
     } catch (const Failure& e) {
-      const std::string_view stage(e.stage);
-      std::cerr << e.stage << " (" << e.code << ")\n";
-      if (stage.find("profile") != std::string_view::npos) return 11;
-      if (stage.find("ancestor") != std::string_view::npos || stage.find("ACL admitted") != std::string_view::npos ||
-          stage.find("relative") != std::string_view::npos) return 12;
-      if (stage.find("rename") != std::string_view::npos) return 13;
-      return 14;
+      return child_failure(e);
     }
   }
   Account account;
@@ -422,7 +442,11 @@ int wmain(int argc, wchar_t** argv) {
       need(WaitForSingleObject(process.value, 45000) == WAIT_OBJECT_0, "profile fixture deadline");
       DWORD code = 1;
       win(GetExitCodeProcess(process.value, &code), "read profile proof outcome");
-      need(code == 0, "standard-user profile proof failed (11 profile, 12 ancestry, 13 rename, 14 other)", code);
+      if ((code & 0xff000000) == 0x3C000000) {
+        std::cerr << "Profile fixture stage/code: " << ((code >> 16) & 0xff)
+                  << "/" << (code & 0xffff) << "\n";
+      }
+      need(code == 0, "standard-user profile proof failed", code);
       std::cout << "Actual profile ancestry, distinct stable sibling IDs, case-alias check and held rename refusal all passed.\n";
     } catch (...) {
       if (WaitForSingleObject(process.value, 0) != WAIT_OBJECT_0) {
