@@ -24,6 +24,8 @@ describe('detect (bundled CLI)', () => {
     expect(result.stdout).toContain('macOS ARM64: system Safari and Firefox');
     expect(result.stdout).toContain('--json --json-version 2');
     expect(result.stdout).toContain('--json');
+    expect(result.stdout).toContain('Google Chrome is not detected');
+    expect(result.stdout).toContain('Use chvm ls to see Chromium builds managed by chvm');
     expect(result.stdout).toContain('have not been launched');
     expect(readdirSync(home)).toEqual([]);
   });
