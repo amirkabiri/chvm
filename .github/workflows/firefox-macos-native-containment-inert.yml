@@ -104,7 +104,7 @@ jobs:
                   ports = [str(s.getsockname()[1]) for s in (allowed, refused4, refused6)]
                   profile = root / "loopback.sb"
                   profile.write_text('(version 1)\n(allow default)\n(deny network*)\n'
-                                     f'(allow network-outbound (remote ip "127.0.0.1:{ports[0]}"))\n')
+                                     f'(allow network-outbound (remote ip "localhost:{ports[0]}"))\n')
                   py = [sys.executable, "-I", str(Path(__file__).resolve(strict=True))]
                   controls = [str(marker), *ports]
                   subprocess.run([*py, "ordinary", *controls], check=True, timeout=12)
