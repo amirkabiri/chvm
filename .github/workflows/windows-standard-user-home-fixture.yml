@@ -1,4 +1,4 @@
-name: Windows actual standard-user home ancestry
+name: Windows OS-resolved LocalAppData boundary
 on:
   pull_request:
     paths:
@@ -33,7 +33,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Exact test checkout missing' }
           $helperCommit = git -C qualification-base rev-parse HEAD
           if ($LASTEXITCODE -ne 0 -or $helperCommit -ne 'cad18223a2384067a346c1127a57a1602863226d') { throw 'Wrong helper checkout' }
-      - name: Validate actual disposable Windows profile and stable sibling identities
+      - name: Validate the disposable user's Known Folder and stable sibling identities
         working-directory: source
         shell: pwsh
         run: |
@@ -52,7 +52,7 @@ jobs:
             $env:TEMP = $slot
             $env:TMP = $slot
             & (Join-Path $slot 'chvm-standard-home.exe')
-            if ($LASTEXITCODE -ne 0) { throw 'Actual Windows user-home admission refused' }
+            if ($LASTEXITCODE -ne 0) { throw 'Known Folder LocalAppData admission refused' }
           } finally {
             $env:TEMP = $env:RUNNER_TEMP
             $env:TMP = $env:RUNNER_TEMP
