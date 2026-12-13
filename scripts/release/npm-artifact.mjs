@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { verifyConditions as verifyNpm } from '@semantic-release/npm';
 import { prepareStagedRelease } from './staged-release.mjs';
 import { verifyRegistryVisibility } from './registry-visibility.mjs';
+import { installMacDiagnosticsAfterBuild, prepareMacDiagnosticsInput } from './mac-diagnostics-prepack.mjs';
 
 const exec = promisify(execFile);
 const registry = 'https://registry.npmjs.org/';
@@ -33,15 +34,18 @@ function buildEnv(env) {
   ));
 }
 
-export async function prepareArtifact(cwd, version, env = process.env) {
+export async function prepareArtifact(cwd, version, env = process.env, { macDiagnostics } = {}) {
   const manifest = JSON.parse(await readFile(join(cwd, 'package.json'), 'utf8'));
   assert.equal(manifest.name, 'chvm');
   assert.equal(manifest.version, version, 'Package version was not set before packing');
+  const native = macDiagnostics === undefined ? undefined
+    : await prepareMacDiagnosticsInput(cwd, manifest, macDiagnostics);
 
   const directory = await mkdtemp(join(tmpdir(), 'chvm-release-'));
   try {
     const isolatedEnv = buildEnv(env);
     await npm(['run', 'build:release'], cwd, isolatedEnv);
+    if (native) await installMacDiagnosticsAfterBuild(cwd, native);
     const entries = JSON.parse(await npm(
       ['pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', directory],
       cwd, isolatedEnv
@@ -53,8 +57,10 @@ export async function prepareArtifact(cwd, version, env = process.env) {
     assert.equal(entry.filename, `chvm-${version}.tgz`);
     const path = join(directory, entry.filename);
     assert.equal(await integrityFor(path), entry.integrity, 'Packed bytes differ from npm integrity');
-    await npm(['run', 'test:pack', '--', path, version, entry.integrity], cwd, isolatedEnv);
-    return { directory, path, integrity: entry.integrity, version };
+    const nativeArgs = native ? ['--mac-diagnostics-sha256', native.binding.sha256] : [];
+    await npm(['run', 'test:pack', '--', path, version, entry.integrity, ...nativeArgs], cwd, isolatedEnv);
+    return { directory, path, integrity: entry.integrity, version,
+      ...(native ? { macDiagnostics: native.binding } : {}) };
   } catch (error) {
     await rm(directory, { recursive: true, force: true });
     throw error;
