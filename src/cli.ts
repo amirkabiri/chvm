@@ -6,6 +6,7 @@
  */
 
 import { Command, CommanderError } from 'commander';
+import chalk from 'chalk';
 import {
   registerLsCommand,
   registerUpdateCommand,
@@ -72,7 +73,14 @@ program
 
 // Register all commands
 registerLsCommand(program);
-registerUpdateCommand(program);
+registerUpdateCommand(program, async result => {
+  if (result.ok) return;
+  console.error(chalk.red(`Error: ${(result.error as Error).message}`));
+  const report = reportCliError(result.error, 'update');
+  if (report) await report;
+  // Preserve update's explicit failure exit and existing exit-time cleanup.
+  process.exit(1);
+});
 registerInstallCommand(program);
 registerOpenCommand(program);
 registerUninstallCommand(program);
