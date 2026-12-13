@@ -1,0 +1,57 @@
+name: macOS native feedback lifetime fixture
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/mac-native-feedback-lifetime.yml'
+      - 'scripts/research/mac-native-lifetime/**'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - name: Verify pinned helper source and sign isolated lab executables
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = arm64
+          sw_vers -productVersion
+          ref=ffa8b6f969a4756ca5b7662f507faa3a45876536
+          git fetch --no-tags --depth 1 origin "$ref"
+          test "$(git rev-parse FETCH_HEAD)" = "$ref"
+          out="$RUNNER_TEMP/native-feedback-lifetime"
+          mkdir "$out"
+          for spec in diagnostic-record.h:1390a011437129913ff05da6c43a0d9399030e1e diagnostic-store.c:2f84e89ed2663347014a979f9743dd5a1db77003; do
+            name=${spec%:*}
+            oid=${spec##*:}
+            test "$(git rev-parse "$ref:src/native/macos/$name")" = "$oid"
+            git cat-file blob "$oid" > "$out/$name"
+            test "$(git hash-object "$out/$name")" = "$oid"
+          done
+          python3 scripts/research/mac-native-lifetime/instrument.py "$out/diagnostic-store.c" "$out/inert-store.c"
+          for entry in diagnostic-store:control inert-store:fixture; do
+            name=${entry##*:}
+            xcrun clang -std=c17 -Os -Wall -Wextra -Werror -arch arm64 -mmacosx-version-min=26.0 "$out/${entry%:*}.c" -o "$out/$name"
+            codesign --force --sign - --identifier "org.chvm.native-lifetime.$name" "$out/$name"
+            codesign --verify --strict "$out/$name"
+            test "$(lipo -archs "$out/$name")" = arm64
+          done
+          (cd "$out"; shasum -a 256 control fixture > hashes)
+      - name: Observe one-or-zero complete rows around native cancellation
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/native-feedback-lifetime"
+          (cd "$out"; shasum -a 256 -c hashes)
+          python3 scripts/research/mac-native-lifetime/check.py "$out/control" "$out/fixture"
+          (cd "$out"; shasum -a 256 -c hashes)
