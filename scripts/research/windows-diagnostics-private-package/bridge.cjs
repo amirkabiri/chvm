@@ -6,6 +6,7 @@ const cp = require('node:child_process');
 const { createHash } = require('node:crypto');
 const IDENTITY = null; /* CHVM_INJECT_EXACT_NATIVE_IDENTITY */
 const status = side => ({ available:false, reason:side });
+const rejected = side => ({ queued:false, reason:side });
 const supports = (platform, arch) => platform === 'win32' && arch === 'x64';
 const executable = p.join(__dirname, 'history-win-x64.exe');
 
@@ -46,6 +47,12 @@ function candidate() {
   }
 }
 
+function helperEnvironment() {
+  // Do not copy the caller's command, profile variables, or tokens to the proof helper.
+  const systemRoot = process.env.SystemRoot;
+  return systemRoot ? { SystemRoot: systemRoot } : {};
+}
+
 function invoke(bytes) {
   if (!supports(process.platform, process.arch)) return status('unsupported-host');
   if (Object.hasOwn(process.env, 'CHVM_HOME')) return status('unsupported-home');
@@ -53,7 +60,7 @@ function invoke(bytes) {
   const admitted = candidate();
   if (!admitted.available) return admitted;
   const result = cp.spawnSync(executable, [], {
-    input:bytes, timeout:2400, maxBuffer:256, windowsHide:true, shell:false,
+    input:bytes, timeout:2400, maxBuffer:256, windowsHide:true, shell:false, env:helperEnvironment(),
   });
   if (result.error || result.status !== 0 || result.signal !== null ||
       !Buffer.isBuffer(result.stdout) || result.stdout.length !== 45 ||
@@ -65,4 +72,54 @@ function invoke(bytes) {
     return status('helper-failed');
   return {available:true, reply:result.stdout};
 }
-module.exports = Object.freeze({ identity: IDENTITY && Object.freeze(IDENTITY), invoke, supports });
+
+function exactWrite(frame) {
+  if (!Buffer.isBuffer(frame) || frame.length !== 10 || frame[0] !== 67 ||
+      frame[1] !== 72 || frame[2] !== 1 || frame[3] !== 2 || frame[9] !== 0) return false;
+  const command=frame[4], outcome=frame[5], elapsed=frame.readUInt16LE(6), error=frame[8];
+  return (command===1 || command===2) && elapsed<=3000 &&
+    ((outcome===0 && error===0) || (outcome===1 && (error===1 || error===2)));
+}
+
+function handoff(frame) {
+  if (!supports(process.platform,process.arch)) return rejected('unsupported-host');
+  if (Object.hasOwn(process.env,'CHVM_HOME')) return rejected('unsupported-home');
+  if (!exactWrite(frame)) return rejected('bad-frame');
+  const admitted = candidate();
+  if (!admitted.available) return rejected(admitted.reason);
+  let worker;
+  try {
+    worker = cp.spawn(executable, [], {
+      detached:true, windowsHide:true, shell:false,
+      stdio:['pipe','pipe','ignore'], env:helperEnvironment(),
+    });
+  } catch {
+    return rejected('spawn-failed');
+  }
+  worker.on('error',()=>{});
+  const {stdin,stdout}=worker;
+  if (!stdin || !stdout || typeof stdout.unref!=='function') {
+    stdin?.destroy();
+    stdout?.destroy();
+    worker.unref();
+    return rejected('pipe-unavailable');
+  }
+  // Keep only the fixed request pipe live long enough to hand its bytes to
+  // the OS, then close it. Never wait for the child to open or write storage.
+  const flushBudget=setTimeout(()=>stdin.destroy(),100);
+  flushBudget.unref();
+  stdin.on('error',()=>{});
+  stdin.once('close',()=>clearTimeout(flushBudget));
+  stdin.once('finish',()=>{
+    clearTimeout(flushBudget);
+    stdin.destroy();
+  });
+  stdout.on('error',()=>{});
+  stdout.resume(); // Replies are not rendered, forwarded, or awaited.
+  stdout.unref();
+  worker.unref();
+  stdin.end(frame);
+  return {queued:true}; // This is not a durable-write acknowledgement.
+}
+
+module.exports = Object.freeze({ identity: IDENTITY && Object.freeze(IDENTITY), invoke, supports, handoff });
