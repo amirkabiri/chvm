@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { prepareGuestExperiment } from './firefox-esr-mac-guest.mjs';
+import { createMountCleanup, prepareGuestExperiment } from './firefox-esr-mac-guest.mjs';
 
 const lo = { lo0: [{ address: '127.0.0.1', internal: true }, { address: '::1', internal: true }] };
 const connected = { ...lo, en0: [{ address: '192.0.2.3', internal: false }] };
@@ -47,4 +47,71 @@ test('prepares a scoped no-execution result, then disposes it', async () => {
   });
   assert.deepEqual(result, { version: '153.9.0', signedCopy: true, browserExecuted: false });
   assert.equal(disposed, 1);
+});
+
+const unmounted = 10;
+const mounted = 11;
+
+function mountFixture(detachResult) {
+  let device = unmounted;
+  const calls = [];
+  const cleanup = createMountCleanup({
+    async readDevice() {
+      calls.push('device:' + device);
+      return device;
+    },
+    async detachImage() {
+      calls.push('detach');
+      device = await detachResult(device);
+    },
+    async removeRoot() {
+      calls.push('recursive-remove');
+    },
+  });
+  return { cleanup, calls, setDevice(next) { device = next; } };
+}
+
+test('attach error after mounting must detach, recheck, then recursively remove', async () => {
+  const fixture = mountFixture(async () => unmounted);
+  await assert.rejects(fixture.cleanup.attach(async () => {
+    fixture.setDevice(mounted);
+    throw new Error('inert attach error');
+  }), /inert attach error/);
+  await fixture.cleanup.dispose();
+  assert.deepEqual(fixture.calls, [
+    'device:10', 'device:11', 'detach', 'device:10', 'device:10', 'recursive-remove',
+  ]);
+});
+
+test('attach error before mounting needs no detach', async () => {
+  const fixture = mountFixture(async () => { throw new Error('unexpected detach'); });
+  await assert.rejects(fixture.cleanup.attach(async () => {
+    throw new Error('inert attach error');
+  }), /inert attach error/);
+  await fixture.cleanup.dispose();
+  assert.deepEqual(fixture.calls, ['device:10', 'device:10', 'device:10', 'recursive-remove']);
+});
+
+test('a detach error never retries or makes recursive removal eligible', async () => {
+  const fixture = mountFixture(async () => { throw new Error('inert detach error'); });
+  await fixture.cleanup.attach(async () => fixture.setDevice(mounted));
+  await assert.rejects(fixture.cleanup.detach(), /inert detach error/);
+  // Even a subsequently restored device does not justify deletion by this attempt.
+  fixture.setDevice(unmounted);
+  await assert.rejects(fixture.cleanup.dispose(), /not be safely cleaned up/);
+  await assert.rejects(fixture.cleanup.detach(), /not eligible/);
+  assert.deepEqual(fixture.calls, ['device:10', 'device:11', 'detach']);
+});
+
+test('a detach that leaves a different device must not allow recursive removal', async () => {
+  const fixture = mountFixture(async () => mounted);
+  await assert.rejects(fixture.cleanup.attach(async () => {
+    fixture.setDevice(mounted);
+    throw new Error('inert attach error');
+  }), /inert attach error/);
+  await assert.rejects(fixture.cleanup.dispose(), /still mounted/);
+  await assert.rejects(fixture.cleanup.dispose(), /not be safely cleaned up/);
+  assert.deepEqual(fixture.calls, [
+    'device:10', 'device:11', 'detach', 'device:11',
+  ]);
 });

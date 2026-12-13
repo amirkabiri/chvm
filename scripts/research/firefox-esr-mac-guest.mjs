@@ -118,23 +118,60 @@ async function verifyApp(app) {
   }
 }
 
+// A private mount can exist even if hdiutil reports an attach error. Hold
+// cleanup on any uncertain detach; the caller's catch path must not retry
+// that detach and then recursively traverse an unexpectedly mounted tree.
+export function createMountCleanup({ readDevice, detachImage, removeRoot }) {
+  let pristineDevice;
+  let attachAttempted = false;
+  let cleanupHeld = false;
+
+  async function detach() {
+    if (!attachAttempted || cleanupHeld) {
+      throw new Error('The image mount is not eligible for a detach retry.');
+    }
+    cleanupHeld = true;
+    await detachImage();
+    if (await readDevice() !== pristineDevice) {
+      throw new Error('The image is still mounted.');
+    }
+    attachAttempted = false;
+    cleanupHeld = false;
+  }
+
+  return {
+    async attach(attachImage) {
+      pristineDevice = await readDevice();
+      attachAttempted = true;
+      await attachImage();
+      if (await readDevice() === pristineDevice) {
+        throw new Error('No separate read-only image mount found.');
+      }
+    },
+    detach,
+    async dispose() {
+      if (cleanupHeld) {
+        throw new Error('The private image mount could not be safely cleaned up.');
+      }
+      if (attachAttempted && await readDevice() !== pristineDevice) await detach();
+      if (pristineDevice !== undefined && await readDevice() !== pristineDevice) {
+        cleanupHeld = true;
+        throw new Error('The private image mount could not be safely cleaned up.');
+      }
+      await removeRoot();
+    },
+  };
+}
+
 async function stagePinnedFirefox(archive, uid) {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'chvm-firefox-esr-guest-'));
-  let mountDevice;
-  let attachAttempted = false;
   const mount = join(root, 'mount');
   const image = join(root, 'firefox.dmg');
-  const dispose = async () => {
-    // Even an attach which returned an error could have mounted the image.
-    // Never recursively remove a directory across an active mount.
-    if (attachAttempted && (await lstat(mount)).dev !== mountDevice) {
-      await system('/usr/bin/hdiutil', ['detach', mount]);
-    }
-    if (attachAttempted && (await lstat(mount)).dev !== mountDevice) {
-      throw new Error('The private image mount could not be cleaned up.');
-    }
-    await rm(root, { recursive: true, force: true });
-  };
+  const cleanup = createMountCleanup({
+    readDevice: async () => (await lstat(mount)).dev,
+    detachImage: () => system('/usr/bin/hdiutil', ['detach', mount]),
+    removeRoot: () => rm(root, { recursive: true, force: true }),
+  });
   try {
     const info = await lstat(root);
     if (info.uid !== uid || (info.mode & 0o7777) !== 0o700 || await realpath(root) !== root) {
@@ -142,24 +179,19 @@ async function stagePinnedFirefox(archive, uid) {
     }
     await copyPinnedImage(archive, image, uid);
     await mkdir(mount, { mode: 0o700 });
-    mountDevice = (await lstat(mount)).dev;
-    attachAttempted = true;
-    await system('/usr/bin/hdiutil', [
+    await cleanup.attach(() => system('/usr/bin/hdiutil', [
       'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', mount, image,
-    ]);
-    if ((await lstat(mount)).dev === mountDevice) throw new Error('No separate read-only image mount found.');
+    ]));
     const source = join(mount, 'Firefox.app');
     const copy = join(root, 'Firefox.app');
     // Dismount before checking the off-image app; it must not depend on the mount.
     await verifyApp(source);
     await system('/usr/bin/ditto', [source, copy]);
-    await system('/usr/bin/hdiutil', ['detach', mount]);
-    if ((await lstat(mount)).dev !== mountDevice) throw new Error('The image is still mounted.');
-    attachAttempted = false;
+    await cleanup.detach();
     await verifyApp(copy);
-    return { version, dispose };
+    return { version, dispose: cleanup.dispose };
   } catch (error) {
-    await dispose();
+    await cleanup.dispose();
     throw error;
   }
 }
