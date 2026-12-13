@@ -25,6 +25,16 @@ On GitHub-hosted Apple Silicon macOS 27.0.1 (build `26A434`, image `20261123.038
 
 The ordinary macOS ARM64 catalog starts at Chromium 93. With the [Apple Silicon Early Access preview](apple-silicon-host-preview.md) enabled, [packaged CLI checks](https://github.com/amirkabiri/chvm/actions/runs/49145310623/job/151179484033) verified installation and executable lookup for the Chromium 50 Intel and Chromium 92 ARM64 pins. That run did not start either browser. On one physical M1, Chromium 50 opened a blank window and Chromium 80 closed before its toolbar appeared; those [launch issues](https://github.com/amirkabiri/chvm/issues/353) are still open.
 
+## Windows and Linux historical qualification (research only)
+
+These exact stock-runner results do not add builds to chvm's catalog or establish general host compatibility. Track [product qualification in #375](https://github.com/amirkabiri/chvm/issues/375).
+
+| Exact snapshot | Host and architecture | Observed |
+| --- | --- | --- |
+| Chromium `50.0.2661.0`, revision `378086` | Windows x64 runner, x86 browser binary | The [direct-binary fixture](https://github.com/amirkabiri/chvm/actions/runs/49031604544/job/150816687375) produced a visible window and a 97px local render with a restricted same-image renderer. This was not a managed chvm launch. |
+| Chromium `70.0.3538.0`, revision `587811` | Windows x64 runner, native x64 browser binary | The [direct-binary headless fixture](https://github.com/amirkabiri/chvm/actions/runs/49031604544/job/150816687046) rendered the 97px local page with a restricted same-image renderer. This run did not test a GUI or a released install route. |
+| Chromium `92.0.4506.0`, revision `882387` | Ubuntu 24.04 x64 | The [static preflight](https://github.com/amirkabiri/chvm/actions/runs/49172804022/job/151267311973) matched the archive hash, expected ELF interpreter, 33 direct shared-library names and 45 required version definitions. No browser or loader was run; sandbox initialization and rendering were not tested. The [separate Ubuntu 22.04 attempt](https://github.com/amirkabiri/chvm/actions/runs/49036206077) aborted before a verified render. |
+
 ## Windows Chromium 76 CSS fallback research
 
 On [GitHub-hosted Windows x64](https://github.com/amirkabiri/chvm/actions/runs/47596572041/job/145914831777), published chvm 1.8.5 installed and located two official Chromium snapshots from a disposable numeric catalog. The same local CSS `max()` fixture gave different results:
