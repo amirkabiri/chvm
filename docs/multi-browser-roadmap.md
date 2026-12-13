@@ -4,6 +4,12 @@
 
 **Evidence date:** December 4, 2026. This is research and a proposed implementation, not a support announcement. The examples below are vendor catalog entries or documented limits; no native runtime was launched for this research. An OS listed for a product is not necessarily the minimum OS for a particular build. An archive listing, update, WebDriver download or release note is not proof that a browser package can be installed and launched.
 
+## What has shipped
+
+- **Firefox, Linux x64:** the exact en-US `153.9.0esr` build supports `chvm open 153.9.0esr --provider firefox-mozilla` since [chvm 1.17.0](https://github.com/amirkabiri/chvm/releases/tag/v1.17.0). The [launch guide](firefox-linux-x64-preview.md#open-firefox) distinguishes launch dispatch from browser readiness and lists the verified Ubuntu 24.04 x64/X11 setup. The other Firefox pins remain install/lookup only. No managed Firefox uninstall or updater shipped.
+- **Firefox, Apple Silicon:** [chvm 1.20.0](https://github.com/amirkabiri/chvm/releases/tag/v1.20.0) added read-only detection of `/Applications/Firefox.app`. `chvm detect --json --json-version 2` includes Firefox; version 1 remains unchanged. This does not add managed install or launch.
+- **Edge and Safari:** see [the CLI guide](cli-guide.md) for the read-only host detection scope. The proposals below do not imply managed installation or launch.
+
 ## What chvm should offer
 
 | Target | Linux | macOS | Windows | First promise |
@@ -26,7 +32,7 @@ Three facts must stay independent: **vendor release exists**, **this exact artif
 
 ### Linux Firefox cleanup: proposed, not shipped
 
-The [Linux x64 preview](firefox-linux-x64-preview.md) in chvm 1.12.0 can install and locate three exact Mozilla ESR builds: `140.0esr`, `153.8.0esr`, and `153.9.0esr`. Use a fresh test home and end the browser and driver before disposing of that home. Neither unqualified `uninstall` (Chromium only) nor a provider flag removes managed Firefox today. Do not add managed `open` just to provide cleanup: the verified WebDriver fixture's isolated network and profile are not guarantees of an ordinary CLI launch.
+The [Linux x64 preview](firefox-linux-x64-preview.md) in chvm 1.12.0 can install and locate three exact Mozilla ESR builds: `140.0esr`, `153.8.0esr`, and `153.9.0esr`. Use a fresh test home and end the browser and driver before disposing of that home. Neither unqualified `uninstall` (Chromium only) nor a provider flag removes managed Firefox today. The separately verified launch for `153.9.0esr` does not provide cleanup or change the uninstall contract.
 
 - **Scope.** If repeated tests in a persistent home make disposable homes impractical, consider uninstalling one exact pinned version on non-root Linux x64. No aliases, `--force`, process killing, system Firefox, or profile cleanup. Keep the Chromium command and registry unchanged.
 - **Ownership.** Derive the one version directory from the provider's pinned descriptor, never a receipt-supplied path. Validate the current owner, real directories, exact receipt and expected inventory under the same provider lock used by installation. Reject links, shared paths, unexpected entries or nested mounts, including bind mounts. The receipt identifies the install; it does not authenticate its current contents.
