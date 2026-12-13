@@ -1,0 +1,37 @@
+name: Windows M70 private installed native transport
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/research-windows-m70-private-transport.yml'
+      - 'scripts/research/windows-m70-private-transport/**'
+permissions:
+  contents: read
+jobs:
+  private-transport:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/windows-m70-private-transport'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          ref: 5e829371a43e3c908bdaa340c377444542d6a529
+          path: reviewed-m70
+          persist-credentials: false
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          ref: 7c67babf7c484bbb996682757a8bb9b6c3951b20
+          path: reviewed-native-admission
+          persist-credentials: false
+      - uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061
+        with:
+          version: '10.14.0'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - name: Exercise held validation from the installed private CLI
+        shell: pwsh
+        run: ./scripts/research/windows-m70-private-transport/run.ps1 -Reviewed ./reviewed-m70 -NativeReview ./reviewed-native-admission
