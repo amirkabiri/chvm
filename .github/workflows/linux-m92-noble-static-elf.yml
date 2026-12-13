@@ -1,0 +1,22 @@
+name: Static Linux M92 executable eligibility on Noble
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/linux-m92-noble-static-elf.yml'
+      - 'scripts/research/linux-m92-static/m92-elf-audit.py'
+
+permissions:
+  contents: read
+
+jobs:
+  noble-m92-static:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Compare the exact M92 ELF metadata with stock package metadata (do not execute it)
+        run: python3 scripts/research/linux-m92-static/m92-elf-audit.py
