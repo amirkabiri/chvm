@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { exerciseFeedbackConsent } from './feedback-consent.mjs';
 
 const [scratch, pinnedRoot, nativeExe, checkout] = process.argv.slice(2);
 const npmCli=process.env.CHVM_PROOF_NPM_CLI;
@@ -21,6 +22,7 @@ const req=createRequire(import.meta.url);
 const root=process.cwd();
 const pinned=path.join(pinnedRoot,'scripts','research','windows-diagnostics-private-package');
 const src=path.join(root,'src','cli.ts');
+const feedbackSrc=path.join(root,'src','commands','feedback.ts');
 const prodBin=path.join(root,'dist','cli.cjs');
 const home=path.join(homedir(),'.chvm');
 const store=path.join(local,'chvm-diag-pack-proof-v1');
@@ -46,7 +48,9 @@ assert.equal(git(['rev-parse','HEAD']),checkout);
 assert.equal(git(['hash-object','src/cli.ts']),'28c7f0d700a6b8fef8cfb771bfe6a2a00147bf54');
 assert.equal(fs.existsSync(home),false,'never reuse a stock home that already has data');
 assert.equal(fs.existsSync(store),false,'never touch a preexisting private proof store');
+assert.equal(git(['hash-object','src/commands/feedback.ts']),'9c113b47ae49dfe32ddf2823857f57e9ae37af3a');
 const originalBytes=fs.readFileSync(src);
+const originalFeedback=fs.readFileSync(feedbackSrc);
 const srcOriginal=originalBytes.toString('utf8').replaceAll('\r\n','\n');
 const ordinaryBundle=fs.readFileSync(prodBin);
 const version=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version;
@@ -109,6 +113,29 @@ assert.equal(srcOriginal.split(anchor).length,2);
 assert.equal(srcOriginal.split(reportExit).length,2);
 const instrumented=srcOriginal.replace(anchor,boundary).replace(reportExit,
   '  if (report) await report;\n  privateJoinUpdateProof(false);\n  // Preserve update\'s explicit failure exit and existing exit-time cleanup.');
+const feedbackAnchor='recent: () => readRecentCommandDiagnostics(getChvmHome()),';
+const feedbackSource=originalFeedback.toString('utf8').replaceAll('\r\n','\n');
+assert.equal(feedbackSource.split(feedbackAnchor).length,2);
+// Exactly the fixture's "update" row protocol. Production has no Windows
+// reader. Reject the entire fixture batch for any malformed or unknown row.
+const feedbackRead=[
+'            recent: () => {',
+'              if (process.env.CHVM_PRIVATE_UPDATE_NATIVE_MODE !== "joined" || process.platform !== "win32" || process.arch !== "x64") return [];',
+'              const bridge = require(require("node:path").join(__dirname, "history-bridge.cjs"));',
+'              const result = bridge.invoke(Buffer.from([67,72,1,1,0,0,0,0,0,0]));',
+'              if (!result.available || result.reply[3] !== 0) return [];',
+'              const rows: CommandDiagnostic[] = [];',
+'              for (let i = 0; i < result.reply[4]; i++) {',
+'                const start = 5 + i*5;',
+'                const bucket = result.reply.readUInt16LE(start+2);',
+'                const outcome = result.reply[start+1];',
+'                if (result.reply[start] !== 1 || bucket > 3000 || outcome > 1 || result.reply[start+4] !== outcome) return [];',
+'                rows.unshift({ v: 1, command: "update", outcome: outcome === 0 ? "ok" : "command-failed", elapsedMs: 100*bucket });',
+'              }',
+'              return rows;',
+'            },',
+].join('\n');
+const privateFeedback=feedbackSource.replace(feedbackAnchor, () => feedbackRead.trimStart());
 const tp=path.join(root,'node_modules','tsup','package.json');
 const tsupPkg=JSON.parse(fs.readFileSync(tp,'utf8'));
 const privateRoot=path.join(scratch,'private candidate with spaces');
@@ -116,6 +143,7 @@ const privateDist=path.join(privateRoot,'dist');
 fs.mkdirSync(privateDist,{recursive:true});
 try {
   fs.writeFileSync(src,instrumented);
+  fs.writeFileSync(feedbackSrc,privateFeedback);
   execFileSync(process.execPath,[path.resolve(path.dirname(tp),tsupPkg.bin.tsup)],{
     cwd:root,encoding:'utf8',timeout:90000,windowsHide:true,
   });
@@ -125,6 +153,8 @@ try {
   fs.writeFileSync(path.join(privateDist,'cli.cjs'),candidate);
 } finally {
   fs.writeFileSync(src,originalBytes);
+  fs.writeFileSync(feedbackSrc,originalFeedback);
+  assert.deepEqual(fs.readFileSync(feedbackSrc),originalFeedback);
   assert.deepEqual(fs.readFileSync(src),originalBytes);
   fs.writeFileSync(prodBin,ordinaryBundle);
 }
@@ -352,6 +382,12 @@ try {
   const bad=negative.events[3].args;
   assert.deepEqual([bad[0],bad[1],bad[4]],[1,1,1]);
   installedRows([good,bad]);
+  const historyBytes = ['slot-a', 'slot-b'].map(file => fs.readFileSync(path.join(store,file)));
+  exerciseFeedbackConsent({ scratch, home, installed, ordinary, exactExe, envelope, bad, good, forbidden: fixtureContent });
+  installedRows([good,bad]);
+  for (const [index,file] of ['slot-a', 'slot-b'].entries()) {
+    assert.deepEqual(fs.readFileSync(path.join(store,file)), historyBytes[index], 'feedback never writes history');
+  }
   console.log('Packaged actual update: refresh returned 0, HTTP failure reported to offline mock then exited 1; joined helper reaped before each exit. Exact two normalized rows; ordinary output/route and omission, host, custom-home and changed-image refusals preserved.');
   console.log('Single fixture command samples ms, not a latency claim: refresh ordinary/joined '+
     referenceOK.timing.toFixed(2)+'/'+positive.timing.toFixed(2)+
