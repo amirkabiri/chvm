@@ -3,6 +3,7 @@
  */
 
 import { createWriteStream, existsSync, statSync } from 'fs';
+import { createHash } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createCrc32c } from './crc32c.js';
@@ -100,9 +101,15 @@ export async function downloadSnapshotArchive(
   outputPath: string,
   onProgress?: (progress: DownloadProgress) => void
 ): Promise<void> {
+  // Take the expected values before any asynchronous transport work.
+  const selected = { ...archive };
+  // Strong digests come from reviewed local pins, not mutable listings.
+  if (selected.sha256 !== undefined && !hasConsistentStrongPin(selected)) {
+    throw new Error('Invalid generation-pinned Chromium snapshot archive SHA-256.');
+  }
   const signal = AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MINUTES * 60_000);
   try {
-    await transferWithProgress(archive.mediaLink, outputPath, onProgress, archive, signal);
+    await transferWithProgress(selected.mediaLink, outputPath, onProgress, selected, signal);
     signal.throwIfAborted();
   } catch (error) {
     if (signal.aborted) {
@@ -111,6 +118,19 @@ export async function downloadSnapshotArchive(
       );
     }
     throw error;
+  }
+}
+
+function hasConsistentStrongPin(archive: SnapshotArchive): boolean {
+  if (typeof archive.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(archive.sha256) ||
+    typeof archive.generation !== 'string' || !/^[1-9][0-9]{9,19}$/.test(archive.generation)) {
+    return false;
+  }
+  try {
+    const values = new URL(archive.mediaLink).searchParams.getAll('generation');
+    return values.length === 1 && values[0] === archive.generation;
+  } catch {
+    return false;
   }
 }
 
@@ -162,6 +182,8 @@ async function transferWithProgress(
 
   const totalSize = archive?.size ?? parseInt(response.headers.get('content-length') || '0', 10);
   const checksum = archive?.crc32c === undefined ? undefined : createCrc32c();
+  const expectedSha256 = archive?.sha256;
+  const digest = expectedSha256 === undefined ? undefined : createHash('sha256');
   let downloadedSize = 0;
   const progressStream = new Transform({
     transform(chunk: Uint8Array, _encoding, callback) {
@@ -173,6 +195,7 @@ async function transferWithProgress(
       downloadedSize += chunk.byteLength;
       try {
         checksum?.update(chunk);
+        digest?.update(chunk);
         if (onProgress && totalSize > 0) {
           onProgress({
             downloaded: downloadedSize,
@@ -191,6 +214,8 @@ async function transferWithProgress(
         callback(new Error('Chromium snapshot archive length did not match metadata.'));
       } else if (checksum && checksum.digestBase64() !== archive?.crc32c) {
         callback(new Error('Chromium snapshot archive CRC32C did not match metadata.'));
+      } else if (digest && digest.digest('hex') !== expectedSha256) {
+        callback(new Error('Chromium snapshot archive SHA-256 did not match the pin.'));
       } else {
         callback();
       }

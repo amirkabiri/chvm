@@ -1,4 +1,4 @@
-import { pinMacSnapshotArchive } from '../../src/lib/snapshot-archive-metadata.js';
+import { pinMacSnapshotArchive, windowsChromium70Archive } from '../../src/lib/snapshot-archive-metadata.js';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -34,6 +34,10 @@ const checkText = '123456789';
 // Standard CRC32C check vector: 0xe3069283, encoded as four big-endian bytes.
 const checkCrc32c = '4waSgw==';
 const snapshot = { name: macObject, mediaLink: macMediaLink, size: checkText.length, crc32c: checkCrc32c };
+const reviewedGeneration = '1535669834391189';
+const reviewedMediaLink = mediaLinkFor(
+  macObject, 'https://storage.googleapis.com/download', 'alt=media&generation=' + reviewedGeneration
+);
 
 function mediaLinkFor(
   name: string,
@@ -96,6 +100,34 @@ describe('selected Chromium archive metadata', () => {
         { name: 'chrome-mac.zip' },
       ],
     }, 'Mac_Arm', revision)).toThrow('No exact Chromium snapshot archive');
+  });
+
+  it('keeps the reviewed Windows M70 object outside the ordinary selector', () => {
+    const pin = windowsChromium70Archive();
+    expect(Object.isFrozen(pin)).toBe(true);
+    expect(pin).toEqual({
+      name: 'Win_x64/587811/chrome-win32.zip',
+      mediaLink: 'https://storage.googleapis.com/download/storage/v1/b/chromium-browser-snapshots/o/Win_x64%2F587811%2Fchrome-win32.zip?alt=media&generation=1535669834391189',
+      generation: '1535669834391189',
+      size: 136728839,
+      crc32c: 'sv3WIw==',
+      sha256: 'fe5c6fc33db8d69c3270a22d6569fe5e9f2afb24cb0b7a0a451793c521ab6eef',
+    });
+    expect(() => decodeSnapshotArchive({ items: [{ ...pin, size: String(pin.size) }] }, 'Win_x64', '587811'))
+      .toThrow('No exact Chromium snapshot archive');
+  });
+
+  it('never treats remote listing or custom metadata SHA-256 fields as review pins', () => {
+    const remote = {
+      name: winObject,
+      mediaLink: mediaLinkFor(winObject, 'https://storage.googleapis.com', 'alt=media'),
+      size: '9',
+      sha256: '0'.repeat(64),
+      metadata: { sha256: '1'.repeat(64) },
+    };
+    expect(decodeSnapshotArchive({ items: [remote] }, 'Win_x64', revision)).toEqual({
+      name: remote.name, mediaLink: remote.mediaLink, size: 9,
+    });
   });
 
   it('does not choose between duplicate exact rows', () => {
@@ -188,6 +220,66 @@ describe(`downloader with guarded fetch and local fixtures (${host})`, () => {
     jest.useRealTimers();
     jest.restoreAllMocks();
     await rm(home, { recursive: true, force: true });
+  });
+
+  it.each([true, false])('checks the pinned SHA-256 in the complete stream (%s)', async (correct) => {
+    const generation = reviewedGeneration;
+    const sha256 = correct
+      ? '15e2b0d3c33891ebb0f1ef609ec419420c20e320ce94c65fbc8c3312448eb225'
+      : '0'.repeat(64);
+    fetchMock.mockImplementation(async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(checkText.slice(0, 3)));
+        controller.enqueue(new TextEncoder().encode(checkText.slice(3)));
+        controller.close();
+      },
+    }), {
+      headers: { 'x-goog-generation': generation, 'content-length': String(checkText.length) },
+    }));
+    const result = downloadSnapshotArchive({ ...snapshot, mediaLink: reviewedMediaLink, generation, sha256 }, outputPath);
+    if (correct) {
+      await expect(result).resolves.toBeUndefined();
+      expect(await readFile(outputPath, 'utf8')).toBe(checkText);
+    } else {
+      // The content length, generation, and CRC32C all agree; only SHA-256 disagrees.
+      await expect(result).rejects.toThrow('SHA-256 did not match the pin');
+    }
+  });
+
+  it.each([
+    { generation: '1535669834391189', sha256: '' },
+    { generation: '1535669834391189', sha256: 'a'.repeat(63) },
+    { generation: '1535669834391189', sha256: 'A'.repeat(64) },
+    { generation: '01', sha256: 'a'.repeat(64) },
+    { generation: undefined, sha256: 'a'.repeat(64) },
+  ])('rejects a malformed strong pin before network or staging (%j)', async (pin) => {
+    await expect(downloadSnapshotArchive({ ...snapshot, mediaLink: reviewedMediaLink, ...pin }, outputPath))
+      .rejects.toThrow('Invalid generation-pinned Chromium snapshot archive SHA-256.');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(existsSync(outputPath)).toBe(false);
+  });
+
+  it.each([
+    ['wrong', 'alt=media&generation=1535669834391190'],
+    ['missing', 'alt=media'],
+    ['duplicate', 'alt=media&generation=' + reviewedGeneration + '&generation=' + reviewedGeneration],
+  ])('rejects a %s media URL generation for a strong pin before fetch', async (_label, query) => {
+    const mediaLink = mediaLinkFor(macObject, 'https://storage.googleapis.com/download', query);
+    await expect(downloadSnapshotArchive({
+      ...snapshot, mediaLink, generation: reviewedGeneration, sha256: 'a'.repeat(64),
+    }, outputPath)).rejects.toThrow('Invalid generation-pinned Chromium snapshot archive SHA-256.');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(existsSync(outputPath)).toBe(false);
+  });
+
+  it('keeps the admitted digest if the original input changes during transport', async () => {
+    const pin = { ...snapshot, mediaLink: reviewedMediaLink, generation: reviewedGeneration, sha256: '0'.repeat(64) };
+    fetchMock.mockImplementation(async () => {
+      pin.sha256 = '15e2b0d3c33891ebb0f1ef609ec419420c20e320ce94c65fbc8c3312448eb225';
+      return new Response(checkText, { headers: { 'x-goog-generation': pin.generation } });
+    });
+    await expect(downloadSnapshotArchive(pin, outputPath))
+      .rejects.toThrow('SHA-256 did not match the pin');
   });
 
   function runChildFixture(fixture: string): void {
