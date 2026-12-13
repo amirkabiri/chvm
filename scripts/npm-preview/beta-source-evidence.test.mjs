@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { previewPolicyFiles } from './beta-source-policy.mjs';
-import { verifyPreviewSourceRun } from './beta-source-evidence.mjs';
+import { verifyPreviewCandidateEvidence, verifyPreviewSourceRun } from './beta-source-evidence.mjs';
 
 const expected = {
   runId: '49028670214', repoId: '1066720789', pr: '369',
@@ -140,4 +140,87 @@ test('rejects unrelated changes, including unrelated directory entries', async (
   const d = fixture();
   d.replies.get(treePath(parentTree)).tree.find(row => row.path === markerPath).sha = d.markerSha;
   await assert.rejects(verifyPreviewSourceRun(expected, d.read), /must change the marker/);
+});
+
+const verifiedArtifact = { artifactId: '16639478091', artifactDigest: 'sha256:' + '1'.repeat(64) };
+const jobsPath = runPath + '/jobs?per_page=100';
+const artifactsPath = runPath + '/artifacts?per_page=100';
+const pullPath = 'pulls/' + expected.pr;
+
+function candidateFixture() {
+  const f = fixture();
+  const jobs = [
+    'Verify the reviewed exact PR head', 'Build the reviewed PR in an unprivileged job',
+    'Seal the same-run package in a trusted read-only job', 'Consume exact package on macos-latest',
+    'Consume exact package on ubuntu-24.04', 'Consume exact package on windows-2025',
+    'Verify the npm staging handoff without npm credentials', 'Protected npm staging',
+  ].map((name, n) => ({
+    id: n + 10, name, run_attempt: 1, run_id: Number(expected.runId), status: 'completed',
+    head_sha: expected.sourceCommit, conclusion: n === 7 ? 'skipped' : 'success',
+  }));
+  const artifact = {
+    id: Number(verifiedArtifact.artifactId), name: 'verified-downloadable-pr-preview',
+    expired: false, digest: verifiedArtifact.artifactDigest, workflow_run: {
+      id: Number(expected.runId), repository_id: Number(expected.repoId),
+      head_repository_id: Number(expected.repoId), head_branch: 'main', head_sha: expected.sourceCommit,
+    },
+  };
+  const repo = { id: Number(expected.repoId), full_name: 'amirkabiri/chvm' };
+  f.replies.set(jobsPath, { total_count: jobs.length, jobs });
+  f.replies.set(artifactsPath, { total_count: 1, artifacts: [artifact] });
+  f.replies.set(pullPath, {
+    number: Number(expected.pr), state: 'open', draft: false,
+    head: { repo, sha: expected.prHead }, base: { repo: { ...repo }, ref: 'main' },
+  });
+  return f;
+}
+
+test('binds exact artifact metadata to its run and rechecks the live PR last', async () => {
+  const f = candidateFixture();
+  const calls = [];
+  const value = await verifyPreviewCandidateEvidence({ ...expected, ...verifiedArtifact }, async path => {
+    calls.push(path);
+    return f.read(path);
+  });
+  assert.equal(value.artifactId, verifiedArtifact.artifactId);
+  assert.equal(value.artifactDigest, verifiedArtifact.artifactDigest);
+  assert.equal(value.sourceCommit, expected.sourceCommit);
+  assert.equal(calls.at(-1), pullPath);
+  assert.equal(calls.filter(path => path === runPath).length, 2);
+});
+
+for (const [label, alter, reason] of [
+  ['partial job list', f => { f.replies.get(jobsPath).total_count += 1; }, /Incomplete jobs collection/],
+  ['failed consumer', f => { f.replies.get(jobsPath).jobs[3].conclusion = 'failure'; }, /Unexpected source job result/],
+  ['job from different attempt', f => { f.replies.get(jobsPath).jobs[3].run_attempt = 2; }, /different run attempt/],
+  ['duplicate consumer', f => {
+    const reply = f.replies.get(jobsPath);
+    reply.jobs.push({ ...reply.jobs[3], id: 99 });
+    reply.total_count += 1;
+  }, /Missing unique source job/],
+  ['staging not skipped', f => { f.replies.get(jobsPath).jobs.at(-1).conclusion = 'success'; }, /Unexpected source job result/],
+  ['unverified input', f => { f.replies.get(artifactsPath).artifacts[0].name = 'unverified-pr-preview-input'; }, /one verified downloadable/],
+  ['artifact digest changed', f => { f.replies.get(artifactsPath).artifacts[0].digest = 'sha256:' + '2'.repeat(64); }, /digest changed/],
+  ['artifact expired', f => { f.replies.get(artifactsPath).artifacts[0].expired = true; }, /has expired/],
+  ['artifact from a different run', f => { f.replies.get(artifactsPath).artifacts[0].workflow_run.id = 2; }, /belongs to a different run/],
+  ['moved PR head', f => { f.replies.get(pullPath).head.sha = '9'.repeat(40); }, /Reviewed PR head changed/],
+  ['draft PR', f => { f.replies.get(pullPath).draft = true; }, /Expected values to be strictly equal/],
+]) {
+  test('rejects ' + label, async () => {
+    const f = candidateFixture();
+    alter(f);
+    await assert.rejects(verifyPreviewCandidateEvidence({ ...expected, ...verifiedArtifact }, f.read), reason);
+  });
+}
+
+test('rejects a rerun that begins while evidence is read', async () => {
+  const f = candidateFixture();
+  let loads = 0;
+  const read = async path => {
+    const reply = await f.read(path);
+    if (path === runPath && ++loads === 2) reply.run_attempt += 1;
+    return reply;
+  };
+  await assert.rejects(verifyPreviewCandidateEvidence({ ...expected, ...verifiedArtifact }, read),
+    /rerun during verification/);
 });
