@@ -237,6 +237,7 @@ try {
     PATH: process.env.PATH,
     HOME: fixture,
     LANG: 'C.UTF-8',
+    TERM: 'xterm-256color',
     NO_COLOR: '1',
     ALL_PROXY: proxyUrl,
     CHVM_HOME: home,
@@ -314,6 +315,14 @@ try {
   assert.equal(later.status, 0);
   assert.equal(later.stdout, initial.stdout);
   assert.equal(later.stderr.trim(), banner);
+  const colored = await terminal([], home, { NO_COLOR: '' });
+  assert.equal(colored.status, 0);
+  assert.equal(colored.stdout, initial.stdout);
+  assert.equal(colored.stderr.trim(), `\x1b[33m${banner}\x1b[39m`);
+  const forcedPlain = await terminal([], home, { NO_COLOR: '', FORCE_COLOR: '0' });
+  assert.equal(forcedPlain.status, 0);
+  assert.equal(forcedPlain.stdout, initial.stdout);
+  assert.equal(forcedPlain.stderr.trim(), banner);
   const cachePath = join(home, '.release-notice', 'state.json');
   const legacy = { ...(await state(home)), shown: next };
   const legacyBytes = JSON.stringify(legacy);

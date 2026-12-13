@@ -114,16 +114,19 @@ export async function downloadSnapshotArchive(
   }
 }
 
-function snapshotResponseError(response: Response, size: number): Error | undefined {
+function snapshotResponseError(response: Response, archive: SnapshotArchive): Error | undefined {
   if (response.status !== 200 || response.headers.has('content-range')) {
     return new Error('Chromium snapshot archive response must be HTTP 200 without Content-Range.');
+  }
+  if (archive.generation !== undefined && response.headers.get('x-goog-generation') !== archive.generation) {
+    return new Error('Chromium snapshot archive generation did not match the pin.');
   }
   const encoding = response.headers.get('content-encoding');
   if (encoding !== null && !isIdentityEncoding(encoding)) {
     return new Error('Chromium snapshot archive response must use identity content encoding.');
   }
   const length = response.headers.get('content-length');
-  if (length !== null && positiveDecimalSize(length) !== size) {
+  if (length !== null && positiveDecimalSize(length) !== archive.size) {
     return new Error('Chromium snapshot archive Content-Length did not match metadata.');
   }
   return;
@@ -137,10 +140,13 @@ async function transferWithProgress(
   signal?: AbortSignal
 ): Promise<void> {
   const response = archive
-    ? await fetchHttp(url, { headers: { 'accept-encoding': 'identity' }, signal })
+    ? await fetchHttp(url, {
+        headers: { 'accept-encoding': 'identity' }, signal,
+        rejectRedirects: archive.generation !== undefined,
+      })
     : await fetchHttp(url);
   if (archive) {
-    const responseError = snapshotResponseError(response, archive.size);
+    const responseError = snapshotResponseError(response, archive);
     if (responseError) {
       await response.body?.cancel().catch(() => {});
       throw responseError;

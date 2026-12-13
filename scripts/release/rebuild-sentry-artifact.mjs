@@ -38,8 +38,14 @@ try {
     cpSync(join(root, file), join(work, file), { errorOnExist: true });
   }
   mkdirSync(join(work, 'scripts', 'release'), { recursive: true });
-  const seed = join('scripts', 'release', 'seed-sentry-debug-id.mjs');
-  cpSync(join(root, seed), join(work, seed), { errorOnExist: true });
+  const buildInputs = [
+    join('scripts', 'release', 'seed-sentry-debug-id.mjs'),
+    // tsup embeds the exact reviewed stager source. Do not copy other scripts.
+    join('scripts', 'stage-mac-arm-historical-archive.py'),
+  ];
+  for (const file of buildInputs) {
+    cpSync(join(root, file), join(work, file), { errorOnExist: true });
+  }
   writeFileSync(join(work, 'package.json'), packageBytes, { flag: 'wx' });
   symlinkSync(join(root, 'node_modules'), join(work, 'node_modules'), 'dir');
   const home = join(work, '.home');

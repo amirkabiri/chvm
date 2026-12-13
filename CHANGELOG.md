@@ -1,3 +1,32 @@
+## [1.19.1](https://github.com/amirkabiri/chvm/compare/v1.19.0...v1.19.1) (2026-12-13)
+
+### 🐛 Bug Fixes
+
+* use a keyboard checklist for Early Access ([#398](https://github.com/amirkabiri/chvm/issues/398)) ([0b861ae](https://github.com/amirkabiri/chvm/commit/0b861ae3c3a2a7a023906b087f709b3e753cef95)), closes [#397](https://github.com/amirkabiri/chvm/issues/397)
+
+## [1.19.0](https://github.com/amirkabiri/chvm/compare/v1.18.1...v1.19.0) (2026-12-12)
+
+### ✨ Features
+
+* add a persistent Early Access Program menu ([#393](https://github.com/amirkabiri/chvm/issues/393)) ([a99673b](https://github.com/amirkabiri/chvm/commit/a99673b2d53c709097010939eb631ec0a25b9a6e))
+
+## [1.18.1](https://github.com/amirkabiri/chvm/compare/v1.18.0...v1.18.1) (2026-12-12)
+
+### 🐛 Bug Fixes
+
+* highlight the update notice and simplify top-level help ([#386](https://github.com/amirkabiri/chvm/issues/386)) ([39e2ad3](https://github.com/amirkabiri/chvm/commit/39e2ad36eafbf18c37257ed0db3dedbe84811eed)), closes [#385](https://github.com/amirkabiri/chvm/issues/385)
+
+## [1.18.0](https://github.com/amirkabiri/chvm/compare/v1.17.0...v1.18.0) (2026-12-12)
+
+### ✨ Features
+
+* integrate Apple Silicon historical Chromium as a compatibility preview ([#379](https://github.com/amirkabiri/chvm/issues/379)) ([9772cbd](https://github.com/amirkabiri/chvm/commit/9772cbd7ba7b38fbaf7b761a6f929cc4188d273e)), closes [#142](https://github.com/amirkabiri/chvm/issues/142) [#353](https://github.com/amirkabiri/chvm/issues/353)
+
+### ✅ Tests
+
+* check the reviewed Mac beta instead of expecting an empty catalog ([25af5f0](https://github.com/amirkabiri/chvm/commit/25af5f0660cd1a1b88e716a1c896a504644c9293))
+* verify universal Stable-first output in the sealed beta ([#370](https://github.com/amirkabiri/chvm/issues/370)) ([c9398b2](https://github.com/amirkabiri/chvm/commit/c9398b2c768d992611621f7e415a58fbe9b877a1))
+
 ## [1.17.0](https://github.com/amirkabiri/chvm/compare/v1.16.4...v1.17.0) (2026-12-12)
 
 ### ✨ Features

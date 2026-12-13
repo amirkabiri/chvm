@@ -1,3 +1,4 @@
+import { pinMacSnapshotArchive } from '../../src/lib/snapshot-archive-metadata.js';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -280,6 +281,41 @@ describe(`downloader with guarded fetch and local fixtures (${host})`, () => {
         { downloaded: 3, total: 9, percentage: 33 },
         { downloaded: 9, total: 9, percentage: 100 },
       ]);
+    }
+  );
+
+  it('constructs a fixed native Mac snapshot URL from the exact generation pin', () => {
+    const pin = { prefix: 'Mac_Arm' as const, revision: '1552476', generation: '1764642133009466',
+      size: 154101580, crc32c: '3pftvw==' };
+    const result = pinMacSnapshotArchive(pin);
+    const url = new URL(result.mediaLink);
+    expect(result.name).toBe('Mac_Arm/1552476/chrome-mac.zip');
+    expect(url.origin).toBe('https://storage.googleapis.com');
+    expect(url.searchParams.get('generation')).toBe(pin.generation);
+    expect(url.pathname.endsWith('/Mac_Arm%2F1552476%2Fchrome-mac.zip')).toBe(true);
+    expect(() => pinMacSnapshotArchive({ ...pin, revision: '../1552476' })).toThrow('Invalid generation-pinned');
+    expect(() => pinMacSnapshotArchive({ ...pin, crc32c: 'AAAA' })).toThrow('Invalid generation-pinned');
+  });
+
+  it('accepts a generation-pinned archive only when the same receipt is returned', async () => {
+    const generation = '1764642133009466';
+    fetchMock.mockResolvedValueOnce(new Response(checkText, { headers: { 'x-goog-generation': generation } }));
+    await expect(downloadSnapshotArchive({ ...snapshot, generation }, outputPath)).resolves.toBeUndefined();
+    expect(await readFile(outputPath, 'utf8')).toBe(checkText);
+  });
+
+  it.each([undefined, '1764642133009467'])(
+    'rejects an absent or wrong generation before opening the destination (%s)',
+    async value => {
+      const generation = '1764642133009466';
+      const cancel = jest.fn<() => void>();
+      const body = new ReadableStream<Uint8Array>({ cancel });
+      const headers = value === undefined ? undefined : { 'x-goog-generation': value };
+      fetchMock.mockResolvedValueOnce(new Response(body, { headers }));
+      await writeFile(outputPath, marker);
+      await expect(downloadSnapshotArchive({ ...snapshot, generation }, outputPath)).rejects.toThrow('generation did not match');
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(await readFile(outputPath)).toEqual(marker);
     }
   );
 

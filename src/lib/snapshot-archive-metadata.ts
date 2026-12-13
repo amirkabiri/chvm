@@ -9,6 +9,31 @@ export interface SnapshotArchive {
   mediaLink: string;
   size: number;
   crc32c?: string;
+  generation?: string;
+}
+
+export function pinMacSnapshotArchive(pin: {
+  prefix: 'Mac' | 'Mac_Arm';
+  revision: string;
+  generation: string;
+  size: number;
+  crc32c: string;
+}): Readonly<SnapshotArchive> {
+  const crc = typeof pin.crc32c === 'string' ? Buffer.from(pin.crc32c, 'base64') : null;
+  if ((pin.prefix !== 'Mac' && pin.prefix !== 'Mac_Arm') ||
+    typeof pin.revision !== 'string' || !/^[1-9][0-9]{4,8}$/.test(pin.revision) ||
+    typeof pin.generation !== 'string' || !/^[1-9][0-9]{9,19}$/.test(pin.generation) ||
+    !Number.isSafeInteger(pin.size) || pin.size < 65_536 || pin.size > 1024 ** 3 ||
+    crc?.length !== 4 || crc.toString('base64') !== pin.crc32c) {
+    throw new Error('Invalid generation-pinned Mac Chromium archive.');
+  }
+  const name = `${pin.prefix}/${pin.revision}/chrome-mac.zip`;
+  const url = new URL('https://storage.googleapis.com/download/storage/v1/b/chromium-browser-snapshots/o/' +
+    encodeURIComponent(name));
+  url.searchParams.set('alt', 'media');
+  url.searchParams.set('generation', pin.generation);
+  return Object.freeze({ name, mediaLink: url.href, size: pin.size,
+    crc32c: pin.crc32c, generation: pin.generation });
 }
 
 const mediaOrigins = new Set([
