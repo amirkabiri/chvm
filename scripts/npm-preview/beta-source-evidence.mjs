@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { comparePreviewPolicy, loadPreviewPolicy } from './beta-source-policy.mjs';
 import { verifyActiveHead } from './beta-request.mjs';
+import { verifyReview } from './preview.mjs';
 
 const repository = 'amirkabiri/chvm';
 const workflow = '.github/workflows/npm-pr-preview.yml';
@@ -188,4 +189,62 @@ export async function verifyPreviewCandidateEvidence(expected, get) {
   assert.equal(currentRun.conclusion, 'success', 'Source run is no longer successful');
   verifyActiveHead({ pr: expected.pr, head: expected.prHead, repoId: expected.repoId }, pull);
   return Object.freeze({ ...source, artifactId: expected.artifactId, artifactDigest: expected.artifactDigest });
+}
+
+
+const githubLogin = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+
+function ownerRunIdentity(run, expected) {
+  assert.equal(integerId(run?.id), expected.runId, 'Source run identity changed');
+  assert.equal(run.path, workflow, 'Source workflow changed during owner check');
+  assert.equal(run.event, 'push', 'Owner check requires a push run');
+  assert.equal(run.head_branch, 'main', 'Owner check requires main');
+  assert.equal(run.head_sha, expected.sourceCommit, 'Source run commit changed during owner check');
+  assert.equal(run.run_attempt, 1, 'Source run was rerun during owner check');
+  assert.equal(run.status, 'completed', 'Source run incomplete during owner check');
+  assert.equal(run.conclusion, 'success', 'Source run unsuccessful during owner check');
+  const login = run.actor?.login;
+  assert.ok(typeof login === 'string' && githubLogin.test(login), 'No valid source actor login');
+  for (const source of [run.repository, run.head_repository]) {
+    assert.equal(integerId(source?.id), expected.repoId, 'Repository identity changed during owner check');
+    assert.equal(source?.full_name, repository, 'Repository name changed during owner check');
+  }
+  for (const identity of [run.repository?.owner, run.head_repository?.owner, run.actor, run.triggering_actor]) {
+    assert.equal(integerId(identity?.id), expected.ownerId, 'Source actor or owner ID is not the reviewed owner');
+    assert.equal(identity.type, 'User', 'Reviewed owner must be a GitHub user');
+    assert.equal(identity.login?.toLowerCase(), login.toLowerCase(), 'Source actor or owner login disagrees');
+  }
+  return login.toLowerCase();
+}
+
+// Additional read-only evidence for the narrower owner-authored source lane.
+// The independently selected numeric owner ID and exact-head acknowledgment
+// are trusted caller inputs, never derived from the marker or the run.
+// A positive result is not a publication request, authenticated adapter,
+// artifact-byte verification, or an atomic permission snapshot.
+export async function verifyPreviewOwnerEvidence(expected, get) {
+  assert.ok(typeof expected?.ownerId === 'string' && decimal.test(expected.ownerId),
+    'Expected an independently reviewed numeric owner ID');
+  assert.ok(typeof expected.selfReviewedHead === 'string' && oid.test(expected.selfReviewedHead) &&
+    expected.selfReviewedHead === expected.prHead, 'Expected an explicit acknowledgment of the exact PR head');
+  const candidate = await verifyPreviewCandidateEvidence(expected, get);
+  const runPath = 'actions/runs/' + candidate.runId;
+  const actor = ownerRunIdentity(await get(runPath), expected);
+  const permission = await get('collaborators/' + actor + '/permission');
+  assert.equal(permission?.permission, 'admin', 'Source actor is not a current repository administrator');
+  assert.equal(integerId(permission.user?.id), expected.ownerId, 'Administrator evidence is for a different GitHub user');
+  assert.equal(permission.user?.type, 'User', 'Administrator evidence must identify a GitHub user');
+  assert.equal(permission.user?.login?.toLowerCase(), actor, 'Administrator evidence belongs to a different login');
+  const reviews = await get('pulls/' + expected.pr + '/reviews?per_page=100');
+  assert.ok(Array.isArray(reviews) && reviews.length < 100, 'Incomplete review evidence');
+  assert.equal(ownerRunIdentity(await get(runPath), expected), actor, 'Source actor changed during owner check');
+  const pull = await get('pulls/' + expected.pr);
+  verifyActiveHead({ pr: expected.pr, head: expected.prHead, repoId: expected.repoId }, pull);
+  assert.equal(integerId(pull.user?.id), expected.ownerId, 'Owner source lane requires a PR authored by that owner');
+  assert.equal(pull.user?.type, 'User', 'Owner-authored PR must identify a GitHub user');
+  assert.equal(pull.user?.login?.toLowerCase(), actor, 'Owner-authored PR login disagrees');
+  const reviewKind = verifyReview({ pr: expected.pr, head: expected.prHead }, pull, reviews, {
+    actor, actorId: expected.ownerId, acknowledgment: expected.selfReviewedHead, collaborator: permission,
+  });
+  return Object.freeze({ ...candidate, ownerId: expected.ownerId, reviewKind });
 }
