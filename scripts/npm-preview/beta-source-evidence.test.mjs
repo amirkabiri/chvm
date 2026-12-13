@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { previewPolicyFiles } from './beta-source-policy.mjs';
-import { verifyPreviewCandidateEvidence, verifyPreviewSourceRun } from './beta-source-evidence.mjs';
+import { verifyPreviewCandidateEvidence, verifyPreviewOwnerEvidence, verifyPreviewSourceRun } from './beta-source-evidence.mjs';
 
 const expected = {
   runId: '49028670214', repoId: '1066720789', pr: '369',
@@ -223,4 +223,92 @@ test('rejects a rerun that begins while evidence is read', async () => {
   };
   await assert.rejects(verifyPreviewCandidateEvidence({ ...expected, ...verifiedArtifact }, read),
     /rerun during verification/);
+});
+
+
+const owner = { id: 271828, login: 'OwnerFixture', type: 'User' };
+const ownerExpected = { ...expected, ...verifiedArtifact, ownerId: String(owner.id), selfReviewedHead: expected.prHead };
+const permissionPath = 'collaborators/ownerfixture/permission';
+const reviewsPath = pullPath + '/reviews?per_page=100';
+
+function ownerFixture() {
+  const f = candidateFixture();
+  const run = f.replies.get(runPath);
+  run.repository.owner = { ...owner };
+  run.head_repository.owner = { ...owner };
+  run.actor = { ...owner };
+  run.triggering_actor = { ...owner };
+  f.replies.get(pullPath).user = { ...owner };
+  f.replies.set(permissionPath, { permission: 'admin', user: { ...owner } });
+  f.replies.set(reviewsPath, []);
+  return f;
+}
+
+test('reports only evidence for an admitted owner-prepared exact-head candidate', async () => {
+  const f = ownerFixture();
+  const calls = [];
+  const result = await verifyPreviewOwnerEvidence(ownerExpected, path => {
+    calls.push(path);
+    return f.read(path);
+  });
+  assert.deepEqual(result, {
+    ...await verifyPreviewCandidateEvidence(ownerExpected, f.read),
+    ownerId: String(owner.id), reviewKind: 'maintainer exact-head acknowledgment',
+  });
+  assert.equal(calls.filter(path => path === permissionPath).length, 1);
+  assert.equal(calls.at(-1), pullPath);
+});
+
+for (const [label, change, message] of [
+  ['a missing owner pin', { ownerId: undefined }, /reviewed numeric owner ID/],
+  ['a missing acknowledgment', { selfReviewedHead: undefined }, /explicit acknowledgment/],
+  ['a different acknowledgment', { selfReviewedHead: '0'.repeat(40) }, /explicit acknowledgment/],
+]) {
+  test('does not request evidence with ' + label, async () => {
+    let requests = 0;
+    await assert.rejects(verifyPreviewOwnerEvidence({ ...ownerExpected, ...change }, async () => {
+      requests++;
+    }), message);
+    assert.equal(requests, 0);
+  });
+}
+
+for (const [label, alter, reason] of [
+  ['a same-login actor with a different ID', f => f.replies.get(runPath).actor.id++, /not the reviewed owner/],
+  ['a different triggering actor', f => f.replies.get(runPath).triggering_actor.id++, /not the reviewed owner/],
+  ['changed repository owner', f => f.replies.get(runPath).repository.owner.id++, /not the reviewed owner/],
+  ['a bot actor', f => f.replies.get(runPath).actor.type = 'Bot', /must be a GitHub user/],
+  ['an invalid permission route login', f => f.replies.get(runPath).actor.login = '../stranger', /valid source actor login/],
+  ['permissions downgraded to write', f => f.replies.get(permissionPath).permission = 'write', /not a current repository administrator/],
+  ['permission from another account', f => f.replies.get(permissionPath).user.id++, /different GitHub user/],
+  ['permission from another login', f => f.replies.get(permissionPath).user.login = 'Other', /different login/],
+  ['a differently authored PR', f => f.replies.get(pullPath).user.id++, /authored by that owner/],
+  ['a full and possibly truncated review page', f => f.replies.set(reviewsPath, Array(100).fill({})), /Incomplete review evidence/],
+  ['an independent change request', f => f.replies.set(reviewsPath, [{
+    user: { id: 12 }, author_association: 'MEMBER', state: 'CHANGES_REQUESTED', commit_id: expected.prHead,
+  }]), /reviewer still requests changes/],
+]) {
+  test('owner gate refuses ' + label, async () => {
+    const f = ownerFixture();
+    alter(f);
+    await assert.rejects(verifyPreviewOwnerEvidence(ownerExpected, f.read), reason);
+  });
+}
+
+test('owner gate refuses a PR head moved during the permission and review reads', async () => {
+  const f = ownerFixture();
+  let readPulls = 0;
+  await assert.rejects(verifyPreviewOwnerEvidence(ownerExpected, async path => {
+    const item = await f.read(path);
+    if (path === pullPath && ++readPulls === 2) item.head.sha = '0'.repeat(40);
+    return item;
+  }), /Reviewed PR head changed/);
+});
+
+test('owner gate refuses a rerun during current permission lookup', async () => {
+  const f = ownerFixture();
+  await assert.rejects(verifyPreviewOwnerEvidence(ownerExpected, async path => {
+    if (path === permissionPath) f.replies.get(runPath).run_attempt += 1;
+    return f.read(path);
+  }), /rerun during owner check/);
 });
