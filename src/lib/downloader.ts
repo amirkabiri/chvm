@@ -104,9 +104,7 @@ export async function downloadSnapshotArchive(
   // Take the expected values before any asynchronous transport work.
   const selected = { ...archive };
   // Strong digests come from reviewed local pins, not mutable listings.
-  if (selected.sha256 !== undefined &&
-    (typeof selected.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(selected.sha256) ||
-      typeof selected.generation !== 'string' || !/^[1-9][0-9]{9,19}$/.test(selected.generation))) {
+  if (selected.sha256 !== undefined && !hasConsistentStrongPin(selected)) {
     throw new Error('Invalid generation-pinned Chromium snapshot archive SHA-256.');
   }
   const signal = AbortSignal.timeout(SNAPSHOT_TRANSFER_TIMEOUT_MINUTES * 60_000);
@@ -120,6 +118,19 @@ export async function downloadSnapshotArchive(
       );
     }
     throw error;
+  }
+}
+
+function hasConsistentStrongPin(archive: SnapshotArchive): boolean {
+  if (typeof archive.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(archive.sha256) ||
+    typeof archive.generation !== 'string' || !/^[1-9][0-9]{9,19}$/.test(archive.generation)) {
+    return false;
+  }
+  try {
+    const values = new URL(archive.mediaLink).searchParams.getAll('generation');
+    return values.length === 1 && values[0] === archive.generation;
+  } catch {
+    return false;
   }
 }
 
