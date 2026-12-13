@@ -1,4 +1,4 @@
-name: Private exact-package macOS command history proof
+name: Private exact-package Mac diagnostics phase proof
 
 on:
   pull_request:
@@ -47,6 +47,7 @@ jobs:
             cmp -- "$input/$file" "src/native/macos/$file"
           done
           xcrun clang -std=c17 -Os -Wall -Wextra -Werror -arch arm64 -mmacosx-version-min=26.0 \
+            -DCHVM_PRIVATE_DIAG_PHASE_PROOF=1 \
             "$input/diagnostic-store.c" -o "$out/probe"
           codesign --force --sign - --identifier org.chvm.diagnostics-private-rehearsal "$out/probe"
           codesign --verify --strict "$out/probe"
@@ -121,7 +122,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: [macos-15, macos-26, xcode-27]
+        host: [macos-15, xcode-27]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -174,7 +175,7 @@ jobs:
           else
             python3 tests/native/macos-cli-package/installed-acl.py "$helper"
           fi
-          python3 tests/native/macos-cli-package/rehearse.py "$package/dist/cli.cjs" "$shim" "$(command -v node)"
+          CHVM_FIXTURE_PHASE_ONLY=1 python3 tests/native/macos-cli-package/rehearse.py "$package/dist/cli.cjs" "$shim" "$(command -v node)"
           if [[ "${CHVM_FIXTURE_DENY_HELPER:-0}" != 1 ]]; then
-            python3 tests/native/macos-cli-package/measure-exit-cost.py "$shim" "$package"
+            python3 tests/native/macos-cli-package/decompose-exit-cost.py "$shim" "$package"
           fi

@@ -38,3 +38,31 @@ through staging and consumption. The offline consumers verify exact tarball
 and native signature, then exercise ordinary CLI commands, private file
 permissions, approval, omission, cancellation, timeouts and refusal controls.
 No live feedback or publish paths are part of this rehearsal.
+
+### Private exit-phase comparison
+
+An async listener cannot be a drop-in finalizer. The tracked command handlers
+install a synchronous exit callback, and install, open, update, and uninstall
+can call `process.exit(1)` directly after normal error output. Commander and
+the reporting wrapper also have explicit exit routes. Node skips
+`beforeExit` on explicit exits and does not wait for asynchronous work started
+inside an `exit` listener. Moving these routes to one async command-result
+boundary would need a separately reviewed CLI lifecycle change, including
+signal semantics, completion acknowledgment and child reaping. This fixture
+does not monkeypatch process.exit, detach a writer, or take such a dependency.
+
+The exact signed private package adds one **compile-only** parse control. It
+validates the normal bounded row on the same subprocess pipes but does not
+open or write storage. A test preload selects normal write, parse only, or
+in-process control (no subprocess). Same-byte normal consumer, all six
+permutations, equal ring metadata sampling outside the stopwatch, two real
+command classes. Parse-only minus inline estimates subprocess/pipe/scheduling
+overhead; write minus parse-only estimates the extra storage work under this
+fixture. These are paired timing distributions, not additive time budgets.
+Storage-free controls intentionally commit zero rows. The test verifies actual
+slot identity changes for normal writes, including whether a timeout committed
+or lost that particular row, without printing any path, PID or record content.
+The forced suspended deadline uses an inert sleeping child, then verifies it
+was reaped and no record changed. Functional offline approval and privacy
+checks run before this separate measurement. The regular compiler build does
+not enable the parse-only operation, and the process-local opt-in still applies.
