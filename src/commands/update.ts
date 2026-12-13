@@ -1,4 +1,3 @@
-import { reportCliError } from '../lib/sentry-telemetry.js';
 /**
  * update command - Update the list of available Chromium versions
  */
@@ -136,9 +135,13 @@ export interface UpdateCommandOptions {
   force?: boolean;
 }
 
+export type UpdateCompletion =
+  | { ok: true }
+  | { ok: false; error: unknown };
+
 export async function updateCommand(
   options: UpdateCommandOptions
-): Promise<void> {
+): Promise<UpdateCompletion> {
   try {
     const chvmHome = getChvmHome();
     await ensureChvmDir(chvmHome);
@@ -155,7 +158,7 @@ export async function updateCommand(
         console.log(
           chalk.green(`Using cached list (${length} versions). Use --force to refresh.`)
         );
-        return;
+        return { ok: true };
       }
     }
 
@@ -174,22 +177,25 @@ export async function updateCommand(
       spinner.succeed(
         chalk.green(`Updated! ${data.length} versions available.`)
       );
+      return { ok: true };
     } catch (error) {
       spinner.fail(chalk.red(`Failed to update: ${(error as Error).message}`));
       throw error;
     }
   } catch (error) {
-    console.error(chalk.red(`Error: ${(error as Error).message}`));
-    const report = reportCliError(error, 'update');
-    if (report) await report;
-    process.exit(1);
+    return { ok: false, error };
   }
 }
 
-export function registerUpdateCommand(program: Command): void {
+export function registerUpdateCommand(
+  program: Command,
+  complete: (result: UpdateCompletion) => Promise<void>
+): void {
   program
     .command('update')
     .description('Update the list of available Chromium versions')
     .option('--force', 'Force update, bypass cache')
-    .action(updateCommand);
+    .action(async (options: UpdateCommandOptions) =>
+      complete(await updateCommand(options))
+    );
 }

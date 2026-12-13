@@ -153,6 +153,10 @@ try {
         if (!reviewedMacHostBeta) assert.deepEqual(cached, sample);
         for (const entry of sample) assert.deepEqual(cached.find(row => row.version === entry.version), entry);
       }
+      if (process.env.CHVM_CHECK_PACKED_UPDATE_CONTRACT === '1' && label === 'consumer with spaces') {
+        const { checkPackedUpdateContract } = await import('./check-packed-update-contract.mjs');
+        checkPackedUpdateContract(installed, scratch);
+      }
       console.log(`Verified installed chvm@${expectedVersion} in ${label}`);
     }
   }
