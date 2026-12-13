@@ -1,0 +1,123 @@
+name: Firefox macOS inert containment prerequisite
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/firefox-macos-native-containment-inert.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 4
+    steps:
+      - name: Check localhost-only allowance and native policy layering without a browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          cat > "$work/probe.py" <<'PY'
+          import ctypes
+          import errno
+          import os
+          from pathlib import Path
+          import socket
+          import subprocess
+          import sys
+          import tempfile
+          
+          DENIED = {errno.EACCES, errno.EPERM}
+          NESTED_REJECTED = 32
+          SB = "/usr/bin/sandbox-exec"
+          
+          def network(mode, allowed, refused4, refused6):
+              for family, host, port, should_work in (
+                  (socket.AF_INET, "127.0.0.1", allowed, True),
+                  (socket.AF_INET, "127.0.0.1", refused4, mode == "ordinary"),
+                  (socket.AF_INET6, "::1", refused6, mode == "ordinary"),
+              ):
+                  with socket.socket(family, socket.SOCK_STREAM) as sock:
+                      sock.settimeout(2)
+                      try:
+                          sock.connect((host, port))
+                      except OSError as error:
+                          assert not should_work and error.errno in DENIED, (family, error.errno)
+                      else:
+                          assert should_work, family
+          
+          def child(args):
+              mode, marker, *ports = args
+              ports = tuple(map(int, ports))
+              assert Path(marker).read_bytes() == b"private fixture"
+              if mode in {"ordinary", "outer", "inherit"}:
+                  network(mode, *ports)
+                  if mode == "inherit":
+                      return 0
+              lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+              apply = lib.sandbox_init_with_parameters
+              apply.argtypes = [ctypes.c_char_p, ctypes.c_uint64,
+                                ctypes.POINTER(ctypes.c_char_p), ctypes.POINTER(ctypes.c_char_p)]
+              apply.restype = ctypes.c_int
+              params = (ctypes.c_char_p * 3)(b"MARKER", os.fsencode(marker), None)
+              err = ctypes.c_char_p()
+              source = b'(version 1)(allow default)(deny file-read-data (literal (param "MARKER")))'
+              ctypes.set_errno(0)
+              rc = apply(source, 0, params, ctypes.byref(err))
+              error_num = ctypes.get_errno()
+              if rc != 0:
+                  message = (err.value or b"").decode("utf-8", "replace").lower()
+                  if err:
+                      lib.sandbox_free_error.argtypes = [ctypes.c_char_p]
+                      lib.sandbox_free_error(err)
+                  if mode == "outer" and (error_num in DENIED or "operation not permitted" in message
+                                          or "already sandboxed" in message or "permission denied" in message):
+                      return NESTED_REJECTED
+                  raise RuntimeError(f"sandbox application failed unexpectedly: {error_num}")
+              try:
+                  Path(marker).read_bytes()
+              except OSError as error:
+                  assert error.errno in DENIED, error.errno
+              else:
+                  raise AssertionError("native restrictions did not hide the inert marker")
+              network(mode, *ports)
+              return 0
+          
+          def opened(family, address):
+              sock = socket.socket(family, socket.SOCK_STREAM)
+              sock.bind((address, 0))
+              sock.listen(8)
+              return sock
+          
+          def parent():
+              assert sys.platform == "darwin" and os.uname().machine == "arm64" and os.getuid() != 0
+              with tempfile.TemporaryDirectory() as root, \
+                   opened(socket.AF_INET, "127.0.0.1") as allowed, \
+                   opened(socket.AF_INET, "127.0.0.1") as refused4, \
+                   opened(socket.AF_INET6, "::1") as refused6:
+                  root = Path(root).resolve(strict=True)
+                  marker = root / "synthetic"
+                  marker.write_bytes(b"private fixture")
+                  ports = [str(s.getsockname()[1]) for s in (allowed, refused4, refused6)]
+                  profile = root / "loopback.sb"
+                  profile.write_text('(version 1)\n(allow default)\n(deny network*)\n'
+                                     f'(allow network-outbound (remote ip "127.0.0.1:{ports[0]}"))\n')
+                  py = [sys.executable, "-I", str(Path(__file__).resolve(strict=True))]
+                  controls = [str(marker), *ports]
+                  subprocess.run([*py, "ordinary", *controls], check=True, timeout=12)
+                  subprocess.run([SB, "-f", str(profile), *py, "inherit", *controls], check=True, timeout=12)
+                  result = subprocess.run([SB, "-f", str(profile), *py, "outer", *controls], timeout=12)
+                  assert result.returncode in {0, NESTED_REJECTED}, result.returncode
+                  print("ordinary_native_policy=true outer_allowed_fixture=true other_loopback_denied=true")
+                  print(f"nested_native_policy_applied={str(result.returncode == 0).lower()} browser_executed=false")
+          
+          if __name__ == "__main__":
+              if len(sys.argv) == 1:
+                  parent()
+              else:
+                  sys.exit(child(sys.argv[1:]))
+          PY
+          python3 -I "$work/probe.py"
