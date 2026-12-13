@@ -23,14 +23,14 @@ if (('sha512-' + [Convert]::ToBase64String([Convert]::FromHexString($hash))) -cn
 
 $root = Join-Path $env:RUNNER_TEMP ('chvm packed legacy ' + [Guid]::NewGuid().ToString('N'))
 $consumer = Join-Path $root 'offline consumer'
-$home = Join-Path $root 'fresh browser home'
+$chvmTestHome = Join-Path $root 'fresh browser home'
 $denyLog = Join-Path $root 'unexpected-network-or-launch'
 $denyPreload = Join-Path $root 'deny-network.cjs'
 $envNames = @('CHVM_HOME','CHVM_WINDOWS_HISTORICAL_PREVIEW','CHVM_DISABLE_UPDATE_CHECK','CHVM_SMOKE_DENY_LOG',
   'NODE_OPTIONS','NO_COLOR','npm_config_cache')
 $previous = @{}
 foreach ($name in $envNames) { $previous[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
-New-Item -ItemType Directory -Path $consumer,$home | Out-Null
+New-Item -ItemType Directory -Path $consumer,$chvmTestHome | Out-Null
 try {
   Set-Content -LiteralPath (Join-Path $consumer 'package.json') -Encoding utf8NoBOM -Value '{"private":true}'
   $env:npm_config_cache = Join-Path $root 'npm cache'
@@ -48,7 +48,7 @@ try {
     throw 'Packed manifest version or CLI target did not match.'
   }
   $bin = Join-Path $package 'dist\cli.cjs'
-  $env:CHVM_HOME = $home
+  $env:CHVM_HOME = $chvmTestHome
   $env:CHVM_DISABLE_UPDATE_CHECK = '1'
   $env:CHVM_SMOKE_DENY_LOG = $denyLog
   $env:NO_COLOR = '1'
@@ -81,7 +81,9 @@ for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
     $lines = & node $bin @Arguments 2>&1
     $code = $LASTEXITCODE
     if (($code -ne 0) -ne $ExpectedFailure) {
-      throw "Packed CLI returned an unexpected status for $($Arguments[0]): $code"
+      $output = $lines | Out-String
+      $category = [regex]::Match($output,'(?i)HTTP [0-9]{3}|content-length|generation|SHA-256|CRC32C|native Windows|install directory|download|unexpected network or browser launch|registry|receipt|package version').Value
+      throw "Packed CLI returned an unexpected status for $($Arguments[0]): $code ($category)"
     }
     ($lines | Out-String).Trim()
   }
@@ -111,7 +113,7 @@ for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
       throw "The cold preview open guard did not identify $query before download."
     }
   }
-  $catalogPath = Join-Path $home 'available.win_x64.json'
+  $catalogPath = Join-Path $chvmTestHome 'available.win_x64.json'
   try {
     Set-Content -LiteralPath $catalogPath -Encoding utf8NoBOM -Value '[{"version":"70.0.3538.0","channel":"Stable","chromium_main_branch_position":587812},{"version":"123.0.0.0","channel":"Stable","chromium_main_branch_position":1234567}]'
     $collision = Invoke-Packed @('ls','--json') | ConvertFrom-Json
@@ -135,7 +137,7 @@ for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
     throw 'The normal lookup did not return the exact reviewed install receipt.'
   }
   $executable = Get-Item -LiteralPath $resolved.executablePath
-  $installRoot = [IO.Path]::GetFullPath((Join-Path $home 'installs')).TrimEnd('\') + '\'
+  $installRoot = [IO.Path]::GetFullPath((Join-Path $chvmTestHome 'installs')).TrimEnd('\') + '\'
   if ($executable.PSIsContainer -or ($executable.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
       $executable.Name -ine 'chrome.exe' -or
       -not $executable.FullName.StartsWith($installRoot,[StringComparison]::OrdinalIgnoreCase) -or
@@ -161,7 +163,7 @@ for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
   $null = Invoke-Packed @('which','587811','--json') $true
 
   $env:CHVM_WINDOWS_HISTORICAL_PREVIEW = '1'
-  $registry = Join-Path $home 'installed.json'
+  $registry = Join-Path $chvmTestHome 'installed.json'
   $saved = Get-Content -LiteralPath $registry -Raw
   $counterfeit = $saved | ConvertFrom-Json -AsHashtable
   $counterfeit['70.0.3538.0'].Remove('windowsHistoricalPreview')
