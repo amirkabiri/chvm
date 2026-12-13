@@ -29,7 +29,7 @@
 
     <figure class="comparison">
       <img src="./assets/color-mix-comparison.svg" width="820" height="260" alt="Chromium 108 ignores color-mix without a fallback; Chromium 138 renders the mixed color with or without a fallback.">
-      <figcaption>One CSS fixture, two measured results. <a href="https://github.com/amirkabiri/chvm/blob/main/docs/compatibility-color-mix.md">Reproduce this comparison</a>.</figcaption>
+      <figcaption>Chromium 108 needs the CSS fallback; Chromium 138 renders the mixed color without it. <a href="https://github.com/amirkabiri/chvm/blob/main/docs/compatibility-color-mix.md">Reproduce this comparison</a>.</figcaption>
     </figure>
 
     <section id="getting-started" class="section" aria-labelledby="start-title">
@@ -48,6 +48,7 @@ npx --yes chvm@1.16.1 which 1465706</code></pre>
             <span class="copy-result" role="status"></span>
           </div>
           <p class="note"><a href="./assets/chvm-desktop-example-1.8.7-r2.zip" download>Download the two-build CSS comparison (ZIP)</a>. Use Node.js 22. The example downloads both browsers and runs them with fresh profiles against a local page.</p>
+          <p class="note">Tried the desktop example? <a href="https://github.com/amirkabiri/chvm/blob/main/docs/cli-guide.md#share-a-two-build-reproduction">Share a first result, a repeat, or a blocker</a>.</p>
         </article>
         <article class="card" id="ci-quick-start">
           <p class="platform">Ubuntu 22.04 x64</p>
