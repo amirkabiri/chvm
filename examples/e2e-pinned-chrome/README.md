@@ -27,6 +27,8 @@ Downloads inherit your proxy environment, including both bypass variable spellin
 
 ### Playwright Test
 
+Use a non-root Ubuntu 22.04 x64 host with Node.js 22.24.0. On GitHub Actions, set `runs-on: ubuntu-22.04`; `ubuntu-latest` is not the tested runner.
+
 This standalone recipe uses project-local packages. It does not need Cypress, `playwright install`, or the demo’s `LAB_*` variables. Copy [the standalone config](playwright.standalone.config.cjs) to your project root and [the sample spec](standalone-playwright/browser.spec.cjs) to `standalone-playwright/browser.spec.cjs`. Run these commands from the project root:
 
 ```sh
@@ -35,7 +37,7 @@ npm install --save-dev --save-exact --ignore-scripts @playwright/test@1.65.0 chv
 ./node_modules/.bin/playwright test --config=playwright.standalone.config.cjs
 ```
 
-The config resolves the exact installed build, keeps its sandbox enabled, and fails rather than falling back to another browser. [CI verified this recipe](https://github.com/amirkabiri/chvm/actions/runs/48981521172/job/150655264198) on Ubuntu 22.04 x64 with Node 22.24.0: missing install, exact running Chrome, sandbox, and loopback render. To use an existing test directory, change `testDir` and keep the locator and launch options.
+The config resolves the exact installed build, keeps its sandbox enabled, and fails rather than falling back to another browser. [CI verified this recipe](https://github.com/amirkabiri/chvm/actions/runs/48981521172/job/150655264198) in a blank project: missing install, exact running Chrome, sandbox, and loopback render. To use an existing test directory, change `testDir` and keep the locator and launch options.
 
 ### Cypress
 
