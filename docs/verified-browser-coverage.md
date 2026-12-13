@@ -22,7 +22,7 @@ On GitHub-hosted Apple Silicon macOS 27.0.1 (build `26A434`, image `20261123.038
 
 ## Older Chromium on Apple Silicon
 
-The ordinary macOS ARM64 catalog starts at Chromium 93, but the measured native render results above cover only the named 108 and 138 revisions. Chromium 92 ARM64 and Chromium 50 Intel have been inspected as archives only; neither is available through chvm's ordinary Mac catalog or verified to launch on Apple Silicon. Follow the [historical compatibility tests](apple-silicon-historical-coverage.md) for evidence on both tracks.
+The ordinary macOS ARM64 catalog starts at Chromium 93. With the [Apple Silicon Early Access preview](apple-silicon-host-preview.md) enabled, [packaged CLI checks](https://github.com/amirkabiri/chvm/actions/runs/49145310623/job/151179484033) verified installation and executable lookup for the Chromium 50 Intel and Chromium 92 ARM64 pins. That run did not start either browser. On one physical M1, Chromium 50 opened a blank window and Chromium 80 closed before its toolbar appeared; those [launch issues](https://github.com/amirkabiri/chvm/issues/353) are still open.
 
 ## Windows Chromium 76 CSS fallback research
 
