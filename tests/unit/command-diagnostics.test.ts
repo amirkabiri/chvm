@@ -44,17 +44,17 @@ describe('sanitized command diagnostics', () => {
     expect(below?.elapsedMs).toBe(299_900);
     expect(boundary?.elapsedMs).toBe(300_000);
     expect(long).toEqual(boundary);
-    expect(diagnosticExcerpt([below!], 120)).toContain('| 299900 ms');
+    expect(diagnosticExcerpt([below!], 120).text).toContain('| 299900 ms');
     const capped = 'Recent chvm command diagnostics (newest first):\n- update | ok | about 5 min or longer';
     const bytes = Buffer.byteLength(capped);
-    expect(diagnosticExcerpt([boundary!], bytes)).toBe(capped);
-    expect(diagnosticExcerpt([long!], bytes - 1)).toBe('');
+    expect(diagnosticExcerpt([boundary!], bytes).text).toBe(capped);
+    expect(diagnosticExcerpt([long!], bytes - 1).text).toBe('');
   });
 
   it('uses a strict byte limit and never includes injected or partial output', () => {
     const bad = { ...row, rawError: 'secret-token\x1b[31m' };
-    expect(diagnosticExcerpt([bad, row], 100)).toBe('Recent chvm command diagnostics (newest first):\n- open | command-failed | 200 ms');
-    expect(diagnosticExcerpt([row], 70)).toBe('');
+    expect(diagnosticExcerpt([bad, row], 100).text).toBe('Recent chvm command diagnostics (newest first):\n- open | command-failed | 200 ms');
+    expect(diagnosticExcerpt([row], 70).text).toBe('');
   });
 });
 
@@ -196,6 +196,10 @@ describe('Linux diagnostic mount gate', () => {
 });
 
 describe('diagnostics feedback consent', () => {
+  const launch = { v: 1, command: 'open', outcome: 'launch-dispatched', elapsedMs: 200 } as const;
+  const launchNote = "'launch-dispatched' means chvm asked the browser to open. It doesn't confirm that a window appeared or the browser stayed open.";
+  const launchExcerpt = 'Recent chvm command diagnostics (newest first):\n- open | launch-dispatched | 200 ms';
+
   function fixture(answers: (string | undefined)[]) {
     return {
       interactive: true,
@@ -229,9 +233,58 @@ describe('diagnostics feedback consent', () => {
     expect(io.send).toHaveBeenCalledTimes(1);
     expect(io.send).toHaveBeenCalledWith(message);
     expect(io.write).toHaveBeenCalledWith('Text to send: ' + message);
+    expect(io.write).not.toHaveBeenCalledWith(launchNote);
     const canceled = fixture(['delayed', 'include', '']);
     expect(await collectFeedback(canceled)).toBe(true);
     expect(canceled.send).not.toHaveBeenCalled();
+  });
+
+  it('explains a retained launch request before asking for consent without changing the payload', async () => {
+    const io = fixture(['report', 'include', 'send']);
+    io.recent = () => [launch];
+    const answer = io.ask.getMockImplementation()!;
+    io.ask.mockImplementation(async prompt => {
+      if (prompt.startsWith('Type include')) {
+        expect(io.write.mock.calls.slice(-2)).toEqual([
+          ['Optional local diagnostics to include:\n' + launchExcerpt],
+          [launchNote],
+        ]);
+      }
+      return answer(prompt);
+    });
+    expect(await collectFeedback(io)).toBe(true);
+    const message = 'report\n\n' + launchExcerpt;
+    expect(io.write).toHaveBeenCalledWith('Text to send: ' + message);
+    expect(io.send.mock.calls).toEqual([[message]]);
+  });
+
+  it('does not explain an older launch row removed by the UTF-8 budget', async () => {
+    const text = '界'.repeat(1233);
+    const io = fixture([text, 'include', 'send']);
+    io.recent = () => [{ v: 1, command: 'install', outcome: 'ok', elapsedMs: 100 }, launch];
+    expect(await collectFeedback(io)).toBe(true);
+    const message = text + '\n\nRecent chvm command diagnostics (newest first):\n- install | ok | 100 ms';
+    expect(io.write).not.toHaveBeenCalledWith(launchNote);
+    expect(io.write).toHaveBeenCalledWith('Text to send: ' + message);
+    expect(io.send.mock.calls).toEqual([[message]]);
+  });
+
+  it('still sends only the feedback text when explained history is omitted', async () => {
+    const io = fixture(['report', '', 'send']);
+    io.recent = () => [launch];
+    expect(await collectFeedback(io)).toBe(true);
+    expect(io.write).toHaveBeenCalledWith(launchNote);
+    expect(io.write).toHaveBeenCalledWith('Text to send: report');
+    expect(io.send.mock.calls).toEqual([['report']]);
+  });
+
+  it.each([[undefined], ['include', '']])('still honors cancellation when launch history was shown (%j)', async (...choices) => {
+    const io = fixture(['report', ...choices]);
+    io.recent = () => [launch];
+    expect(await collectFeedback(io)).toBe(true);
+    expect(io.write).toHaveBeenCalledWith(launchNote);
+    expect(io.write).toHaveBeenCalledWith('Feedback canceled. Nothing was sent.');
+    expect(io.send).not.toHaveBeenCalled();
   });
 
   it('previews and sends the same capped timing through the mock feedback transport', async () => {

@@ -42,7 +42,7 @@ export async function collectFeedback(io: FeedbackIO): Promise<boolean> {
   let message = input;
   const budget = Math.min(excerptLimitBytes,
     messageLimitBytes - Buffer.byteLength(input, 'utf8') - Buffer.byteLength(separator, 'utf8'));
-  let excerpt = '';
+  let excerpt: ReturnType<typeof diagnosticExcerpt> | undefined;
   if (budget > 0 && io.recent) {
     try {
       excerpt = diagnosticExcerpt(io.recent(), budget);
@@ -50,14 +50,17 @@ export async function collectFeedback(io: FeedbackIO): Promise<boolean> {
       // Diagnostic history may be absent or inaccessible. Keep text-only feedback.
     }
   }
-  if (excerpt) {
-    io.write('Optional local diagnostics to include:\n' + excerpt);
+  if (excerpt?.text) {
+    io.write('Optional local diagnostics to include:\n' + excerpt.text);
+    if (excerpt.hasLaunchDispatch) {
+      io.write("'launch-dispatched' means chvm asked the browser to open. It doesn't confirm that a window appeared or the browser stayed open.");
+    }
     const choice = await io.ask('Type include to add these lines, or press Enter to leave them out: ');
     if (choice === undefined) {
       io.write('Feedback canceled. Nothing was sent.');
       return true;
     }
-    if (choice === 'include') message += separator + excerpt;
+    if (choice === 'include') message += separator + excerpt.text;
   } else {
     io.write('No command history will be attached. Only your feedback text will be sent.');
   }
