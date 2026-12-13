@@ -16,6 +16,22 @@ globalThis.fetch = async input => {
   return new Response(null, { status: 503 });
 };
 
+const listenerCount = process.listenerCount;
+process.listenerCount = function(event) {
+  const count = Reflect.apply(listenerCount, this, [event]);
+  if ((event === 'SIGINT' || event === 'SIGTERM') &&
+      /\bwriteJoined\b/.test(new Error().stack ?? '')) {
+    const sigint = Reflect.apply(listenerCount, process, ['SIGINT']);
+    const sigterm = Reflect.apply(listenerCount, process, ['SIGTERM']);
+    const signalExit = process.__signal_exit_emitter__?.count;
+    const gate = process.env.CHVM_FIXTURE_COMPLETION_RECEIPT + '.gate';
+    fs.appendFileSync(gate, JSON.stringify({
+      sigint, sigterm, bundledSignalExitPresent: Number.isSafeInteger(signalExit) && signalExit > 0,
+    }) + '\n');
+  }
+  return count;
+};
+
 const spawn = child.spawn;
 let calls = 0;
 child.spawn = function(file, args, options) {
