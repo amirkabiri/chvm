@@ -1,4 +1,4 @@
-name: Windows OS-resolved LocalAppData boundary
+name: Windows leased packed install-only fixture
 on:
   pull_request:
     paths:
@@ -13,7 +13,7 @@ jobs:
   profile:
     if: github.repository == 'amirkabiri/chvm' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-2025-vs2026
-    timeout-minutes: 8
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,6 +26,13 @@ jobs:
           ref: cad18223a2384067a346c1127a57a1602863226d
           path: qualification-base
           persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+          package_json_file: source/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: source/.node-version
       - name: Verify exact source and reviewed helper checkout
         shell: pwsh
         run: |
@@ -33,7 +40,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Exact test checkout missing' }
           $helperCommit = git -C qualification-base rev-parse HEAD
           if ($LASTEXITCODE -ne 0 -or $helperCommit -ne 'cad18223a2384067a346c1127a57a1602863226d') { throw 'Wrong helper checkout' }
-      - name: Validate the disposable user's Known Folder and stable sibling identities
+      - name: Build the exact checkout for the offline package
+        working-directory: source
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { throw 'Locked fixture dependency install failed' }
+          pnpm build
+          if ($LASTEXITCODE -ne 0) { throw 'Exact package build failed' }
+      - name: Test the exact packed fake archive route under an admitted standard Windows token
         working-directory: source
         shell: pwsh
         run: |
@@ -46,17 +60,58 @@ jobs:
           $slot = Join-Path $env:RUNNER_TEMP ('chvm-home-test-' + [Guid]::NewGuid().ToString('N'))
           New-Item -Path $slot -ItemType Directory | Out-Null
           $env:CHVM_TEST_SLOT = $slot
+          $consumer = Join-Path $slot 'isolated-offline-consumer'
+          $cache = Join-Path $slot 'offline-cache'
+          $env:NPM_CONFIG_CACHE = $cache
+          $env:NPM_CONFIG_USERCONFIG = Join-Path $slot 'isolated-user.npmrc'
+          $env:NPM_CONFIG_GLOBALCONFIG = Join-Path $slot 'isolated-global.npmrc'
+          New-Item -Path $env:NPM_CONFIG_USERCONFIG,$env:NPM_CONFIG_GLOBALCONFIG -ItemType File | Out-Null
           try {
+            $stockNode = & node -p 'process.execPath'
+            if ($LASTEXITCODE -ne 0 -or -not $stockNode) { throw 'Stock Node not found' }
+            $packRows = npm pack --offline --ignore-scripts --json --pack-destination $slot
+            if ($LASTEXITCODE -ne 0) { throw 'Exact npm pack failed' }
+            $packed = ConvertFrom-Json -InputObject ($packRows -join [Environment]::NewLine)
+            if ($packed.filename -cnotmatch '^chvm-[0-9]+\.[0-9]+\.[0-9]+\.tgz$' -or $packed.name -cne 'chvm') { throw 'Unexpected package identity' }
+            $tar = Join-Path $slot $packed.filename
+            $tarHex = (Get-FileHash -LiteralPath $tar -Algorithm SHA512).Hash
+            $sri = 'sha512-' + [Convert]::ToBase64String([Convert]::FromHexString($tarHex))
+            if ($sri -cne $packed.integrity) { throw 'Offline tarball integrity mismatch' }
+            New-Item -ItemType Directory -Path $consumer | Out-Null
+            [IO.File]::WriteAllText((Join-Path $consumer 'package.json'), '{"name":"packed-inert-fixture","version":"0.0.0","private":true}')
+            Push-Location $consumer
+            try {
+              npm install --offline --ignore-scripts --no-audit --no-fund --no-save --no-package-lock $tar | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw 'Offline fixture package install failed' }
+            } finally { Pop-Location }
+            $pkg = Join-Path $consumer 'node_modules\chvm'
+            $manifest = Get-Content -LiteralPath (Join-Path $pkg 'package.json') -Raw | ConvertFrom-Json
+            if ($manifest.name -cne 'chvm' -or $manifest.version -cne $packed.version -or
+                @('dist/cli.cjs','./dist/cli.cjs') -cnotcontains $manifest.bin.chvm) {
+              throw 'Unexpected offline install bin identity'
+            }
+            $exactBin = Join-Path $pkg 'dist\cli.cjs'
+            $binSha = (Get-FileHash -LiteralPath $exactBin -Algorithm SHA256).Hash.ToLowerInvariant()
+            $fixtureSource = Join-Path $env:GITHUB_WORKSPACE 'source\scripts\research\windows-standard-user-home'
+            $driver = Join-Path $fixtureSource 'drive-packed.cjs'
+            $preload = Join-Path $fixtureSource 'offline-preload.cjs'
+            $zip = Join-Path $slot 'inert.zip'
+            node -e "const Zip=require('adm-zip'); const z=new Zip(); z.addFile('chrome-win/chrome.exe', Buffer.from('synthetic-file-not-an-executable')); z.writeZip(process.argv[1]);" $zip
+            if ($LASTEXITCODE -ne 0) { throw 'Inert archive fixture failed' }
+            Write-Output ('Exact offline tar integrity: ' + $sri)
             cmd.exe /d /c scripts\research\windows-standard-user-home\compile.cmd
             if ($LASTEXITCODE -ne 0) { throw 'Home ancestry fixture build failed' }
             $env:TEMP = $slot
             $env:TMP = $slot
-            & (Join-Path $slot 'chvm-standard-home.exe')
-            if ($LASTEXITCODE -ne 0) { throw 'Known Folder LocalAppData admission refused' }
+            & (Join-Path $slot 'chvm-standard-home.exe') $stockNode $driver $exactBin $preload $zip $binSha $manifest.version
+            if ($LASTEXITCODE -ne 0) { throw 'Actual standard profile packed fixture refused' }
           } finally {
             $env:TEMP = $env:RUNNER_TEMP
             $env:TMP = $env:RUNNER_TEMP
             # The native fixture cleans its exact disposable user's profile.
+            foreach ($path in @($consumer, $cache)) {
+              if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+            }
             Get-ChildItem -LiteralPath $slot -File | Remove-Item -Force
             if (@(Get-ChildItem -LiteralPath $slot -Force).Count -eq 0) {
               Remove-Item -LiteralPath $slot

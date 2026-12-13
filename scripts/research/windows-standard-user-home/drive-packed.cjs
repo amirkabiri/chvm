@@ -1,0 +1,154 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const { readFileSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const { dirname, join, relative } = require('node:path');
+
+const label = '42.0.0.0';
+const ordinaryRev = '900000002';
+const previewRev = '900000001';
+const inert = 'synthetic-file-not-an-executable';
+let phase = 10;
+
+async function main() {
+  const [cli, sealedSha, version, ordinary, preview] = process.argv.slice(2);
+  assert.equal(process.argv.length, 7);
+  assert.equal(process.platform, 'win32');
+  assert.equal(process.arch, 'x64');
+  assert.equal(createHash('sha256').update(await fs.readFile(cli)).digest('hex'), sealedSha);
+  assert.equal(relative(ordinary, await fs.realpath(ordinary)), '');
+  assert.equal(relative(preview, await fs.realpath(preview)), '');
+  assert.equal(relative(dirname(ordinary), dirname(preview)), '');
+  assert.notEqual(relative(ordinary, preview), '');
+  assert.match(ordinary, /\\chvm-profile-fixture-[a-f0-9]{32}-ordinary$/);
+  assert.match(preview, /\\chvm-profile-fixture-[a-f0-9]{32}-preview$/);
+  assert.deepEqual(await fs.readdir(ordinary), []);
+  assert.deepEqual(await fs.readdir(preview), []);
+
+  const fixture = dirname(cli);
+  const preload = join(fixture, 'offline-preload.cjs');
+  const zip = join(fixture, 'inert.zip');
+  const trace = join(preview, 'transport.trace');
+  const denied = join(preview, 'unexpected.trace');
+  const normalReceipt = join(ordinary, 'installed.json');
+  const normalCatalog = join(ordinary, 'available.json');
+  const normalExe = join(ordinary, 'installs', label, 'chrome.exe');
+  const previewExe = join(preview, 'installs', label, 'chrome.exe');
+
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !/^(chvm_|sentry_|npm_config_|node_options$|node_path$|http_proxy$|https_proxy$|all_proxy$|no_proxy$)/i.test(key)));
+  Object.assign(env, {
+    CI: 'true',
+    NO_COLOR: '1',
+    CHVM_ERROR_REPORTING: '0',
+    CHVM_DISABLE_UPDATE_CHECK: '1',
+    CHVM_FIXTURE_TRACE: trace,
+    CHVM_FIXTURE_DENIED: denied,
+    CHVM_FIXTURE_ZIP: zip,
+  });
+
+  let invocations = 0;
+  function packaged(home, args, allowFixtureTransport = false) {
+    invocations++;
+    const out = spawnSync(process.execPath, ['--require', preload, cli, ...args], {
+      cwd: fixture,
+      env: { ...env, CHVM_HOME: home, CHVM_FIXTURE_ALLOW: allowFixtureTransport ? '1' : '' },
+      timeout: 8000,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.ifError(out.error);
+    assert.equal(out.signal, null);
+    return out;
+  }
+
+  function fixtureRoute(gate, args, allowFixtureTransport = false) {
+    // Adapter exists only in this workflow. Nothing is added to the actual
+    // package entry point or the user's CLI.
+    const enabled = gate === '1';
+    if (enabled && args[0] === 'open' && [label, previewRev].includes(args[1])) {
+      return { status: 1, stderr: 'The install-only fixture cannot launch.', stdout: '' };
+    }
+    const previewCommand = enabled && ['install', 'which', 'uninstall'].includes(args[0]) &&
+      args[1] === previewRev;
+    return packaged(previewCommand ? preview : ordinary, args, previewCommand && allowFixtureTransport);
+  }
+
+  function status(run, expected) {
+    assert.equal(run.status, expected, run.stderr);
+    return run.stdout.trim();
+  }
+  function assertMissing(path) {
+    return assert.rejects(fs.lstat(path), { code: 'ENOENT' });
+  }
+  const catalog = (revision) => JSON.stringify([{
+    version: label, channel: 'Preview', chromium_main_branch_position: Number(revision),
+  }]) + '\n';
+
+  try {
+    phase = 20;
+    await fs.mkdir(dirname(normalExe), { recursive: true });
+    for (const name of ['logs', 'profiles', 'tmp']) await fs.mkdir(join(ordinary, name));
+    await fs.writeFile(normalExe, 'ordinary-inert-control', { flag: 'wx' });
+    await fs.writeFile(normalCatalog, catalog(ordinaryRev), { flag: 'wx' });
+    await fs.writeFile(join(preview, 'available.json'), catalog(previewRev), { flag: 'wx' });
+    await fs.writeFile(normalReceipt, JSON.stringify({
+      [label]: { path: normalExe, revision: ordinaryRev, installedAt: '2026-01-01T00:00:00Z', size: 22 },
+    }) + '\n', { flag: 'wx' });
+    const normalKeys = (await fs.readdir(ordinary)).sort();
+    const original = [normalReceipt, normalCatalog, normalExe].map((path) => readFileSync(path));
+    assert.equal(status(fixtureRoute(undefined, ['--version']), 0), version);
+    assert.equal(relative(normalExe, status(fixtureRoute(undefined, ['which', label]), 0)), '');
+
+    for (const gate of [undefined, 'true', '01']) {
+      const list = JSON.parse(status(fixtureRoute(gate, ['ls', '--json']), 0));
+      assert.deepEqual(list.available.map((row) => String(row.chromium_main_branch_position)), [ordinaryRev]);
+    }
+    status(fixtureRoute(undefined, ['which', previewRev]), 1);
+    status(fixtureRoute(undefined, ['install', previewRev, '--quiet']), 1);
+    status(fixtureRoute(undefined, ['open', previewRev]), 1);
+    await assertMissing(trace);
+    await assertMissing(denied);
+
+    phase = 30;
+    const earlier = invocations;
+    assert.match(fixtureRoute('1', ['open', previewRev]).stderr, /cannot launch/);
+    assert.match(fixtureRoute('1', ['open', label]).stderr, /cannot launch/);
+    assert.equal(invocations, earlier, 'Preview launch must be refused before invoking the packed CLI.');
+    status(fixtureRoute('1', ['install', previewRev, '--quiet'], true), 0);
+    assert.equal(await fs.readFile(previewExe, 'utf8'), inert);
+    assert.deepEqual((await fs.readFile(trace, 'utf8')).trim().split('\n'), ['metadata', 'archive']);
+
+    phase = 40;
+    assert.equal(relative(previewExe, status(fixtureRoute('1', ['which', previewRev]), 0)), '');
+    status(fixtureRoute('1', ['install', previewRev, '--quiet']), 0);
+    status(fixtureRoute(undefined, ['which', previewRev]), 1);
+    assert.equal(relative(normalExe, status(fixtureRoute('1', ['which', label]), 0)), '');
+    const beforeRemove = invocations;
+    assert.match(fixtureRoute('1', ['open', previewRev]).stderr, /cannot launch/);
+    assert.equal(invocations, beforeRemove);
+    assert.deepEqual([normalReceipt, normalCatalog, normalExe].map((path) => readFileSync(path)), original);
+
+    phase = 50;
+    status(fixtureRoute('1', ['uninstall', previewRev]), 0);
+    await assertMissing(previewExe);
+    assert.deepEqual(JSON.parse(await fs.readFile(join(preview, 'installed.json'), 'utf8')), {});
+    status(fixtureRoute('1', ['which', previewRev]), 1);
+    assert.deepEqual((await fs.readFile(trace, 'utf8')).trim().split('\n'), ['metadata', 'archive']);
+    assert.deepEqual([normalReceipt, normalCatalog, normalExe].map((path) => readFileSync(path)), original);
+    assert.deepEqual((await fs.readdir(ordinary)).sort(), normalKeys);
+    await assertMissing(denied);
+  } finally {
+    for (const root of [ordinary, preview]) {
+      for (const name of await fs.readdir(root)) {
+        await fs.rm(join(root, name), { recursive: true, force: true });
+      }
+    }
+  }
+}
+
+// Relay fixed failure phases only; paths and child output stay in the fixture.
+void main().catch(() => { process.exitCode = phase; });
