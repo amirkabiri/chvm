@@ -15,6 +15,8 @@ import {
   readInstalledRegistry,
   addInstalledVersion,
   checkInstalledVersionAddition,
+  ordinarySnapshotStorageContext,
+  type SnapshotStorageContext,
 } from '../lib/storage.js';
 import { createLogger } from '../lib/logger.js';
 import { resolveVersion } from '../lib/chromium-selector.js';
@@ -121,15 +123,19 @@ async function findStagedApp(extractPath: string): Promise<string> {
 
 export async function installChromium(
   version: string,
-  options: InstallCommandOptions
+  options: InstallCommandOptions,
+  context: SnapshotStorageContext = ordinarySnapshotStorageContext()
 ): Promise<InstalledBrowser> {
-  const chvmHome = getChvmHome();
+  const { snapshotHome: chvmHome, ordinaryHome } = context;
   await fs.mkdir(chvmHome, { recursive: true });
 
   return withLock(
     chvmHome,
     async () => {
-      const available = withAppleSiliconPreview(await readAvailableVersions(chvmHome), await appleSiliconPreviewForHome(isMacOSArm(), chvmHome));
+      const available = withAppleSiliconPreview(
+        await readAvailableVersions(chvmHome),
+        await appleSiliconPreviewForHome(isMacOSArm(), ordinaryHome)
+      );
 
       if (available.length === 0) {
         throw new Error(
@@ -200,7 +206,7 @@ export async function installChromium(
       await prepareSnapshotRoot(tmp, 'tmp');
 
       const logger = createLogger({
-        chvmHome,
+        chvmHome: ordinaryHome,
         level: options.quiet ? 'error' : 'info',
       });
       const spinner = options.quiet ? undefined : ora('Fetching revision metadata...').start();
