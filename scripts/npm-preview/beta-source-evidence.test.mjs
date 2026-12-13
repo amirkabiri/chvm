@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
+import { gzipSync } from 'node:zlib';
+import AdmZip from 'adm-zip';
+import { verifySealedPreviewArtifact } from './beta-artifact-bytes.mjs';
+import { identity } from './preview.mjs';
 import { previewPolicyFiles } from './beta-source-policy.mjs';
 import { verifyPreviewCandidateEvidence, verifyPreviewOwnerEvidence, verifyPreviewSourceRun } from './beta-source-evidence.mjs';
 
@@ -311,4 +315,94 @@ test('owner gate refuses a rerun during current permission lookup', async () => 
     if (path === permissionPath) f.replies.get(runPath).run_attempt += 1;
     return f.read(path);
   }), /rerun during owner check/);
+});
+
+
+const byteIdentity = identity({ pr: expected.pr, head: expected.prHead, main: expected.sourceCommit, run: expected.runId });
+const byteDigest = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+const byteIntegrity = bytes => 'sha512-' + createHash('sha512').update(bytes).digest('base64');
+
+function inertTar(cli = 'console.log("inert fixture")') {
+  const members = {
+    'package.json': JSON.stringify({
+      name: byteIdentity.name, version: byteIdentity.version, bin: { chvm: 'dist/cli.cjs' },
+      repository: { url: 'https://github.com/amirkabiri/chvm.git' },
+    }),
+    'dist/cli.cjs': cli, 'README.md': 'inert', 'CHANGELOG.md': 'inert', LICENSE: 'inert',
+  };
+  const parts = [];
+  for (const [name, content] of Object.entries(members)) {
+    const header = Buffer.alloc(512);
+    const bytes = Buffer.from(content);
+    header.write('package/' + name, 0, 'ascii');
+    header.write(bytes.length.toString(8).padStart(11, '0') + '\0', 124, 'ascii');
+    header.fill(32, 148, 156);
+    header.write('0', 156, 'ascii');
+    header.write('ustar\0', 257, 'ascii');
+    const checksum = header.reduce((sum, value) => sum + value, 0).toString(8).padStart(6, '0');
+    header.write(checksum + '\0 ', 148, 'ascii');
+    parts.push(header, bytes, Buffer.alloc((512 - bytes.length % 512) % 512));
+  }
+  return gzipSync(Buffer.concat([...parts, Buffer.alloc(1024)]));
+}
+
+function bytesFixture({ tarball = inertTar(), integrity = byteIntegrity(tarball), descriptor, options = {} } = {}) {
+  const zip = new AdmZip();
+  for (const [name, bytes] of [
+    ['preview.json', descriptor ?? Buffer.from(JSON.stringify({ ...byteIdentity, integrity }, null, 2) + '\n')],
+    ['preview.tgz', tarball],
+    ...(options.extra ? [['other.txt', Buffer.from('seal only')]] : []),
+  ]) {
+    zip.addFile(name, bytes);
+    const member = zip.getEntry(name);
+    if (!options.compressed) member.header.method = 0;
+    if (options.link && name === 'preview.tgz') member.attr = 0o120777 * 0x10000;
+  }
+  const bytes = zip.toBuffer();
+  const reviewed = { ...expected, ...verifiedArtifact, integrity, artifactDigest: byteDigest(bytes) };
+  return { reviewed, bytes, tarball };
+}
+
+function proveBytes(f, candidate = f.reviewed) {
+  return verifySealedPreviewArtifact(f.reviewed, candidate, f.bytes);
+}
+
+test('confirms both byte digests, canonical reviewed metadata and safe npm tar members', () => {
+  const f = bytesFixture();
+  const value = proveBytes(f);
+  assert.deepEqual(value.id, byteIdentity);
+  assert.equal(value.artifactDigest, f.reviewed.artifactDigest);
+  assert.equal(value.integrity, f.reviewed.integrity);
+  assert.deepEqual(value.tarball, f.tarball);
+});
+
+test('rejects outer ZIP drift or a different verified artifact identity', () => {
+  const f = bytesFixture();
+  assert.throws(() => proveBytes(f, { ...f.reviewed, artifactId: '2' }), /artifact ID/);
+  assert.throws(() => proveBytes(f, { ...f.reviewed, sourceCommit: 'a'.repeat(40) }), /artifact source/);
+  f.bytes[35] ^= 1;
+  assert.throws(() => proveBytes(f), /ZIP bytes do not match/);
+});
+
+test('rejects a self-consistent ZIP with a wrong descriptor, tar SRI or npm layout', () => {
+  const good = bytesFixture();
+  assert.throws(() => proveBytes(bytesFixture({ descriptor: Buffer.from('{}\n') })), /descriptor bytes/);
+  assert.throws(() => proveBytes(bytesFixture({
+    integrity: good.reviewed.integrity, tarball: inertTar('different inert CLI'),
+  })), /tarball bytes/);
+  assert.throws(() => proveBytes(bytesFixture({ tarball: gzipSync(Buffer.alloc(1024)) })), /Missing preview package member/);
+});
+
+test('refuses extra members, links, compressed entries and oversized descriptors', () => {
+  assert.throws(() => proveBytes(bytesFixture({ options: { extra: true } })), /member count/);
+  assert.throws(() => proveBytes(bytesFixture({ options: { link: true } })), /non-regular ZIP member/);
+  assert.throws(() => proveBytes(bytesFixture({ options: { compressed: true } })), /bounded stored ZIP member/);
+  assert.throws(() => proveBytes(bytesFixture({ descriptor: Buffer.alloc(2049) })), /bounded stored ZIP member/);
+});
+
+test('refuses local identity disagreement even if a new ZIP hash is supplied', () => {
+  const f = bytesFixture();
+  f.bytes[30] = 'x'.charCodeAt(0);
+  f.reviewed.artifactDigest = byteDigest(f.bytes);
+  assert.throws(() => proveBytes(f), /name or bounds disagree/);
 });
