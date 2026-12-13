@@ -1,0 +1,32 @@
+name: Windows preview storage ACL fixture
+on:
+  pull_request:
+    paths:
+      - .github/workflows/windows-preview-storage-acl-fixture.yml
+      - scripts/research/windows-preview-storage-acl/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  storage-acl:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - name: Record the exact test checkout
+        run: git show -s --format='%H %P %T' HEAD
+      - run: pnpm install --frozen-lockfile
+      - name: Exercise the production storage primitives in a synthetic NTFS directory
+        shell: pwsh
+        run: ./scripts/research/windows-preview-storage-acl/storage-probe.ps1
