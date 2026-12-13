@@ -155,6 +155,8 @@ try {
       throw 'Offline dispatch unexpectedly created or retrieved a catalog.'
     }
     Write-Host "Pinned offline npm command dispatched and bound live synthetic process for revision $Revision."
+    Write-Host "Scope: npm package cache warmed online and byte-checked; dispatch then used npm offline mode."
+    Write-Host "Synthetic process identity only; no browser, GUI, orphan, or network-isolation proof."
   } finally {
     Pop-Location
   }
