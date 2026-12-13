@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { inspectPreviewHomeSiblings as inspect } from './preview-home-siblings.mjs';
+import { holdPreviewHomeSiblings as hold, inspectPreviewHomeSiblings as inspect } from './preview-home-siblings.mjs';
 
 const supported = typeof process.getuid === 'function';
 
@@ -40,4 +40,44 @@ test('observes distinct siblings without changing either existing receipt', { sk
 
 test('declines before reading directories on unsupported hosts', { skip: supported }, async () => {
   await assert.rejects(inspect('never-read', 'never-read'), /proof is unavailable/);
+});
+
+
+test('refuses a replaced name even when the new private sibling passes a fresh path-only check', { skip: !supported }, async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'chvm-held-home-'));
+  const usual = join(root, 'stable');
+  const preview = join(root, 'preview');
+  const retired = join(root, 'retired');
+  const receipt = home => join(home, 'installed.json');
+  let guard;
+  try {
+    await mkdir(usual, { mode: 0o700 });
+    await mkdir(preview, { mode: 0o700 });
+    await writeFile(receipt(usual), 'ordinary fixture\n');
+    await writeFile(receipt(preview), 'original preview fixture\n');
+    guard = await hold(usual, preview);
+    assert.deepEqual(await guard.recheck(), { heldSiblingNamesMatch: true });
+    await rename(preview, retired);
+    await mkdir(preview, { mode: 0o700 });
+    await writeFile(receipt(preview), 'replacement fixture\n');
+
+    assert.deepEqual(await inspect(usual, preview), { distinctCanonicalSiblingSnapshot: true });
+    await assert.rejects(guard.recheck(), /no longer identifies its held directory/);
+    assert.equal(await readFile(receipt(usual), 'utf8'), 'ordinary fixture\n');
+    assert.equal(await readFile(receipt(retired), 'utf8'), 'original preview fixture\n');
+    assert.equal(await readFile(receipt(preview), 'utf8'), 'replacement fixture\n');
+
+    await guard.close();
+    await assert.rejects(guard.recheck(), /observation was closed/);
+  } finally {
+    try {
+      await guard?.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('declines held observation before reading on unsupported hosts', { skip: supported }, async () => {
+  await assert.rejects(hold('never-read', 'never-read'), /held-home proof is unavailable/);
 });
