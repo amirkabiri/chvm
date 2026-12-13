@@ -1,3 +1,31 @@
+## [1.19.2](https://github.com/amirkabiri/chvm/compare/v1.19.1...v1.19.2) (2026-12-13)
+
+### 🐛 Bug Fixes
+
+* explain browser launch requests in feedback preview ([#449](https://github.com/amirkabiri/chvm/issues/449)) ([a32cbe1](https://github.com/amirkabiri/chvm/commit/a32cbe111850693177b16e23723611972e3da1ec))
+
+### 📚 Documentation
+
+* **cli:** name Safari and Edge in detect help ([#420](https://github.com/amirkabiri/chvm/issues/420)) ([7d9f371](https://github.com/amirkabiri/chvm/commit/7d9f371aca53f5362746a8a58e91b331acbed375))
+* distinguish Apple Silicon catalog labels ([#424](https://github.com/amirkabiri/chvm/issues/424)) ([7a72e15](https://github.com/amirkabiri/chvm/commit/7a72e15bd224b11e101facc4f7e83465a0c5103c))
+* link the released Apple Silicon preview ([#432](https://github.com/amirkabiri/chvm/issues/432)) ([8cb5ceb](https://github.com/amirkabiri/chvm/commit/8cb5cebf66ee6ab020509d0735ec12b4b6db4420))
+* make desktop demo results easier to share ([#412](https://github.com/amirkabiri/chvm/issues/412)) ([dda6115](https://github.com/amirkabiri/chvm/commit/dda6115c4fc3c12f822b3b59515e0d0a205a6ada)), closes [#411](https://github.com/amirkabiri/chvm/issues/411)
+* put the tested Playwright runner before setup ([#426](https://github.com/amirkabiri/chvm/issues/426)) ([5351b06](https://github.com/amirkabiri/chvm/commit/5351b06716a3c7b1bcfef752129b8b416f170d6b))
+* show safe desktop comparison failure phases ([#409](https://github.com/amirkabiri/chvm/issues/409)) ([0ecfe0a](https://github.com/amirkabiri/chvm/commit/0ecfe0a37b5284504ee8676a5fdf2be053cd90bf)), closes [#408](https://github.com/amirkabiri/chvm/issues/408)
+* surface the standalone Playwright quickstart ([#366](https://github.com/amirkabiri/chvm/issues/366)) ([1727965](https://github.com/amirkabiri/chvm/commit/17279654845d5074ad33d7c293cdc6bc9d1ba33e))
+
+### ✅ Tests
+
+* bind beta consumers and artifact to the exact run ([#429](https://github.com/amirkabiri/chvm/issues/429)) ([692525d](https://github.com/amirkabiri/chvm/commit/692525d452cea5dcfbfa18755c740ccddbf46737))
+* detect replacement of a held preview-home directory ([#438](https://github.com/amirkabiri/chvm/issues/438)) ([c5ffe49](https://github.com/amirkabiri/chvm/commit/c5ffe49e84ab742d8623230bfd3789560ef6c902))
+* qualify distinct preview-home siblings without mutation ([#430](https://github.com/amirkabiri/chvm/issues/430)) ([1939802](https://github.com/amirkabiri/chvm/commit/1939802a5bfa0430cd7793757ae59530d4df4631))
+* reject signed wrong-version Firefox on Apple Silicon ([#434](https://github.com/amirkabiri/chvm/issues/434)) ([bc21a3b](https://github.com/amirkabiri/chvm/commit/bc21a3b0de80be237383b3a68b8c517bd96a5885))
+* restrict beta preparation evidence to the marker diff ([#428](https://github.com/amirkabiri/chvm/issues/428)) ([f4ad400](https://github.com/amirkabiri/chvm/commit/f4ad4006e42de4737e6f61c4e63b91bbc44b01cf))
+* validate read-only beta owner evidence ([#443](https://github.com/amirkabiri/chvm/issues/443)) ([1403c08](https://github.com/amirkabiri/chvm/commit/1403c08b57dce671b6dd37a7a604df8a9f4d4b45))
+* verify beta source run and marker without writes ([#427](https://github.com/amirkabiri/chvm/issues/427)) ([fb65505](https://github.com/amirkabiri/chvm/commit/fb65505211cedcfdff9e73f965bef8bd93194f9c))
+* verify pinned Windows offline dispatch with an inert fixture ([#444](https://github.com/amirkabiri/chvm/issues/444)) ([e9c0b96](https://github.com/amirkabiri/chvm/commit/e9c0b96679f394ac1391a9ce31ad475296f79065))
+* verify signed Firefox ESR bytes on Apple Silicon ([#433](https://github.com/amirkabiri/chvm/issues/433)) ([6c5512b](https://github.com/amirkabiri/chvm/commit/6c5512b52f7eaab7496d8e99029ee713283b3449))
+
 ## [1.19.1](https://github.com/amirkabiri/chvm/compare/v1.19.0...v1.19.1) (2026-12-13)
 
 ### 🐛 Bug Fixes
