@@ -244,10 +244,14 @@ export function readRecentCommandDiagnostics(home: string): CommandDiagnostic[] 
   }
 }
 
-export function diagnosticExcerpt(rows: readonly CommandDiagnostic[], byteLimit: number): string {
+export function diagnosticExcerpt(
+  rows: readonly CommandDiagnostic[],
+  byteLimit: number,
+): { text: string; hasLaunchDispatch: boolean } {
   const heading = 'Recent chvm command diagnostics (newest first):';
   const lines: string[] = [];
   let bytes = Buffer.byteLength(heading);
+  let hasLaunchDispatch = false;
   for (const row of rows.slice(0, slotCount)) {
     if (!validRecord(row)) continue;
     const elapsed = row.elapsedMs === maxElapsedMs ? 'about 5 min or longer' : `${row.elapsedMs} ms`;
@@ -256,6 +260,7 @@ export function diagnosticExcerpt(rows: readonly CommandDiagnostic[], byteLimit:
     if (bytes + cost > byteLimit) break;
     bytes += cost;
     lines.push(line);
+    if (row.command === 'open' && row.outcome === 'launch-dispatched') hasLaunchDispatch = true;
   }
-  return lines.length > 0 ? [heading, ...lines].join('\n') : '';
+  return { text: lines.length > 0 ? [heading, ...lines].join('\n') : '', hasLaunchDispatch };
 }
