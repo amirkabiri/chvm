@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <chrono>
+#include <iterator>
 #include <set>
 #include <cstdio>
 #include <cstdint>
@@ -110,9 +111,10 @@ struct Security {
   PACL dacl = nullptr;
   PSID owner = nullptr;
   explicit Security(HANDLE h) {
+    PSID group = nullptr;
     const DWORD status = GetSecurityInfo(h, SE_FILE_OBJECT,
-      OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-      &owner, nullptr, &dacl, nullptr, &value);
+      OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+      &owner, &group, &dacl, nullptr, &value);
     require(status == ERROR_SUCCESS, "read opened ancestor security", status);
   }
   Security(const Security&) = delete;
@@ -459,7 +461,7 @@ static void check_bytes(const std::vector<Handle>& files) {
           "stock SHA-256 available");
   DWORD bytes = 0, written = 0;
   require(BCryptGetProperty(algorithm.value, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&bytes),
-            sizeof(bytes), &written, 0) >= 0 && written == sizeof(bytes) && bytes > 0 && bytes <= 16'384,
+            static_cast<ULONG>(sizeof(bytes)), &written, 0) >= 0 && written == sizeof(bytes) && bytes > 0 && bytes <= 16'384,
           "bounded SHA-256 object");
   std::vector<BYTE> object(bytes), buffer(1 << 20);
   std::uint64_t total = 0;
@@ -521,14 +523,14 @@ static void second_user(HANDLE child, const std::wstring& owner) {
   require(authenticated, "synthetic second account network token", status);
   const auto sid = token_sid(guest.value);
   require(sid != owner && sid == env(L"CHVM_FIXTURE_GUEST_SID"), "exact distinct second user identity");
-  BYTE admin[SECURITY_MAX_SID_SIZE]{};
-  DWORD admin_size = sizeof(admin);
+  alignas(DWORD) BYTE admin[SECURITY_MAX_SID_SIZE]{};
+  DWORD admin_size = static_cast<DWORD>(sizeof(admin));
   checked(CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, admin, &admin_size), "well-known administrator identity");
   BOOL administrator = FALSE;
   checked(CheckTokenMembership(guest.value, admin, &administrator), "second user administrator membership");
   require(!administrator, "second user is not an administrator");
   OwnedLocal control;
-  descriptor_output(control, L"O:" + owner + L"D:P(A;;FA;;;" + sid + L")");
+  descriptor_output(control, L"O:" + owner + L"G:" + owner + L"D:P(A;;FA;;;" + sid + L")");
   require(check_access(control.value, guest.value, FILE_READ_DATA | FILE_ADD_FILE),
           "second-user AccessCheck positive control");
   Security actual(child);
@@ -548,9 +550,12 @@ static bool missing_child(HANDLE directory, const std::wstring& leaf) {
 }
 static void profile(HANDLE home, PSID owner_sid, const std::wstring& owner,
                     const FILE_ID_INFO& volume, std::wstring_view mode) {
+  auto original = relative(home, L"profiles", rd_dir, share_read_write, nt_open);
   auto profiles = relative(home, L"profiles", rd_dir | FILE_ADD_SUBDIRECTORY,
     share_read_write, nt_open);
-  require(same_volume(volume, check_object(profiles.value, true)), "direct profiles directory");
+  const auto reopened = check_object(profiles.value,true);
+  require(same_volume(volume,reopened) && same_identity(reopened,check_object(original.value,true)),
+          "reopened exact direct profiles directory");
   private_inherited(profiles.value, owner_sid);
   OwnedLocal descriptor;
   descriptor_output(descriptor, L"O:" + owner + L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + owner + L")");
