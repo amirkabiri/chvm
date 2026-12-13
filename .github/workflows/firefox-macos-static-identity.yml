@@ -91,7 +91,7 @@ jobs:
             version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" || return 1
             case "$version" in
               "$expected"|"$expected"esr) printf 'Verified copied Mozilla app %s.\n' "$version" ;;
-              *) printf 'Refused copied app version %s; expected %s.\n' "$version" >&2; return 20 ;;
+              *) printf 'Refused copied app version %s; expected %s.\n' "$version" "$expected" >&2; return 20 ;;
             esac
           }
 
