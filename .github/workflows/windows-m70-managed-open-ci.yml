@@ -43,7 +43,7 @@ jobs:
           node ./scripts/windows-historical/managed-open/apply-candidate.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Could not apply exact-input qualification candidate.' }
           try {
-            pnpm typecheck
+            pnpm exec tsc --noEmit
             if ($LASTEXITCODE -ne 0) { throw 'Candidate type-check failed.' }
             pnpm build
             if ($LASTEXITCODE -ne 0) { throw 'Candidate build failed.' }
