@@ -8,6 +8,14 @@ describe('detect (bundled CLI)', () => {
   beforeEach(() => { home = createTestDir(); });
   afterEach(() => cleanupTestDir(home));
 
+  it('names the supported browsers in top-level help', () => {
+    const result = runBuiltCli(['--help'], home);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toMatch(/detect\s+\[options\]\s+Check installed Safari or Edge versions\s+without launching/);
+    expect(readdirSync(home)).toEqual([]);
+  });
+
   it('documents read-only host scope and JSON output', () => {
     const result = runBuiltCli(['detect', '--help'], home);
     expect(result.status).toBe(0);
