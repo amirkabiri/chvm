@@ -60,6 +60,30 @@ try {
     assert.equal(negative.status, 1, 'Verifier must reject modified package bytes');
     assert.match(negative.stderr, /Candidate SHA-512 does not match/);
     console.log('Rejected a release candidate with a mismatched SHA-512.');
+    // A new native member must not become admissible just because the new tar
+    // has a matching digest. This fixture contains text only and is never installed.
+    const fixture = join(scratch, 'unlisted member fixture');
+    const fixtureDist = join(fixture, 'dist');
+    mkdirSync(fixtureDist, { recursive: true });
+    writeFileSync(join(fixture, 'package.json'), JSON.stringify({
+      name: 'chvm', version: source.version, bin: { chvm: 'dist/cli.cjs' },
+      files: ['dist/cli.cjs', 'dist/unlisted-helper.exe', 'README.md', 'CHANGELOG.md'],
+    }));
+    writeFileSync(join(fixture, 'README.md'), 'Inert member contract fixture\n');
+    writeFileSync(join(fixture, 'CHANGELOG.md'), 'Inert member contract fixture\n');
+    writeFileSync(join(fixtureDist, 'cli.cjs'), 'throw new Error("Fixture CLI must not run");\n');
+    writeFileSync(join(fixtureDist, 'unlisted-helper.exe'), 'Inert text, not a Windows binary.\n');
+    const staged = parse(npm(['pack', '--offline', '--ignore-scripts', '--json',
+      '--pack-destination', fixture], fixture));
+    assert.equal(staged.length, 1);
+    const unexpected = spawnSync(process.execPath,
+      [script, join(fixture, staged[0].filename), source.version, staged[0].integrity],
+      { cwd: scratch, encoding: 'utf8', timeout: 120_000 }
+    );
+    assert.ifError(unexpected.error);
+    assert.equal(unexpected.status, 1, 'Verifier must reject unlisted package members');
+    assert.match(unexpected.stderr, /Unexpected package file: dist\/unlisted-helper\.exe/);
+    console.log('Rejected a correctly hashed package with an unlisted native member.');
     process.stdout.write(runVerifier(candidate.integrity));
   } else {
     assert.equal(args.length, 3,
