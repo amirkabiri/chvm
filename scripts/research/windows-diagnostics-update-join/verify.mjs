@@ -83,14 +83,19 @@ const anchor='registerUpdateCommand(program, async result => {\n  if (result.ok)
 const boundary=[
 '// Private temporary probe only. Never part of the ordinary build.',
 'let windowsProofStart: number | undefined;',
+'let warmWriter: { finish: (packet: Buffer) => Promise<"committed" | "stalled" | "unknown"> } | undefined;',
 'const windowsProofMode = process.env.CHVM_PRIVATE_UPDATE_NATIVE_MODE;',
 'const privateObservedArch = windowsProofMode === "wrong-host" ? "arm64" : process.arch;',
 'const windowsProofEnabled = process.platform === "win32" && privateObservedArch === "x64" &&',
-'  (windowsProofMode === "joined" || windowsProofMode === "wrong-host");',
+'  (windowsProofMode === "joined" || windowsProofMode === "wrong-host" || windowsProofMode === "overlap");',
 'if (windowsProofEnabled) program.hook("preAction", (_program, at) => {',
-'  if (at.parent === program && at.name() === "update") windowsProofStart = performance.now();',
+'  if (at.parent !== program || at.name() !== "update") return;',
+'  windowsProofStart = performance.now();',
+'  if (windowsProofMode === "overlap") {',
+'    try { warmWriter = require(require("node:path").join(__dirname, "history-bridge.cjs")).prestart(); } catch { /* Optional fixture */ }',
+'  }',
 '});',
-'function privateJoinUpdateProof(ok: boolean): void {',
+'async function privateJoinUpdateProof(ok: boolean): Promise<void> {',
 '  if (windowsProofStart === undefined) return;',
 '  try {',
 '    const observed = commandDiagnostic("update", performance.now() - windowsProofStart, ok ? 0 : 1);',
@@ -98,17 +103,29 @@ const boundary=[
 '    const bucket = Math.round(observed.elapsedMs / 100);',
 '    const packet = Buffer.from([67,72,1,2,1,ok ? 0 : 1,bucket & 255,bucket >> 8,ok ? 0 : 1,0]);',
 '    const nativeBridge = require(require("node:path").join(__dirname, "history-bridge.cjs"));',
-'    nativeBridge.invoke(packet); // A bounded joined fixture call, not a product approval.',
+'    if (windowsProofMode === "overlap") {',
+'      // Diagnostics are best effort. A late/uncertain worker is not retried.',
+'      if (warmWriter) await warmWriter.finish(packet);',
+'    } else nativeBridge.invoke(packet);',
+
 '  } catch { /* History must not change ordinary output or exit. */ }',
 '}',
 'registerUpdateCommand(program, async result => {',
-'  if (result.ok) { privateJoinUpdateProof(true); return; }',
+'  if (result.ok) { await privateJoinUpdateProof(true); return; }',
 ].join('\n');
 const reportExit='  if (report) await report;\n  // Preserve update\'s explicit failure exit and existing exit-time cleanup.';
 assert.equal(srcOriginal.split(anchor).length,2);
 assert.equal(srcOriginal.split(reportExit).length,2);
 const instrumented=srcOriginal.replace(anchor,boundary).replace(reportExit,
-  '  if (report) await report;\n  privateJoinUpdateProof(false);\n  // Preserve update\'s explicit failure exit and existing exit-time cleanup.');
+  [
+    '  if (windowsProofMode === "overlap") {',
+    '    await Promise.all([report, privateJoinUpdateProof(false)]);',
+    '  } else {',
+    '    if (report) await report;',
+    '    await privateJoinUpdateProof(false);',
+    '  }',
+    '  // Preserve update\'s explicit failure exit and existing exit-time cleanup.',
+  ].join('\n'));
 const tp=path.join(root,'node_modules','tsup','package.json');
 const tsupPkg=JSON.parse(fs.readFileSync(tp,'utf8'));
 const privateRoot=path.join(scratch,'private candidate with spaces');
@@ -138,7 +155,45 @@ assert.equal(bridgeTemplate.split(literal).length,2);
 assert.equal(bridgeTemplate.split(processContract).length,2);
 const identity={sha256:hex(nativeBytes),size:nativeBytes.length,sourceSha256:fileHash(helperSource),
   sourceCommit:'93c7201fddafd047f8ac836b63fc824e5dc5dfb5',signing:'unsigned-private-fixture'};
-const bridgeSource=bridgeTemplate.replace(literal,'const IDENTITY = '+JSON.stringify(identity)+';')
+const bridgeExport='module.exports = Object.freeze({ identity: IDENTITY && Object.freeze(IDENTITY), invoke, supports });';
+assert.equal(bridgeTemplate.split(bridgeExport).length,2);
+const privateWarmSource=[
+  'function prestart() {',
+  '  if (!supports(process.platform, process.arch) || Object.hasOwn(process.env, "CHVM_HOME")) return;',
+  '  if (!candidate().available) return;', // exact pinned executable authentication, same as invoke
+  '  const child = cp.spawn(executable, [], {',
+  '    shell:false, detached:false, windowsHide:true, stdio:["pipe","pipe","pipe"],',
+  '    env: process.env.SystemRoot ? {SystemRoot:process.env.SystemRoot} : {},',
+  '  });',
+  '  let closed = false, entered = false, finished = false, invalid = false, data = Buffer.alloc(0);',
+  '  const end = new Promise(resolve => {',
+  '    const timer = setTimeout(() => { invalid = true; child.kill(); }, 2400);',
+  '    timer.unref();',
+  '    child.on("error", () => { invalid = true; });',
+  '    child.stdin.on("error", () => {}); // On closure without a success reply, no acceptance.',
+  '    child.stdout.on("data", part => {',
+  '      if (part.length > 45 - data.length) { invalid = true; child.kill(); return; }',
+  '      data = Buffer.concat([data, part]);',
+  '    });',
+  '    child.stderr.on("data", () => { invalid = true; child.kill(); });',
+  '    child.once("close", (status, signal) => {',
+  '      closed = true; clearTimeout(timer);',
+  '      if (invalid || status !== 0 || signal || data.length !== 45 ||',
+  '          data[0] !== 67 || data[1] !== 72 || data[2] !== 1 || data[4] !== 0 ||',
+  '          data.subarray(5).some(Boolean)) { resolve("unknown"); return; }',
+  '      const code = data[3];',
+  '      resolve(entered && code === 0 ? "committed" : code === 2 ? "stalled" : "unknown");',
+  '    });',
+  '  });',
+  '  return Object.freeze({ finish(packet) {',
+  '    if (entered) return Promise.resolve("unknown");',
+  '    if (!closed) { entered = true; child.stdin.end(packet); }',
+  '    return end;',
+  '  } });',
+  '}',
+  'module.exports = Object.freeze({ identity: IDENTITY && Object.freeze(IDENTITY), invoke, supports, prestart });',
+].join('\n');
+const bridgeSource=bridgeTemplate.replace(bridgeExport,privateWarmSource).replace(literal,'const IDENTITY = '+JSON.stringify(identity)+';')
  .replace(processContract,processContract+' env: process.env.SystemRoot ? {SystemRoot:process.env.SystemRoot} : {},');
 fs.writeFileSync(path.join(privateDist,'history-win-x64.exe'),nativeBytes,{flag:'wx'});
 fs.writeFileSync(path.join(privateDist,'history-bridge.cjs'),bridgeSource,{flag:'wx'});
@@ -203,11 +258,46 @@ function preloadFixture() {
     if(url!=='https://raw.githubusercontent.com/amirkabiri/chvm/refs/heads/main/public/manifest/win_x64.json')return deny();
     assert.equal(options.headers.get('Cache-Control'),'no-cache');
     trace('catalog');
+    if(process.env.PACKED_JOIN_DELAY) {
+      await new Promise(resolve => setTimeout(resolve, Number(process.env.PACKED_JOIN_DELAY)));
+      trace('catalog-ready');
+    }
     if(process.env.PACKED_JOIN_CASE==='http')return new Response(null,{status:503});
     assert.equal(process.env.PACKED_JOIN_CASE,'refresh');
     return Response.json(JSON.parse(process.env.PACKED_JOIN_NEW_CATALOG));
   };
-  const cp=require('node:child_process'), spawn=cp.spawnSync;
+  const cp=require('node:child_process'), spawn=cp.spawnSync, start=cp.spawn;
+  cp.spawn=function(file,args,options) {
+    assert.equal(file,process.env.PACKED_JOIN_EXE);
+    assert.deepEqual(args,[]);
+    assert.equal(options.shell,false);
+    assert.equal(options.detached,false);
+    assert.equal(options.windowsHide,true);
+    assert.deepEqual(options.stdio,['pipe','pipe','pipe']);
+    assert.ok(Object.keys(options.env).every(x=>x==='SystemRoot'));
+    const child=start(file,args,options);
+    assert.ok(Number.isSafeInteger(child.pid) && child.pid>0);
+    trace('async-spawn');
+    const write=child.stdin.end;
+    child.stdin.end=function(packet,...rest) {
+      assert.equal(packet.length,10);
+      assert.deepEqual([...packet.subarray(0,5)],[67,72,1,2,1]);
+      assert.equal(packet[9],0);
+      trace('async-input',[...packet.subarray(4,9)]);
+      return write.call(this,packet,...rest);
+    };
+    let head=Buffer.alloc(0);
+    child.stdout.on('data', bytes=>{ if(head.length<4)head=Buffer.concat([head,bytes.subarray(0,4-head.length)]); });
+    child.once('close',(status,signal)=>{
+      const code=head[3];
+      assert.equal(status,0);
+      assert.equal(signal,null);
+      assert.ok(code===0 || code===2);
+      assert.throws(()=>process.kill(child.pid,0),error=>error.code==='ESRCH');
+      trace('async-reaped',code);
+    });
+    return child;
+  };
   cp.spawnSync=function(file,args,options) {
     assert.equal(file,process.env.PACKED_JOIN_EXE);
     assert.deepEqual(args,[]);
@@ -246,7 +336,7 @@ assert.equal(dsn.length,1);
 const url=new URL(dsn[0]);
 const envelope=new URL('/api'+url.pathname+'/envelope/',url.origin).href;
 let serial=0;
-function run(artifact, mode, outcome, {browserHome=home}={}) {
+function run(artifact, mode, outcome, {browserHome=home, delay=0}={}) {
   const cache=path.join(browserHome,cacheName);
   fs.writeFileSync(cache,oldBytes);
   const trace=path.join(scratch,'control-'+String(serial++)+'.jsonl');
@@ -260,7 +350,7 @@ function run(artifact, mode, outcome, {browserHome=home}={}) {
        CHVM_PRIVATE_UPDATE_NATIVE_MODE:mode,CI:'true',NO_PROXY:'*',TERM:'xterm-256color',NO_COLOR:'1',
        PACKED_JOIN_TRACE:trace,PACKED_JOIN_MOCK_SENTRY:envelope,PACKED_JOIN_EXE:exactExe,
        PACKED_JOIN_BROWSER_HOME:browserHome,PACKED_JOIN_CASE:outcome,PACKED_JOIN_NEW_CATALOG:JSON.stringify(newCatalog),
-       PACKED_JOIN_PRIVATE_TEXT:fixtureContent},
+       PACKED_JOIN_PRIVATE_TEXT:fixtureContent,PACKED_JOIN_DELAY: delay ? String(delay):''},
   });
   const timing=performance.now()-before;
   assert.ifError(child.error);
@@ -352,6 +442,43 @@ try {
   const bad=negative.events[3].args;
   assert.deepEqual([bad[0],bad[1],bad[4]],[1,1,1]);
   installedRows([good,bad]);
+
+  // The delay models actual command work available for overlap. We do not
+  // infer latency on live networks or compare it to the #465 budget.
+  const rows=[good,bad];
+  for(const outcome of ['refresh','http']) {
+    const ordinary=run(installed,'omit',outcome,{delay:100});
+    const overlapped=run(installed,'overlap',outcome,{delay:100});
+    assert.deepEqual(effect(overlapped),effect(ordinary));
+    const labels=overlapped.events.map(x=>x.event);
+    const index=name=>labels.indexOf(name);
+    assert.deepEqual(labels.slice(0,3),['async-spawn','catalog','catalog-ready']);
+    assert.equal(labels.filter(x=>x==='async-input').length,1);
+    assert.equal(labels.filter(x=>x==='async-reaped').length,1);
+    assert.ok(index('async-input')>index('catalog-ready')&&index('async-reaped')>index('async-input'));
+    assert.ok(index('async-reaped')<index('exit'));
+    assert.equal(index('native-start'),-1);
+    if(outcome==='http') {
+      assert.equal(labels.filter(x=>x==='mock-report').length,1);
+      assert.equal(labels.filter(x=>x==='mock-complete').length,1);
+      assert.ok(index('mock-complete')<index('exit'));
+    }
+    const row=overlapped.events[index('async-input')].args;
+    const failure=outcome==='http'?1:0;
+    assert.deepEqual([row[0],row[1],row[4]],[1,failure,failure]);
+    assert.equal(overlapped.events[index('async-reaped')].args,0);
+    rows.push(row);
+    installedRows(rows);
+  }
+  const originalSlots=['slot-a','slot-b'].map(file=>fs.readFileSync(path.join(store,file)));
+  const late=run(installed,'overlap','refresh',{delay:700});
+  assert.deepEqual(effect(late),effect(referenceOK));
+  order(late,['async-spawn','catalog','async-reaped','catalog-ready','exit']);
+  assert.equal(late.events[2].args,2); // nothing handed off; stale worker is not retried
+  installedRows(rows);
+  assert.deepEqual(['slot-a','slot-b'].map(file=>fs.readFileSync(path.join(store,file))),originalSlots);
+  console.log('Windows prestart: success and handled HTTP failure overlapped native startup; one exact row each, reaped before exit, same output and status. Late completion reaped the unused stalled worker, made no retry and changed neither slot.');
+
   console.log('Packaged actual update: refresh returned 0, HTTP failure reported to offline mock then exited 1; joined helper reaped before each exit. Exact two normalized rows; ordinary output/route and omission, host, custom-home and changed-image refusals preserved.');
   console.log('Single fixture command samples ms, not a latency claim: refresh ordinary/joined '+
     referenceOK.timing.toFixed(2)+'/'+positive.timing.toFixed(2)+
