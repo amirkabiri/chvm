@@ -55,3 +55,5 @@ jobs:
           } finally {
             Remove-Item -LiteralPath $root -Recurse -Force
           }
+          # The final negative probe intentionally exits nonzero. Mark success only after the checked harness and cleanup both return.
+          exit 0
