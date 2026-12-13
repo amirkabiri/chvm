@@ -1,0 +1,62 @@
+name: Windows standard Node process storage fixture
+on:
+  pull_request:
+    paths:
+      - .github/workflows/windows-standard-node-storage-fixture.yml
+      - scripts/research/windows-standard-token-storage/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  node-owner:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - name: Record exact tested source
+        run: git show -s --format='%H %P %T' HEAD
+      - run: pnpm install --frozen-lockfile
+      - name: Verify actual standard-user Node process and ordinary inert storage
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stockNode = & node -p 'process.execPath'
+          if ($LASTEXITCODE -ne 0 -or -not $stockNode) { throw 'Stock Node not present' }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $msvc = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $msvc) { throw 'MSVC not present' }
+          $env:CHVM_TEST_VCVARS = Join-Path $msvc 'VC\Auxiliary\Build\vcvars64.bat'
+          $slot = Join-Path $env:RUNNER_TEMP ('chvm-standard-node-fixture-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -Path $slot -ItemType Directory | Out-Null
+          $env:CHVM_TEST_SLOT = $slot
+          try {
+            cmd.exe /d /c scripts\research\windows-standard-token-storage\compile-node.cmd
+            if ($LASTEXITCODE -ne 0) { throw 'Standard Node fixture build failed' }
+            $bundle = Join-Path $slot 'generated-fixture.cjs'
+            node scripts/research/windows-standard-token-storage/bundle-fixture.mjs $bundle
+            if ($LASTEXITCODE -ne 0) { throw 'Bundle from current storage modules failed' }
+            $env:TEMP = $slot
+            $env:TMP = $slot
+            & (Join-Path $slot 'chvm-standard-node.exe') $stockNode $bundle
+            if ($LASTEXITCODE -ne 0) { throw 'Actual standard Node fixture failed' }
+          } finally {
+            $env:TEMP = $env:RUNNER_TEMP
+            $env:TMP = $env:RUNNER_TEMP
+            # Never change permissions or ownership to clean a failed lab.
+            Get-ChildItem -LiteralPath $slot -File | Remove-Item -Force
+            if (@(Get-ChildItem -LiteralPath $slot -Force).Count -eq 0) {
+              Remove-Item -LiteralPath $slot
+            }
+          }
