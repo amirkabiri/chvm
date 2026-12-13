@@ -13,6 +13,7 @@ import { catalogPath, getManifestTarget } from '../lib/chromium-catalog-target.j
 import { CachedChromiumCatalogTooLarge, MAX_CACHED_CHROMIUM_CATALOG_BYTES, readCachedChromiumCatalog } from '../lib/cached-chromium-catalog.js';
 import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'path';
+import { beginPrivateUpdateCompletion } from '../lib/private-macos-update-completion.js';
 
 const MANIFEST_TTL_MS = 60 * 60 * 1000;
 const MANIFEST_TIMEOUT_SECONDS = 30;
@@ -139,6 +140,7 @@ export interface UpdateCommandOptions {
 export async function updateCommand(
   options: UpdateCommandOptions
 ): Promise<void> {
+  const complete = beginPrivateUpdateCompletion();
   try {
     const chvmHome = getChvmHome();
     await ensureChvmDir(chvmHome);
@@ -155,6 +157,7 @@ export async function updateCommand(
         console.log(
           chalk.green(`Using cached list (${length} versions). Use --force to refresh.`)
         );
+        if (complete) await complete({ kind: 'success', chvmHome });
         return;
       }
     }
@@ -174,6 +177,7 @@ export async function updateCommand(
       spinner.succeed(
         chalk.green(`Updated! ${data.length} versions available.`)
       );
+      if (complete) await complete({ kind: 'success', chvmHome });
     } catch (error) {
       spinner.fail(chalk.red(`Failed to update: ${(error as Error).message}`));
       throw error;
@@ -182,6 +186,7 @@ export async function updateCommand(
     console.error(chalk.red(`Error: ${(error as Error).message}`));
     const report = reportCliError(error, 'update');
     if (report) await report;
+    if (complete) await complete({ kind: 'failure' });
     process.exit(1);
   }
 }

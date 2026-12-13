@@ -1,0 +1,166 @@
+name: Private macOS update completion proof
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/macos-private-update-completion.yml'
+      - 'src/commands/update.ts'
+      - 'src/lib/private-macos-update-completion.ts'
+      - 'src/native/macos/**'
+      - 'tests/native/private-update-completion/**'
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-26
+    timeout-minutes: 6
+    outputs:
+      source: ${{ steps.fixture.outputs.source }}
+      hash: ${{ steps.fixture.outputs.hash }}
+      tree: ${{ steps.fixture.outputs.tree }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile the exact two committed helper blobs
+        id: fixture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = arm64
+          git diff --exit-code HEAD -- src/native/macos
+          input="$RUNNER_TEMP/completion-source"
+          output="$RUNNER_TEMP/completion-native"
+          mkdir "$input" "$output"
+          tree=$(git rev-parse "$GITHUB_SHA:src/native/macos")
+          test "$(git ls-tree --name-only "$tree")" = $'diagnostic-record.h\ndiagnostic-store.c'
+          for name in diagnostic-record.h diagnostic-store.c; do
+            test "$(git ls-tree "$tree" -- "$name" | cut -d' ' -f1)" = 100644
+            git cat-file blob "$GITHUB_SHA:src/native/macos/$name" > "$input/$name"
+            cmp -- "$input/$name" "src/native/macos/$name"
+          done
+          xcrun clang -std=c17 -Os -Wall -Wextra -Werror -arch arm64 -mmacosx-version-min=26.0 "$input/diagnostic-store.c" -o "$output/probe"
+          codesign --force --sign - --identifier org.chvm.private-update-completion "$output/probe"
+          codesign --verify --strict "$output/probe"
+          test "$(lipo -archs "$output/probe")" = arm64
+          hash=$(shasum -a 256 "$output/probe" | cut -d' ' -f1)
+          printf 'source=%s\nhash=%s\ntree=%s\n' "$GITHUB_SHA" "$hash" "$tree" >> "$GITHUB_OUTPUT"
+          printf '{"schemaVersion":1,"sourceSha":"%s","target":"darwin-arm64","helperSha256":"%s"}\n' "$GITHUB_SHA" "$hash" > "$output/handoff.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload
+        with:
+          name: completion-native-fixture
+          path: ${{ runner.temp }}/completion-native
+          retention-days: 1
+          if-no-files-found: error
+
+  seal:
+    needs: native
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      integrity: ${{ steps.seal.outputs.integrity }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.native.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/completion-native
+      - name: Build one private no-publication npm artifact
+        id: seal
+        env:
+          SOURCE: ${{ needs.native.outputs.source }}
+          HASH: ${{ needs.native.outputs.hash }}
+          NATIVE_TREE: ${{ needs.native.outputs.tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse "$SOURCE:src/native/macos")" = "$NATIVE_TREE"
+          node tests/native/private-update-completion/prepare.mjs manifest
+          pnpm exec tsc --noEmit --noUnusedLocals --noUnusedParameters
+          pnpm build
+          node tests/native/private-update-completion/prepare.mjs native "$RUNNER_TEMP/completion-native" "$SOURCE" "$HASH"
+          output="$RUNNER_TEMP/completion-sealed"
+          mkdir "$output"
+          npm pack --ignore-scripts --offline --json --pack-destination "$output" > "$RUNNER_TEMP/completion-pack.json"
+          file=$(jq -er '.[0].filename' "$RUNNER_TEMP/completion-pack.json")
+          integrity=$(jq -er '.[0].integrity' "$RUNNER_TEMP/completion-pack.json")
+          [[ "$file" =~ ^chvm-[0-9]+\.[0-9]+\.[0-9]+\.tgz$ ]]
+          mv "$output/$file" "$output/candidate.tgz"
+          test "sha512-$(openssl dgst -sha512 -binary "$output/candidate.tgz" | openssl base64 -A)" = "$integrity"
+          printf 'integrity=%s\n' "$integrity" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload
+        with:
+          name: completion-private-tarball
+          path: ${{ runner.temp }}/completion-sealed
+          retention-days: 1
+          if-no-files-found: error
+
+  consume:
+    needs: [native, seal]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [macos-15, xcode-27]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.seal.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/completion-sealed
+      - name: Exercise exact installed update and join/interrupt behavior offline
+        env:
+          SOURCE: ${{ needs.native.outputs.source }}
+          HASH: ${{ needs.native.outputs.hash }}
+          NATIVE_TREE: ${{ needs.native.outputs.tree }}
+          INTEGRITY: ${{ needs.seal.outputs.integrity }}
+          FIXTURE_HOST: ${{ matrix.host }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse "$SOURCE:src/native/macos")" = "$NATIVE_TREE"
+          test "$(uname -m)" = arm64
+          sw_vers -productVersion
+          bundle="$RUNNER_TEMP/completion-sealed/candidate.tgz"
+          test "sha512-$(/usr/bin/openssl dgst -sha512 -binary "$bundle" | /usr/bin/openssl base64 -A)" = "$INTEGRITY"
+          destination=$(mktemp -d "$RUNNER_TEMP/completion-install.XXXXXX")
+          trap '/bin/rm -rf -- "$destination"' EXIT
+          npm install --prefix "$destination" --offline --ignore-scripts --no-audit --no-fund "$bundle"
+          helper="$destination/node_modules/chvm/dist/chvm-diagnostics-macos-arm64"
+          shim="$destination/node_modules/.bin/chvm"
+          test "$(shasum -a 256 "$helper" | cut -d' ' -f1)" = "$HASH"
+          codesign --verify --strict "$helper"
+          codesign --display --verbose=4 "$helper" 2>&1 | grep -Fx 'Identifier=org.chvm.private-update-completion'
+          test "$(node -p "require(process.argv[1]).private" "$destination/node_modules/chvm/package.json")" = true
+          mode=supported
+          if [[ "$FIXTURE_HOST" == macos-15 ]]; then
+            test "$(uname -r | cut -d. -f1)" = 24
+            mode=unsupported
+          else
+            test "$(uname -r | cut -d. -f1)" = 27
+          fi
+          python3 tests/native/private-update-completion/check.py "$shim" "$helper" "$mode"
