@@ -663,7 +663,25 @@ static void fixture_interrupt(const wchar_t* name) {
   throw Failure{"fixture parent must stop its child", 0};
 }
 
+// Admit only native AMD64 matching this exact unprivileged research lane.
+static bool native_amd64() {
+#if defined(_M_X64)
+  using Query = BOOL (WINAPI *)(HANDLE, USHORT*, USHORT*);
+  const auto symbol = GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "IsWow64Process2");
+  if (!symbol) return false;
+  Query query = nullptr;
+  static_assert(sizeof(query) == sizeof(symbol));
+  memcpy(&query, &symbol, sizeof(query));
+  USHORT process = 0, machine = 0;
+  return query(GetCurrentProcess(), &process, &machine) &&
+    process == IMAGE_FILE_MACHINE_UNKNOWN && machine == IMAGE_FILE_MACHINE_AMD64;
+#else
+  return false;
+#endif
+}
+
 int wmain(int count, wchar_t** values) {
+  if (!native_amd64()) return 2;
   try {
     if (count == 3 && std::wstring_view(values[1]) == L"--ipc") return ipc(values[2]);
     if (count == 2 && std::wstring_view(values[1]) == L"--make-fixture") setup_fixture();

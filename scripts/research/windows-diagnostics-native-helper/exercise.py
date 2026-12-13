@@ -86,6 +86,9 @@ def readiness(process):
     assert messages.get(timeout=3) == b"ready\r\n", "fixture writer acknowledges flushed partial row"
 
 def test(name):
+    no_pipe = subprocess.run([EXE, "--ipc", name], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=3)
+    assert no_pipe.returncode == 2 and not no_pipe.stdout and not no_pipe.stderr
     entry(name, READ)
     unknown = "chvm-diag-" + ("0" * 32 if name[-32:] != "0" * 32 else "1" * 32)
     entry(unknown, READ, REFUSED)
