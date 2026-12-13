@@ -11,8 +11,10 @@ import { join, relative } from 'node:path';
 import { Command } from 'commander';
 import {
   getChvmHome,
+  ordinarySnapshotStorageContext,
   readAvailableVersions,
   readInstalledRegistry,
+  type SnapshotStorageContext,
 } from '../lib/storage.js';
 import { prepareVersionToOpen } from '../lib/prepare-open.js';
 import { installChromium } from './install.js';
@@ -60,13 +62,49 @@ async function ensureDirectProfileDirectory(directory: string): Promise<void> {
   }
 }
 
+/** Resolve one snapshot in one explicit namespace; do not dispatch it here. */
+export async function resolveSnapshotOpen(
+  version: string,
+  context: SnapshotStorageContext,
+  onInstall?: (selector: string) => void
+) {
+  const { decodeChromiumLocatorRegistry } = await import('../lib/chromium-locator-registry.js');
+  // Snapshot the context before callbacks or asynchronous work can change its source.
+  const selectedContext = Object.freeze({
+    snapshotHome: context.snapshotHome,
+    ordinaryHome: context.ordinaryHome,
+  });
+  const hostPreview = await appleSiliconPreviewForHome(isMacOSArm(), selectedContext.ordinaryHome);
+  const readSnapshots = () => readInstalledRegistry(selectedContext.snapshotHome, decodeChromiumLocatorRegistry);
+  const selected = await prepareVersionToOpen(
+    version,
+    await readSnapshots(),
+    async () => withAppleSiliconPreview(await readAvailableVersions(selectedContext.snapshotHome), hostPreview),
+    async (selector, installOptions) => {
+      onInstall?.(selector);
+      return installChromium(selector, installOptions ?? {}, selectedContext);
+    }
+  );
+
+  // A previously installed beta snapshot keeps its launch protections even
+  // when its overlay is disabled for listing and new installation.
+  const priorPreview = Number(selected.version.split('.')[0]) < 93;
+  const preview = isMacOSArm() && (hostPreview || priorPreview)
+    ? appleSiliconHostPin(selected.version, selected.revision) : undefined;
+
+  // A possible auto-install must be observed through this same namespace.
+  const resolved = await findSelectedSnapshotLaunch(
+    selected, await readSnapshots(), selectedContext.snapshotHome
+  );
+  return { ...resolved, selected, preview };
+}
+
 export async function openCommand(
   version: string,
   options: OpenCommandOptions
 ): Promise<void> {
   try {
     const chvmHome = getChvmHome();
-    const hostPreview = await appleSiliconPreviewForHome(isMacOSArm(), chvmHome);
     const provider = options.provider ?? snapshotProvider;
     if (provider === firefoxMozillaProvider) {
       const { openFirefoxMozilla } = await import('../lib/firefox-open.js');
@@ -76,30 +114,10 @@ export async function openCommand(
     if (provider !== snapshotProvider) {
       throw new Error('Unsupported launch provider. Use chromium-snapshot or firefox-mozilla.');
     }
-    const { decodeChromiumLocatorRegistry } = await import('../lib/chromium-locator-registry.js');
-    const readSnapshots = () => readInstalledRegistry(chvmHome, decodeChromiumLocatorRegistry);
-    const installed = await readSnapshots();
-    const versionToOpen = await prepareVersionToOpen(
-      version,
-      installed,
-      async () => withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview),
-      async (selector, installOptions) => {
+    const { canonicalHome, directory, executablePath, selected: versionToOpen, preview } =
+      await resolveSnapshotOpen(version, ordinarySnapshotStorageContext(chvmHome), selector => {
         console.log(chalk.blue(`${selector} not installed. Installing...`));
-        return installChromium(selector, installOptions ?? {});
-      }
-    );
-
-    // A previously installed beta snapshot must keep preview protections even
-    // when the overlay is disabled for listing and new installation.
-    const priorPreview = Number(versionToOpen.version.split('.')[0]) < 93;
-    const preview = isMacOSArm() && (hostPreview || priorPreview)
-      ? appleSiliconHostPin(versionToOpen.version, versionToOpen.revision) : undefined;
-
-    // Auto-install may have changed the registry. Re-read it and verify that
-    // the selected label still identifies the same pinned revision.
-    const { canonicalHome, directory, executablePath } = await findSelectedSnapshotLaunch(
-      versionToOpen, await readSnapshots(), chvmHome
-    );
+      });
     if (isMacOSArm()) await verifyMacBundleEntry(directory);
     if (preview && options.disableCors) throw new Error('Preview Chromium must retain normal browser security.');
     if (preview?.architecture === 'x86_64' && !(await canRunIntelMacPreview())) {
