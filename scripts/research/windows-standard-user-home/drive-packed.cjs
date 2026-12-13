@@ -35,6 +35,7 @@ async function main() {
   const denied = join(preview, 'unexpected.trace');
   const normalReceipt = join(ordinary, 'installed.json');
   const normalCatalog = join(ordinary, 'available.json');
+  const normalLock = join(ordinary, 'chvm.lock');
   const normalExe = join(ordinary, 'installs', label, 'chrome.exe');
   const previewExe = join(preview, 'installs', label, 'chrome.exe');
 
@@ -114,9 +115,14 @@ async function main() {
     await fs.writeFile(normalReceipt, JSON.stringify({
       [label]: { path: dirname(normalExe), revision: ordinaryRev, installedAt: '2026-01-01T00:00:00Z', size: 22 },
     }) + '\n', { flag: 'wx' });
+    // Model a previously used ordinary home. An ordinary unknown install
+    // can acquire and release its own lock; the stable lock sentinel must
+    // already exist and stay byte-for-byte unchanged.
+    await fs.writeFile(normalLock, '{"pid":1234,"timestamp":1767225600000}\n', { flag: 'wx' });
     phase = 22;
+    const normalPaths = [normalReceipt, normalCatalog, normalExe, normalLock];
     const normalKeys = (await fs.readdir(ordinary)).sort();
-    const original = [normalReceipt, normalCatalog, normalExe].map((path) => readFileSync(path));
+    const original = normalPaths.map((path) => readFileSync(path));
     assert.equal(status(fixtureRoute(undefined, ['--version']), 0), version);
     phase = 23;
     const ordinaryLookup = status(fixtureRoute(undefined, ['which', label]), 0);
@@ -159,17 +165,23 @@ async function main() {
     const beforeRemove = invocations;
     assert.match(fixtureRoute('1', ['open', previewRev]).stderr, /cannot launch/);
     assert.equal(invocations, beforeRemove);
-    assert.deepEqual([normalReceipt, normalCatalog, normalExe].map((path) => readFileSync(path)), original);
+    assert.deepEqual(normalPaths.map((path) => readFileSync(path)), original);
 
     phase = 50;
     status(fixtureRoute('1', ['uninstall', previewRev]), 0);
     phase = 51;
     await assertMissing(previewExe);
+    phase = 52;
     assert.deepEqual(JSON.parse(await fs.readFile(join(preview, 'installed.json'), 'utf8')), {});
+    phase = 53;
     status(fixtureRoute('1', ['which', previewRev]), 1);
+    phase = 54;
     assert.deepEqual((await fs.readFile(trace, 'utf8')).trim().split('\n'), ['metadata', 'archive']);
-    assert.deepEqual([normalReceipt, normalCatalog, normalExe].map((path) => readFileSync(path)), original);
+    phase = 55;
+    assert.deepEqual(normalPaths.map((path) => readFileSync(path)), original);
+    phase = 56;
     assert.deepEqual((await fs.readdir(ordinary)).sort(), normalKeys);
+    phase = 57;
     await assertMissing(denied);
   } finally {
     for (const root of [ordinary, preview]) {

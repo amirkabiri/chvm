@@ -19,8 +19,8 @@ preview root, while all ordinary requests keep the ordinary root. It tests:
   The sole accepted cold request and response are in-memory fixture data and
   a ZIP whose `chrome.exe` is plain text, not an executable. The preload
   rejects every subprocess and any unexpected network or extra request.
-- Bytewise preservation of the same-label ordinary record, catalog and inert
-  file through preview changes; both protected root identities remain held
+- Bytewise preservation of the same-label ordinary record, catalog, existing
+  lock sentinel and inert file through preview changes; both protected root identities remain held
   and unchanged after the route, and its isolated state is removed.
 
 Neither the adapter nor mock input is added to the package or production
