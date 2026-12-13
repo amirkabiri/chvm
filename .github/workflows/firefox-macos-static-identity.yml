@@ -59,13 +59,15 @@ jobs:
           PY
           )"
           /usr/bin/curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 150 --max-filesize 209715200 "$base/mac/en-US/Firefox%20153.9.0esr.dmg" -o "$work/browser.dmg"
+          test "$hash" = 471e851548b55036461f326f7d44726ae8015d45275843ad53bfd92f1227cee901c19cab3f86ca9c03baf142e83e5db70e17a74c0d0bcc512cbcf1612c481526
           actual="$(/usr/bin/shasum -a 512 "$work/browser.dmg" | awk '{ print $1 }')"
           test "$actual" = "$hash"
           printf 'Verified exact Mozilla DMG checksum: %s\n' "$hash"
           /usr/bin/hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$work/mount" "$work/browser.dmg" >/dev/null
           mounted=1
           app="$work/mount/Firefox.app"
-          /usr/bin/codesign --verify --deep --strict --all-architectures -R 'anchor apple generic and identifier "org.mozilla.firefox" and certificate leaf[subject.OU] = "43AQ936H96"' "$app"
+          /usr/bin/codesign --verify --deep --strict --all-architectures "$app"
+          /usr/bin/codesign --verify --strict --all-architectures -R='anchor apple generic and identifier "org.mozilla.firefox" and certificate leaf[subject.OU] = "43AQ936H96"' "$app"
           version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")"
           case "$version" in 153.9.0|153.9.0esr) ;; *) exit 1 ;; esac
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")" = firefox
