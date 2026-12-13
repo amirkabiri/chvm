@@ -16,21 +16,40 @@ globalThis.fetch = async input => {
   return new Response(null, { status: 503 });
 };
 
+let lookedForHelper = false;
+let eligibleHelperMode = false;
+let observedCounts;
+const stat = fs.lstatSync;
+fs.lstatSync = function(file) {
+  const result = Reflect.apply(stat, this, arguments);
+  if (typeof file === 'string' && path.basename(file) === 'chvm-diagnostics-macos-arm64') {
+    lookedForHelper = true;
+    eligibleHelperMode = Boolean(result?.isFile() && (result.mode & 0o111) !== 0 &&
+      (result.mode & 0o6022) === 0);
+  }
+  return result;
+};
 const listenerCount = process.listenerCount;
 process.listenerCount = function(event) {
   const count = Reflect.apply(listenerCount, this, [event]);
-  if ((event === 'SIGINT' || event === 'SIGTERM') &&
-      /\bwriteJoined\b/.test(new Error().stack ?? '')) {
-    const sigint = Reflect.apply(listenerCount, process, ['SIGINT']);
-    const sigterm = Reflect.apply(listenerCount, process, ['SIGTERM']);
-    const signalExit = process.__signal_exit_emitter__?.count;
-    const gate = process.env.CHVM_FIXTURE_COMPLETION_RECEIPT + '.gate';
-    fs.appendFileSync(gate, JSON.stringify({
-      sigint, sigterm, bundledSignalExitPresent: Number.isSafeInteger(signalExit) && signalExit > 0,
-    }) + '\n');
+  if (lookedForHelper && !observedCounts && (event === 'SIGINT' || event === 'SIGTERM')) {
+    observedCounts = {
+      sigint: Reflect.apply(listenerCount, process, ['SIGINT']),
+      sigterm: Reflect.apply(listenerCount, process, ['SIGTERM']),
+    };
   }
   return count;
 };
+process.once('exit', () => {
+  const signalExit = process.__signal_exit_emitter__?.count;
+  const report = {
+    lookedForHelper, eligibleHelperMode, counts: observedCounts ?? null,
+    bundledSignalExitPresent: Number.isSafeInteger(signalExit) && signalExit > 0,
+    appleSilicon: process.platform === 'darwin' && process.arch === 'arm64',
+    optInSeen: process.env.CHVM_PRIVATE_MAC_DIAGNOSTICS_REHEARSAL === '1',
+  };
+  fs.writeFileSync(process.env.CHVM_FIXTURE_COMPLETION_RECEIPT + '.gate', JSON.stringify(report) + '\n');
+});
 
 const spawn = child.spawn;
 let calls = 0;

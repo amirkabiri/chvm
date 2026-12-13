@@ -62,10 +62,9 @@ with tempfile.TemporaryDirectory(prefix="chvm-private-update-join.", dir=Path.ho
         assert actual == expected, "primary command result changed"
         if supported and not receipt.exists():
             gate = Path(str(receipt) + ".gate")
-            assert gate.exists(), "eligible completion did not reach the signal-ownership check"
+            assert gate.exists(), "fixture did not record completion guards"
             (observation,) = map(json.loads, gate.read_text().splitlines())
-            assert observation["sigint"] or observation["sigterm"], "eligible completion reached the check without competing listeners"
-            print(json.dumps({"case": label, "existingSignalHandlers": observation,
+            print(json.dumps({"case": label, "privateCompletionGuards": observation,
                               "liveHelperStarted": False}), flush=True)
             blocked += 1
         elif supported:
@@ -79,7 +78,7 @@ with tempfile.TemporaryDirectory(prefix="chvm-private-update-join.", dir=Path.ho
         print("Older macOS: no helper attempted, including after explicit opt-in.")
         sys.exit(0)
 
-    assert blocked == 0, "typed update completion cannot skip the installed CLI's signal handlers"
+    assert blocked == 0, "installed command did not start the expected private helper (see guard evidence)"
 
     def history():
         return subprocess.check_output([helper, "read-v1", home], env={}, timeout=3)
