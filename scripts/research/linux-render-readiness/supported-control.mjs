@@ -162,6 +162,7 @@ function cdp(child) {
 async function probe(root, hostNet, expectedVersion) {
   assert.equal(expectedVersion, '159.0.8154.59', 'Only the selected supported control is admissible');
   const network = await requireIsolation(hostNet);
+  console.log(JSON.stringify({ externalIsolation: true }));
   testSelector();
 
   const binary = realpathSync(join(root, 'chrome-linux64/chrome'));
@@ -201,14 +202,17 @@ async function probe(root, hostNet, expectedVersion) {
     const brokerBefore = proc(broker);
     assert.equal(readlinkSync('/proc/' + broker + '/ns/net'), network);
     assert.equal(readlinkSync('/proc/' + broker + '/exe'), binary);
-    console.log(JSON.stringify({ externalIsolation: true, exactLiveProduct: expectedVersion }));
+    console.log(JSON.stringify({ exactLiveProduct: expectedVersion }));
 
     const { targetId } = await dev.call('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await dev.call('Target.attachToTarget', { targetId, flatten: true });
     await dev.call('Page.enable', {}, sessionId);
     await dev.call('Page.bringToFront', {}, sessionId);
     await dev.call('Tracing.start', {
-      traceConfig: { includedCategories: ['disabled-by-default-devtools.timeline'] },
+      traceConfig: {
+        includedCategories: ['disabled-by-default-devtools.timeline'], excludedCategories: ['*'],
+        recordMode: 'recordUntilFull', traceBufferSizeInKb: 1024,
+      },
       transferMode: 'ReportEvents',
     }, sessionId);
     const navigation = await dev.call('Page.navigate', { url }, sessionId);
