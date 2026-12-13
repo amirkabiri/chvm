@@ -1,3 +1,15 @@
+## [1.20.1](https://github.com/amirkabiri/chvm/compare/v1.20.0...v1.20.1) (2026-12-13)
+
+### 🐛 Bug Fixes
+
+* report unconfirmed Apple Silicon Chromium launch requests ([#470](https://github.com/amirkabiri/chvm/issues/470)) ([8f3d21e](https://github.com/amirkabiri/chvm/commit/8f3d21e8ed823dc95dcc583084b0a5ef59ba357a))
+
+### 📚 Documentation
+
+* distinguish Apple Silicon Early Access installs from runtime proof ([#464](https://github.com/amirkabiri/chvm/issues/464)) ([e801557](https://github.com/amirkabiri/chvm/commit/e801557ef461404ada8739ce9733e813c9249854))
+* let desktop comparison users start without a checkout ([#463](https://github.com/amirkabiri/chvm/issues/463)) ([291fcfb](https://github.com/amirkabiri/chvm/commit/291fcfb3155e307cf858ed2fc621f4b1302941e0))
+* show the supported Firefox ESR launch in the CLI guide ([#460](https://github.com/amirkabiri/chvm/issues/460)) ([2ea0ebb](https://github.com/amirkabiri/chvm/commit/2ea0ebbc9823506209c8545b3cf4c9fdb2591799))
+
 ## [1.20.0](https://github.com/amirkabiri/chvm/compare/v1.19.2...v1.20.0) (2026-12-13)
 
 ### ✨ Features

@@ -48,6 +48,40 @@ async function verifyMacBundleEntry(directory: string): Promise<void> {
   throw new Error('The installed Chromium app bundle does not name its managed Chromium executable.');
 }
 
+const HISTORICAL_MAC_DISPATCH_TIMEOUT_MS = 10_000;
+
+async function dispatchHistoricalMacPreview(directory: string, args: string[]): Promise<void> {
+  const result = await new Promise<'accepted' | 'timed-out' | 'unconfirmed'>(finish => {
+    try {
+      execFile('/usr/bin/open', ['-n', '-a', directory, '--args', ...args], {
+        shell: false,
+        timeout: HISTORICAL_MAC_DISPATCH_TIMEOUT_MS,
+        killSignal: 'SIGKILL',
+        maxBuffer: 4096,
+      }, error => {
+        if (!error) {
+          finish('accepted');
+          return;
+        }
+        // Terminating the launcher does not cancel a request already handed to
+        // LaunchServices. Do not retry or forward paths, args, or child output.
+        finish(error.killed && error.signal === 'SIGKILL' && error.code == null
+          ? 'timed-out' : 'unconfirmed');
+      });
+    } catch {
+      finish('unconfirmed');
+    }
+  });
+
+  if (result === 'timed-out') {
+    throw new Error('macOS did not confirm the launch request within 10 seconds. Chromium may still open.');
+  }
+  if (result === 'unconfirmed') {
+    throw new Error('macOS did not confirm the launch request. Chromium startup is unknown.');
+  }
+  console.log('macOS accepted the launch request. Chromium startup is not verified.');
+}
+
 async function ensureDirectProfileDirectory(directory: string): Promise<void> {
   // mkdir without recursive traversal cannot create children through an
   // existing directory link. Validate each component before using it.
@@ -133,6 +167,10 @@ export async function openCommand(
 
     // macOS
     if (isMacOSArm()) {
+      if (preview && priorPreview) {
+        await dispatchHistoricalMacPreview(directory, args);
+        return;
+      }
       // Use LaunchServices without asking a shell to reparse paths or flags.
       // A new app process can hand off to the browser already using this profile.
       await new Promise<void>((complete, fail) => {

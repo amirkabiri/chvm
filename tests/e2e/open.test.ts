@@ -284,4 +284,105 @@ describe('chvm open (bundled CLI, offline)', () => {
     expect(failure.stderr).toContain('Error: controlled launch failure');
     expect(failure.stderr.match(/Error:/g)).toHaveLength(1);
   });
+
+  (macArm ? it : it.skip)('bounds historical Apple Silicon dispatch without inferring a browser outcome', () => {
+    const previewVersion = '50.0.2661.0';
+    const previewHome = join(home, 'historical inert home');
+    const app = join(previewHome, 'installs', previewVersion + '.app');
+    const executable = join(app, 'Contents', 'MacOS', 'Chromium');
+    mkdirSync(dirname(executable), { recursive: true });
+    writeFileSync(executable, 'fixture, not a browser', { mode: 0o755 });
+    writeFileSync(join(app, 'Contents', 'Info.plist'),
+      '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>' +
+      '<key>CFBundleExecutable</key><string>Chromium</string></dict></plist>');
+    writeFileSync(join(previewHome, 'installed.json'),
+      JSON.stringify({ [previewVersion]: { path: app, revision: '378085' } }));
+    writeFileSync(join(previewHome, 'available.json'), '[]');
+
+    const preload = join(home, 'historical-inert-dispatch.cjs');
+    const trace = join(home, 'historical-dispatch.jsonl');
+    const marker = 'PRIVATE_FIXTURE_STDERR';
+    writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      "const child = require('node:child_process');",
+      "const nativeExecFile = child.execFile;",
+      "child.execFile = (file, args, options, callback) => {",
+      "  if (file === '/usr/libexec/PlistBuddy') return nativeExecFile(file, args, options, callback);",
+      "  if (file === '/usr/bin/arch') { queueMicrotask(() => callback(null, '1\\n')); return; }",
+      "  if (file !== '/usr/bin/open') throw new Error('unexpected executable');",
+      "  fs.appendFileSync(process.env.CHVM_TEST_LAUNCH_TRACE, JSON.stringify({ file, args, options }) + '\\n');",
+      "  const fixture = process.env.CHVM_TEST_LAUNCH_FIXTURE;",
+      "  if (fixture === 'rejected') {",
+      "    return nativeExecFile(process.execPath, ['-e', 'process.stderr.write(\"PRIVATE_FIXTURE_STDERR\"); process.exit(7)'], options, callback);",
+      "  }",
+      "  if (fixture === 'over-output') {",
+      "    return nativeExecFile(process.execPath, ['-e', 'process.stderr.write(\"PRIVATE_FIXTURE_STDERR\".repeat(1000))'], options, callback);",
+      "  }",
+      "  if (fixture === 'timeout') {",
+      "    return nativeExecFile(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { ...options, timeout: 60 }, callback);",
+      "  }",
+      "  if (fixture !== 'accepted') throw new Error('unexpected fixture');",
+      "  return nativeExecFile(process.execPath, ['-e', ''], options, callback);",
+      "};",
+      "const custom = require('node:util').promisify.custom;",
+      "child.execFile[custom] = (...args) => new Promise((resolve, reject) => {",
+      "  child.execFile(...args, (error, stdout, stderr) => error ? reject(error) : resolve({ stdout, stderr }));",
+      "});",
+      "child.spawn = child.exec = () => { throw new Error('unexpected launch or shell'); };",
+      "globalThis.fetch = () => { throw new Error('unexpected network'); };",
+    ].join('\n'));
+
+    const cli = fileURLToPath(new URL('../../dist/cli.cjs', import.meta.url));
+    const run = (fixture: string, extra: string[] = []) => {
+      rmSync(trace, { force: true });
+      const result = spawnSync(process.execPath, ['--require', preload, cli, 'open', '50', ...extra], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          CHVM_HOME: previewHome,
+          CHVM_APPLE_SILICON_PREVIEW: '1',
+          CHVM_ERROR_REPORTING: '0',
+          CHVM_TEST_LAUNCH_FIXTURE: fixture,
+          CHVM_TEST_LAUNCH_TRACE: trace,
+          NO_COLOR: '1',
+        },
+        timeout: 8_000,
+      });
+      if (result.error) throw result.error;
+      return result;
+    };
+
+    const accepted = run('accepted');
+    expect(accepted.status).toBe(0);
+    expect(accepted.stdout).toContain('Opening Chromium 50.0.2661.0...');
+    expect(accepted.stdout).toContain('macOS accepted the launch request. Chromium startup is not verified.');
+    expect(accepted.stderr.trim()).toBe('Historical Chromium preview: use trusted local test pages, not everyday browsing.');
+    const launched = readFileSync(trace, 'utf8').trim().split('\n').map(row => JSON.parse(row));
+    expect(launched).toEqual([{
+      file: '/usr/bin/open',
+      args: ['-n', '-a', realpathSync.native(app), '--args', expect.any(String), 'about:blank'],
+      options: { shell: false, timeout: 10_000, killSignal: 'SIGKILL', maxBuffer: 4096 },
+    }]);
+    expect(launched[0].args[4]).toContain('--user-data-dir=' + join(realpathSync.native(previewHome), 'profiles', 'preview-'));
+
+    for (const fixture of ['rejected', 'over-output', 'timeout']) {
+      const failed = run(fixture);
+      const message = fixture === 'timeout'
+        ? 'macOS did not confirm the launch request within 10 seconds. Chromium may still open.'
+        : 'macOS did not confirm the launch request. Chromium startup is unknown.';
+      expect(failed.status).toBe(1);
+      expect(failed.stderr).toContain('Error: ' + message);
+      expect(failed.stderr.match(/Error:/g)).toHaveLength(1);
+      expect(failed.stdout).not.toContain('macOS accepted');
+      expect(failed.stderr).not.toContain(marker);
+      expect(failed.stderr).not.toContain(previewHome);
+      expect(failed.stderr).not.toContain('--user-data-dir');
+      expect(readFileSync(trace, 'utf8').trim().split('\n')).toHaveLength(1);
+    }
+
+    const refused = run('accepted', ['--disable-cors']);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('Preview Chromium must retain normal browser security.');
+    expect(existsSync(trace)).toBe(false);
+  });
 });
