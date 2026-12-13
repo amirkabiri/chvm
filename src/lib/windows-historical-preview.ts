@@ -76,12 +76,6 @@ export function assertWindowsHistoricalReceiptVacant(installed: Record<string, u
   }
 }
 
-export function refuseWindowsHistoricalLaunch(revision: string, receipt?: unknown): void {
-  if (reservedWindowsHistoricalRevision(revision) || hasWindowsHistoricalMarker(receipt)) {
-    throw new Error('chvm open does not launch the Windows Chromium 70 preview.');
-  }
-}
-
 // The reviewed executable hash binds the exact Chromium product version as
 // well as its bytes; separately read PE headers rather than trust a ZIP name.
 export async function verifyWindowsHistoricalExecutable(path: string): Promise<void> {
