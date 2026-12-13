@@ -10,6 +10,8 @@ const expected = {
 };
 const approvedTree = 'd'.repeat(40);
 const sourceTree = 'e'.repeat(40);
+const parentSha = 'f'.repeat(40);
+const parentTree = '8'.repeat(40);
 const markerPath = '.github/npm-preview-build-request.json';
 const runPath = 'actions/runs/' + expected.runId;
 const treePath = sha => 'git/trees/' + sha + '?recursive=1';
@@ -28,9 +30,19 @@ function fixture(raw = marked()) {
       status: 'completed', conclusion: 'success', path: '.github/workflows/npm-pr-preview.yml',
     }],
     ['git/commits/' + expected.policyCommit, { sha: expected.policyCommit, tree: { sha: approvedTree } }],
-    ['git/commits/' + expected.sourceCommit, { sha: expected.sourceCommit, tree: { sha: sourceTree } }],
+    ['git/commits/' + expected.sourceCommit, {
+      sha: expected.sourceCommit, tree: { sha: sourceTree }, parents: [{ sha: parentSha }],
+    }],
+    ['git/commits/' + parentSha, { sha: parentSha, tree: { sha: parentTree } }],
     [treePath(approvedTree), { sha: approvedTree, truncated: false, tree: structuredClone(policy) }],
-    [treePath(sourceTree), { sha: sourceTree, truncated: false, tree: [...policy, row(markerPath, markerSha)] }],
+    [treePath(sourceTree), { sha: sourceTree, truncated: false, tree: [
+      ...policy, { path: '.github', type: 'tree', mode: '040000', sha: '4'.repeat(40) },
+      row('README.md', '5'.repeat(40)), row(markerPath, markerSha),
+    ] }],
+    [treePath(parentTree), { sha: parentTree, truncated: false, tree: [
+      ...structuredClone(policy), { path: '.github', type: 'tree', mode: '040000', sha: '6'.repeat(40) },
+      row('README.md', '5'.repeat(40)), row(markerPath, '7'.repeat(40)),
+    ] }],
     ['git/blobs/' + markerSha, { sha: markerSha, size: blob.length, encoding: 'base64', content: blob.toString('base64') }],
   ]);
   return {
@@ -76,7 +88,7 @@ test('rejects changed static policy, complete-but-duplicated markers, or substit
   const b = fixture();
   const rows = b.replies.get(treePath(sourceTree)).tree;
   rows.push({ ...rows.at(-1) });
-  await assert.rejects(verifyPreviewSourceRun(expected, b.read), /exactly one preparation marker/);
+  await assert.rejects(verifyPreviewSourceRun(expected, b.read), /duplicated tree path/);
   const c = fixture();
   const bytes = c.replies.get('git/blobs/' + c.markerSha);
   bytes.content = Buffer.from(marked('368')).toString('base64');
@@ -93,4 +105,39 @@ test('rejects mismatched PR/head and noncanonical edited markers', async () => {
     const f = fixture(raw);
     await assert.rejects(verifyPreviewSourceRun(expected, f.read), reason);
   }
+});
+
+test('accepts adding the marker to a previously reviewed parent', async () => {
+  const f = fixture();
+  const before = f.replies.get(treePath(parentTree));
+  before.tree = before.tree.filter(row => row.path !== markerPath);
+  const evidence = await verifyPreviewSourceRun(expected, f.read);
+  assert.equal(evidence.markerBlob, f.markerSha);
+});
+
+test('rejects a second parent, a detached parent identity, and truncated Git trees', async () => {
+  const a = fixture();
+  a.replies.get('git/commits/' + expected.sourceCommit).parents.push({ sha: '6'.repeat(40) });
+  await assert.rejects(verifyPreviewSourceRun(expected, a.read), /exactly one Git parent/);
+  const b = fixture();
+  b.replies.get('git/commits/' + parentSha).sha = '6'.repeat(40);
+  await assert.rejects(verifyPreviewSourceRun(expected, b.read), /Unexpected commit identity/);
+  const c = fixture();
+  c.replies.get(treePath(parentTree)).truncated = true;
+  await assert.rejects(verifyPreviewSourceRun(expected, c.read), /Incomplete Git tree/);
+});
+
+test('rejects unrelated changes, including unrelated directory entries', async () => {
+  const a = fixture();
+  a.replies.get(treePath(sourceTree)).tree.find(row => row.path === 'README.md').mode = '100755';
+  await assert.rejects(verifyPreviewSourceRun(expected, a.read), /path other than the marker/);
+  const b = fixture();
+  b.replies.get(treePath(sourceTree)).tree.push({ path: '.github/extra', type: 'tree', mode: '040000', sha: '9'.repeat(40) });
+  await assert.rejects(verifyPreviewSourceRun(expected, b.read), /path other than the marker/);
+  const c = fixture();
+  c.replies.get(treePath(sourceTree)).tree.pop();
+  await assert.rejects(verifyPreviewSourceRun(expected, c.read), /exact regular file/);
+  const d = fixture();
+  d.replies.get(treePath(parentTree)).tree.find(row => row.path === markerPath).sha = d.markerSha;
+  await assert.rejects(verifyPreviewSourceRun(expected, d.read), /must change the marker/);
 });
