@@ -1,0 +1,84 @@
+import { execFile } from 'node:child_process';
+import { win32 } from 'node:path';
+
+const refused = () => new Error('Windows Chromium 70 preview needs a direct, private local chvm home and profile. Use a chvm home in your Windows user profile.');
+const windows = String.raw`C:\Windows`;
+const system = win32.join(windows, 'System32');
+const psDirectory = win32.join(system, 'WindowsPowerShell', 'v1.0');
+
+// Read-only filesystem admission. The stock host check must have verified
+// native x64 Windows at C:\Windows. Accept no unknown trustee with mutation
+// rights on ancestor directories or any access to the actual private paths.
+// This is not a guarantee against concurrent actors with the same or elevated SID.
+const probe = [
+  "$ErrorActionPreference = 'Stop'",
+  "$self = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+  "$system = 'S-1-5-18'",
+  "$administrators = 'S-1-5-32-544'",
+  "$installer = ([Security.Principal.NTAccount]::new('NT SERVICE','TrustedInstaller')).Translate([Security.Principal.SecurityIdentifier]).Value",
+  "$owners = @($self,$system,$administrators,$installer)",
+  "$private = @($self,$system,$administrators)",
+  "$allow = [Security.AccessControl.AceQualifier]::AccessAllowed",
+  "$deny = [Security.AccessControl.AceQualifier]::AccessDenied",
+  "function Test-Directory([string]$path,[bool]$isPrivate) {",
+  "  $item = Get-Item -LiteralPath $path -Force",
+  "  if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Indirect directory' }",
+  "  $acl = Get-Acl -LiteralPath $path",
+  "  $sd = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(),0)",
+  "  if (!$acl.AreAccessRulesCanonical -or $null -eq $sd.DiscretionaryAcl -or $sd.DiscretionaryAcl.Count -gt 96) { throw 'Unverifiable ACL' }",
+  "  if ($sd.Owner.Value -notin $owners -or ($isPrivate -and $sd.Owner.Value -notin $private)) { throw 'Foreign owner' }",
+  "  $selfAllowed = $false",
+  "  foreach ($ace in $sd.DiscretionaryAcl) {",
+  "    if ($ace -isnot [Security.AccessControl.CommonAce] -or $ace.IsCallback -or $ace.AceQualifier -notin @($allow,$deny)) { throw 'Unexpected ACE' }",
+  "    if ($ace.AceFlags -band [Security.AccessControl.AceFlags]::InheritOnly) { continue }",
+  "    if ($ace.AceQualifier -ne $allow) { continue }",
+  "    $who = $ace.SecurityIdentifier.Value",
+  "    if ($who -eq $self -and (($ace.AccessMask -band 0x001f01ff) -eq 0x001f01ff)) { $selfAllowed = $true }",
+  "    if ($isPrivate -and $who -notin $private) { throw 'Nonprivate grant' }",
+  "    # Deny replacement, redirected attributes and privilege changes by other principals.",
+  "    # Create/write data to unrelated children of an ancestor is not a replacement grant.",
+  "    if (!$isPrivate -and $who -notin $owners -and ($ace.AccessMask -band 0x500d0150)) { throw 'Mutable ancestor' }",
+  "  }",
+  "  if ($isPrivate -and !$selfAllowed) { throw 'No direct owner full-access ACE' }",
+  "}",
+  "$paths = ConvertFrom-Json $env:CHVM_PREVIEW_PRIVATE_PATHS",
+  "if ($paths.Count -lt 1 -or $paths.Count -gt 4) { throw 'Invalid scope' }",
+  "foreach ($path in $paths) {",
+  "  if ($path -cnotmatch '^[A-Za-z]:\\\\' -or $path.Length -gt 32000) { throw 'Not local drive path' }",
+  "  $root = [IO.Path]::GetPathRoot($path)",
+  "  $drive = [IO.DriveInfo]::new($root)",
+  "  if ($drive.DriveType -ne [IO.DriveType]::Fixed -or $drive.DriveFormat -ne 'NTFS') { throw 'Not local NTFS' }",
+  "  $stack = [Collections.Generic.Stack[string]]::new()",
+  "  $parent = [IO.Directory]::GetParent($path)",
+  "  while ($null -ne $parent) {",
+  "    if ($stack.Count -gt 32) { throw 'Depth limit' }",
+  "    $stack.Push($parent.FullName)",
+  "    $parent = $parent.Parent",
+  "  }",
+  "  while ($stack.Count -gt 0) { Test-Directory ($stack.Pop()) $false }",
+  "  Test-Directory $path $true",
+  "}",
+  "[Console]::WriteLine('chvm-private-paths=verified')",
+].join('\n');
+
+export async function assertWindowsPreviewPrivatePaths(paths: readonly string[]): Promise<void> {
+  try {
+    const stdout = await new Promise<string>((accept, reject) => {
+      const child = execFile(win32.join(psDirectory, 'powershell.exe'), [
+        '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', probe,
+      ], {
+        shell: false, encoding: 'utf8', timeout: 8_000, maxBuffer: 4_096, windowsHide: true,
+        cwd: system,
+        env: {
+          SystemRoot: windows, WINDIR: windows, PATH: system,
+          PSModulePath: win32.join(psDirectory, 'Modules'),
+          CHVM_PREVIEW_PRIVATE_PATHS: JSON.stringify(paths),
+        },
+      }, (error, output, stderr) => error || stderr ? reject(refused()) : accept(output));
+      child.stdin?.end();
+    });
+    if (stdout.replace(/\r?\n$/, '') !== 'chvm-private-paths=verified') throw refused();
+  } catch {
+    throw refused();
+  }
+}
