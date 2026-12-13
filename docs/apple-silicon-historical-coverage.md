@@ -1,11 +1,13 @@
 # Testing older Chromium on Apple Silicon
 
-This is research, not a new supported range. The ordinary Mac ARM64 catalog still starts at milestone 93. The currently shipped [native render evidence](verified-browser-coverage.md) covers named Chromium 108 and 138 snapshots, not every version between them.
+The ordinary Mac ARM64 catalog starts at milestone 93. The shipped [Apple Silicon Early Access preview](apple-silicon-host-preview.md) exposes older snapshots from milestone 50 through the normal commands. That is install availability, not a claim that every build launches or renders. This page records the research evidence and test plan.
 
 | Candidate | Exact archived bundle metadata | What we haven't verified |
 | --- | --- | --- |
 | Native ARM64 | `Mac_Arm/882387`, Chromium `92.0.4506.0`; [archive inspection on macOS](https://github.com/amirkabiri/chvm/actions/runs/47625926776/job/146007237819) | Launch, rendering and runtime sandbox behavior |
-| Intel x64, Rosetta candidate | `Mac/378085`, Chromium `50.0.2661.0`; main app, framework and selected helper are x86_64 | Launch, rendering and actual translation on Apple Silicon |
+| Intel x64 via Rosetta | `Mac/378085`, Chromium `50.0.2661.0`; main app, framework and selected helper are x86_64 | A usable browser window and successful rendering |
+
+On one physical M1, M50 started under Rosetta but showed a blank window, M70 opened, and M80 did not reach a usable window. See the [launch investigation](https://github.com/amirkabiri/chvm/issues/353). Separately, [native CI render evidence](verified-browser-coverage.md) covers named M108 and M138 snapshots, not the range between them.
 
 These are exact Chromium **snapshot revisions**, not the similarly numbered Google Chrome stable releases. [Chromium's archive notes](https://www.chromium.org/getting-involved/download-chromium/#downloading-old-builds-of-chrome--chromium) explain the distinction. [Apple documents general-purpose Rosetta through macOS 27](https://developer.apple.com/news/?id=w5ngl9k2). That does not guarantee a build will start on a particular Mac.
 
@@ -24,7 +26,7 @@ The four entries below already exist in the ordinary ARM catalog. An archive-onl
 
 See the [recorded object generations and checksums](research/apple-silicon-native-archive-anchors.json) and [partial inspection results](research/apple-silicon-native-anchor-headers.json). The range reads checked each HTTP 206 response against the pinned generation and object metadata, used the ZIP directory to locate the three exact members, and checked the complete plist against its member CRC. They did not verify the complete ZIP checksum, test launch, or change the catalog labels.
 
-Use the already-rendered M108 snapshot as a control in the same offline guest before testing M92. Then test the ordinary floor at M93 and a midpoint at M100. Use M96 and M104 to narrow gaps if outcomes differ; a pass at either endpoint does not imply anything about the builds between them. Keep the Intel/Rosetta track separate: the [issue](https://github.com/amirkabiri/chvm/issues/142) also records M60, M70 and M80 candidates, none verified under Rosetta.
+Use the already-rendered M108 snapshot as a control in the same offline guest before testing M92. Then test the ordinary floor at M93 and a midpoint at M100. Use M96 and M104 to narrow gaps if outcomes differ; a pass at either endpoint does not imply anything about the builds between them. Keep the Intel/Rosetta track separate. Use the reported M70 launch as a comparison point, not as controlled render evidence for the other builds.
 
 The [moving upstream ARM pointer](https://storage.googleapis.com/chromium-browser-snapshots/Mac_Arm/LAST_CHANGE) returned revision `1763829` in the same check. Its generation-pinned archive returned HTTP 200 with matching headers, but it is not in chvm's ordinary catalog. This observation is not a valid reason to change chvm's `latest` alias or claim that this is the latest stable Chrome release.
 
@@ -33,9 +35,9 @@ The [moving upstream ARM pointer](https://storage.googleapis.com/chromium-browse
 1. Verify the official archive bytes, executable architecture and declared version. Stage the complete bundle in a temporary tree, preserving the original files and reviewed in-bundle framework links. Check its static signature without re-signing it. These checks do not launch the browser or prove it can run.
 2. For runtime testing, use a fresh disposable macOS guest whose host configuration exposes [no virtual network devices](https://developer.apple.com/documentation/virtualization/vzvirtualmachineconfiguration/networkdevices). Transfer only the verified artifact and inert fixture, without a shared writable host directory or personal account. Confirm that a loopback-only test server works inside the guest and no external network interface is attached. Leave macOS and Chromium security settings unchanged.
 3. Test the ARM build first. Require the expected browser version, actual native execution, and a rendered local page in a fresh profile. Test M50 separately on an eligible guest with Rosetta already available and verified translation. [Old headless mode started at milestone 59 on Mac](https://developer.chrome.com/docs/automation-and-testing/headless-chrome-shell); M50 needs a GUI test. Never install or activate Rosetta automatically.
-4. Only after a successful trial, offer the verified build by explicit exact revision, without changing the other architecture's selection or existing installs. Use more verified milestone samples to fill gaps rather than claiming a continuous range.
+4. Only after a successful trial, record native runtime support for that exact revision. Keep Early Access install availability distinct from launch verification, and do not infer support for neighboring milestones.
 
-**M92 staging requirement.** The ordinary installer extracts a ZIP link entry as a regular file, as an inert archive test confirmed. For M92, preserve and verify the six exact framework links using the layout checked by the [pinned static inspection script](../scripts/stage-mac-arm-historical-archive.py). That script removes its temporary bundle by default and does not launch Chromium. Do not use ordinary installation as the preparation step for this runtime trial.
+**M92 manual staging requirement.** An inert test of the ordinary archive extractor found that it treats a ZIP link entry as a regular file. This is separate from the Early Access staging path. For M92, preserve and verify the six exact framework links using the layout checked by the [pinned static inspection script](../scripts/stage-mac-arm-historical-archive.py). That script removes its temporary bundle by default and does not launch Chromium. Do not use ordinary installation as the preparation step for this runtime trial.
 
 **M50 staging requirement.** Use the same static script with `--intel-m50` and the exact local `Mac/378085` ZIP. Its older framework layout has no symlinks. The helper checks the archive digest, staged bundle version and x86_64 headers, and removes the temporary bundle by default. It does not launch Chromium, invoke Rosetta, or add catalog support.
 
