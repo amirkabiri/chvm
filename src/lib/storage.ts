@@ -9,6 +9,7 @@ import fs from 'fs/promises';
 import { CachedChromiumCatalogTooLarge, readCachedChromiumCatalog } from './cached-chromium-catalog.js';
 import { encodeInstalledRegistry, readInstalledRegistryBytes } from './installed-registry-encoding.js';
 import { catalogPath, getManifestTarget, includesScopedCatalog } from './chromium-catalog-target.js';
+import { assertWindowsHistoricalReceiptVacant, type windowsHistoricalMarker } from './windows-historical-preview.js';
 
 // The ordinary on-disk cache may predate the current upstream manifest.
 // Only the fields the snapshot CLI consumes are part of this boundary.
@@ -23,6 +24,7 @@ export interface InstalledVersion {
   path: string;
   installedAt: string;
   size: number;
+  windowsHistoricalPreview?: typeof windowsHistoricalMarker;
 }
 
 type InstalledRegistry = Record<string, unknown>;
@@ -32,6 +34,7 @@ export interface VersionInfo {
   revision: string;
   path: string;
   size: number;
+  windowsHistoricalPreview?: typeof windowsHistoricalMarker;
 }
 
 export function getChvmHome(): string {
@@ -184,11 +187,16 @@ async function withAddedReceipt(
 ): Promise<InstalledRegistry> {
   const installed = await readRegistryForWrite(chvmHome);
 
+  if (versionInfo.windowsHistoricalPreview !== undefined) {
+    assertWindowsHistoricalReceiptVacant(installed);
+    if (Object.hasOwn(installed, versionInfo.version)) throw new Error('The Windows Chromium 70 preview label is already recorded.');
+  }
   const receipt: InstalledVersion = {
     revision: versionInfo.revision,
     path: versionInfo.path,
     installedAt: new Date().toISOString(),
     size: versionInfo.size,
+    ...(versionInfo.windowsHistoricalPreview !== undefined ? { windowsHistoricalPreview: versionInfo.windowsHistoricalPreview } : {}),
   };
   installed[versionInfo.version] = receipt;
   return installed;
