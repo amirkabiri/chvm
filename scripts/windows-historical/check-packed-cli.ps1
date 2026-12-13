@@ -147,7 +147,7 @@ for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
   }
   $null = Invoke-Packed @('install','587812') $true
   foreach ($query in @('587811','70.0.3538.0','70','70.0','70.0.3538')) {
-    if ((Invoke-Packed @('open',$query,'--disable-cors') $true) -notmatch 'does not launch the Windows Chromium 70 preview') {
+    if ((Invoke-Packed @('open',$query,'--disable-cors') $true) -notmatch 'must retain normal browser security') {
       throw "The cold preview open guard did not identify $query before download."
     }
   }
@@ -204,7 +204,7 @@ for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
         }
       }
       foreach ($query in @('71.0.0.0','70.0.3538.0','587811')) {
-        if ((Invoke-Packed @('open',$query) $true) -notmatch 'does not launch the Windows Chromium 70 preview') {
+        if ((Invoke-Packed @('open',$query) $true) -notmatch 'Install the Windows Chromium 70 preview explicitly|preview is unavailable or not enabled|preview receipt is invalid') {
           throw 'An ordinary catalog row or stale receipt escaped the reserved revision launch check.'
         }
       }
@@ -247,7 +247,13 @@ for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
   foreach ($gate in @('1','0')) {
     $env:CHVM_WINDOWS_HISTORICAL_PREVIEW = $gate
     foreach ($query in @('587811','70.0.3538.0','70')) {
-      $null = Invoke-Packed @('open',$query,'--disable-cors') $true
+      if ($gate -ceq '1') {
+        if ((Invoke-Packed @('open',$query,'--disable-cors') $true) -notmatch 'must retain normal browser security') {
+          throw 'An explicit security disable was not rejected.'
+        }
+      } else {
+        $null = Invoke-Packed @('open',$query) $true
+      }
     }
   }
   $null = Invoke-Packed @('which','587811','--json') $true
