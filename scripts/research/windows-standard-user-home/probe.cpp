@@ -1,6 +1,8 @@
 // Disposable proof; only newly minted account and fixed synthetic leaves.
 #include "probe-common.hpp"
+#include <algorithm>
 #include <cstring>
+#include <shlobj.h>
 #include <memory>
 #include <userenv.h>
 #include <winternl.h>
@@ -256,6 +258,27 @@ static std::wstring registered_profile(HANDLE user) {
   return path;
 }
 
+static std::wstring known_local_data() {
+  // A null shell token intentionally means this verified process user. Refuse
+  // any additional thread impersonation rather than resolve another user's folder.
+  Handle effective;
+  const BOOL impersonating = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &effective.value);
+  need(!impersonating && GetLastError() == ERROR_NO_TOKEN, "verified primary token is effective for Known Folder query");
+  PWSTR path = nullptr;
+  const HRESULT status = SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &path);
+  if (FAILED(status) || !path) {
+    CoTaskMemFree(path);
+    throw Failure{"OS-resolved LocalAppData Known Folder is unavailable", static_cast<DWORD>(status)};
+  }
+  const std::wstring result(path);
+  CoTaskMemFree(path);
+  need(result.size() >= 6 && result.size() <= 220 && result[1] == L':' && result[2] == L'\\' &&
+       result.find(L':', 2) == std::wstring::npos &&
+       result.find_first_of(L"/\r\n") == std::wstring::npos && result.back() != L'\\',
+       "LocalAppData must be a bounded absolute local Windows path");
+  return result;
+}
+
 static std::vector<std::unique_ptr<Handle>> admit_profile_path(const std::wstring& path, PSID user) {
   std::vector<std::unique_ptr<Handle>> held;
   const auto drive = path.substr(0, 3);
@@ -286,9 +309,27 @@ static std::vector<std::unique_ptr<Handle>> admit_profile_path(const std::wstrin
     const DWORD category = !home.owner || !IsValidSid(home.owner) ? 1
       : IsWellKnownSid(home.owner, WinLocalSystemSid) ? 2
       : IsWellKnownSid(home.owner, WinBuiltinAdministratorsSid) ? 3 : 4;
-    throw Failure{"actual standard Windows profile owner is the standard user", category};
+    throw Failure{"LocalAppData boundary is exactly user-owned", category};
   }
   return held;
+}
+
+static void require_registered_path(const std::wstring& registered, const std::wstring& known) {
+  need(known.size() > registered.size() && known[registered.size()] == L'\\' &&
+       CompareStringOrdinal(registered.c_str(), static_cast<int>(registered.size()),
+         known.c_str(), static_cast<int>(registered.size()), TRUE) == CSTR_EQUAL,
+       "LocalAppData must belong to the registered standard-user profile");
+}
+
+static void verify_registered_parent(const std::wstring& registered,
+                                     const std::vector<std::unique_ptr<Handle>>& held) {
+  const size_t profile_depth = 1 + static_cast<size_t>(std::count(registered.begin() + 3, registered.end(), L'\\'));
+  need(profile_depth < held.size() - 1, "registered profile is a strict held ancestor");
+  Handle reference(CreateFileW(registered.c_str(), read_directory, hold_directory, nullptr, OPEN_EXISTING,
+       FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  need(reference.value != INVALID_HANDLE_VALUE, "open exact registered-profile reference", GetLastError());
+  need(identical(identity(reference.value), identity(held[profile_depth]->value)),
+       "registered profile reference matches its held ancestor");
 }
 
 static std::wstring upper_ascii(std::wstring text) {
@@ -303,11 +344,14 @@ static void check_siblings() {
   check_primary_identity(GetCurrentProcess(), owner);
   const auto meta = token_info(token.value, TokenUser);
   auto* user = reinterpret_cast<const TOKEN_USER*>(meta.data())->User.Sid;
-  const auto profile = registered_profile(token.value);
+  const auto registered = registered_profile(token.value);
+  const auto profile = known_local_data();
+  require_registered_path(registered, profile);
   auto held = admit_profile_path(profile, user);
+  verify_registered_parent(registered, held);
   const auto home = held.back()->value;
   const auto home_id = identity(home);
-  std::cout << "Actual loaded standard-user profile and complete same-NTFS non-reparse ancestry admitted.\n";
+  std::cout << "OS-resolved LocalAppData and its held same-NTFS ancestry admitted; final boundary is user-owned.\n";
 
   const auto unique = L"chvm-profile-fixture-" + random_hex();
   const auto ordinary_name = unique + L"-ordinary", preview_name = unique + L"-preview";
@@ -377,7 +421,7 @@ static int child_failure(const Failure& e) {
   else if (stage == "profile is on a fixed local drive") category = 23;
   else if (stage == "hold Windows profile volume root") category = 24;
   else if (stage == "profile is neither drive root nor direct drive child") category = 25;
-  else if (stage == "actual standard Windows profile owner is the standard user") category = 26;
+  else if (stage == "LocalAppData boundary is exactly user-owned") category = 26;
   else if (stage == "stock ancestor ACL admitted") category = 27;
   else if (stage == "stock drive root ACL admitted") category = 28;
   else if (stage == "open single leaf by held ancestor") category = 29;
@@ -387,6 +431,13 @@ static int child_failure(const Failure& e) {
   else if (stage == "unheld positive rename control") category = 31;
   else if (stage == "held preview root cannot be renamed by the test owner") category = 32;
   else if (stage.find("identity") != std::string_view::npos) category = 33;
+  else if (stage == "verified primary token is effective for Known Folder query" ||
+           stage == "OS-resolved LocalAppData Known Folder is unavailable") category = 35;
+  else if (stage == "LocalAppData must be a bounded absolute local Windows path" ||
+           stage == "LocalAppData must belong to the registered standard-user profile") category = 36;
+  else if (stage == "registered profile is a strict held ancestor" ||
+           stage == "open exact registered-profile reference" ||
+           stage == "registered profile reference matches its held ancestor") category = 37;
   return static_cast<int>(0x3C000000 | (category << 16) | (e.code & 0xffff));
 }
 
@@ -447,7 +498,7 @@ int wmain(int argc, wchar_t** argv) {
                   << "/" << (code & 0xffff) << "\n";
       }
       need(code == 0, "standard-user profile proof failed", code);
-      std::cout << "Actual profile ancestry, distinct stable sibling IDs, case-alias check and held rename refusal all passed.\n";
+      std::cout << "OS-resolved LocalAppData ancestry, distinct stable sibling IDs, case-alias check and held rename refusal all passed.\n";
     } catch (...) {
       if (WaitForSingleObject(process.value, 0) != WAIT_OBJECT_0) {
         TerminateProcess(process.value, 92);
