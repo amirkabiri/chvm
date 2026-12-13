@@ -14,7 +14,7 @@ export function decodeChromiumLocatorRegistry(bytes: string): unknown {
   if (!registry || typeof registry !== 'object' || Array.isArray(registry)) return registry;
 
   const labels = new Set<string>();
-  const identityFieldsByLabel = new Map<string, Set<'revision' | 'path'>>();
+  const identityFieldsByLabel = new Map<string, Set<string>>();
   let malformed = false;
   visit(bytes, {
     onObjectProperty(key, _offset, _length, _line, _column, objectPath) {
@@ -26,12 +26,13 @@ export function decodeChromiumLocatorRegistry(bytes: string): unknown {
       }
       if (parent.length !== 1 || typeof parent[0] !== 'string') return;
       const field = key.toLowerCase();
-      if (field !== 'revision' && field !== 'path') return;
+      if (field !== 'revision' && field !== 'path' && field !== 'windowshistoricalpreview') return;
+      const canonical = field === 'windowshistoricalpreview' ? 'windowsHistoricalPreview' : field;
       // If a malformed receipt hides a competing revision, even a different
       // seemingly valid selection is ambiguous. Check identity fields across
       // immediate receipts, but not arbitrary additive metadata.
-      const seen = identityFieldsByLabel.get(parent[0]) ?? new Set<'revision' | 'path'>();
-      if (field !== key || seen.has(field)) throw new AmbiguousChromiumRegistryError();
+      const seen = identityFieldsByLabel.get(parent[0]) ?? new Set<string>();
+      if (canonical !== key || seen.has(field)) throw new AmbiguousChromiumRegistryError();
       seen.add(field);
       identityFieldsByLabel.set(parent[0], seen);
     },
