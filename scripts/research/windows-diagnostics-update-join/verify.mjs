@@ -46,7 +46,8 @@ assert.equal(git(['rev-parse','HEAD']),checkout);
 assert.equal(git(['hash-object','src/cli.ts']),'28c7f0d700a6b8fef8cfb771bfe6a2a00147bf54');
 assert.equal(fs.existsSync(home),false,'never reuse a stock home that already has data');
 assert.equal(fs.existsSync(store),false,'never touch a preexisting private proof store');
-const srcOriginal=fs.readFileSync(src,'utf8');
+const originalBytes=fs.readFileSync(src);
+const srcOriginal=originalBytes.toString('utf8').replaceAll('\r\n','\n');
 const ordinaryBundle=fs.readFileSync(prodBin);
 const version=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version;
 assert.equal(version,'1.19.1');
@@ -123,7 +124,8 @@ try {
   assert.ok(candidate.includes(Buffer.from('CHVM_PRIVATE_UPDATE_NATIVE_MODE')));
   fs.writeFileSync(path.join(privateDist,'cli.cjs'),candidate);
 } finally {
-  fs.writeFileSync(src,srcOriginal);
+  fs.writeFileSync(src,originalBytes);
+  assert.deepEqual(fs.readFileSync(src),originalBytes);
   fs.writeFileSync(prodBin,ordinaryBundle);
 }
 assert.equal(git(['hash-object','src/cli.ts']),'28c7f0d700a6b8fef8cfb771bfe6a2a00147bf54');
