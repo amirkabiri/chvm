@@ -15,6 +15,7 @@ const psDirectory = win32.join(system, 'WindowsPowerShell', 'v1.0');
 // This is not a guarantee against concurrent actors with the same or elevated SID.
 const probe = [
   "$ErrorActionPreference = 'Stop'",
+  "$ProgressPreference = 'SilentlyContinue'",
   "$phase = 'setup'",
   'trap {',
   '  $known = @("Indirect directory","Unverifiable ACL","Foreign owner","Unexpected ACE","Nonprivate grant","Mutable ancestor","No direct owner full-access ACE","Invalid scope","Not local drive path","Not local NTFS","Depth limit")',
@@ -54,6 +55,7 @@ const probe = [
   "}",
   '$scope = ConvertFrom-Json $env:CHVM_PREVIEW_PRIVATE_PATHS',
   '$paths = $scope.paths',
+  '$checked = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)',
   "if ($paths.Count -lt 1 -or $paths.Count -gt 4) { throw 'Invalid scope' }",
   "foreach ($path in $paths) {",
   "  if ($path -cnotmatch '^[A-Za-z]:\\\\' -or $path.Length -gt 32000) { throw 'Not local drive path' }",
@@ -70,11 +72,13 @@ const probe = [
   '  $depth = 0',
   '  while ($stack.Count -gt 0) {',
   '    $script:phase = "ancestor " + $depth',
-  '    Test-Entry ($stack.Pop()) $false $true',
+  '    $ancestor = $stack.Pop()',
+  '    if ($checked.Add($ancestor)) { Test-Entry $ancestor $false $true }',
   '    $depth++',
   '  }',
   '  $script:phase = "private directory"',
   "  Test-Entry $path $true $true",
+  '  $null = $checked.Add($path)',
   "}",
   '$script:entries = 0',
   'function Test-Runtime([string]$directory,[int]$depth) {',
@@ -104,7 +108,7 @@ export async function assertWindowsPreviewPrivatePaths(paths: readonly string[],
         // passed separately as bounded data, never interpolated into the command.
         '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(probe, 'utf16le').toString('base64'),
       ], {
-        shell: false, encoding: 'utf8', timeout: 8_000, maxBuffer: 4_096, windowsHide: true,
+        shell: false, encoding: 'utf8', timeout: runtimeTree ? 25_000 : 12_000, maxBuffer: 4_096, windowsHide: true,
         cwd: system,
         env: {
           SystemRoot: windows, WINDIR: windows, PATH: system,
