@@ -28,7 +28,7 @@ npx --yes chvm@1.16.1 install $BROWSER_REVISION
 npx --yes chvm@1.16.1 which $BROWSER_REVISION
 ```
 
-After installing, [download the example page](https://raw.githubusercontent.com/amirkabiri/chvm/v1.16.1/examples/color-mix-fallback/index.html) and save it as `index.html` in a new empty folder. No repository checkout is needed. Disconnect the test machine from external networks. In a second terminal, `cd` into that folder and run `python3 -m http.server 8765 --bind 127.0.0.1` (use `py -3` on Windows if needed).
+After installing, right-click the [example page](https://raw.githubusercontent.com/amirkabiri/chvm/v1.16.1/examples/color-mix-fallback/index.html), choose **Save Link As**, and save it as `index.html` in a new empty folder. No repository checkout is needed. Disconnect the test machine from external networks. In a second terminal, `cd` into that folder and run `python3 -m http.server 8765 --bind 127.0.0.1` (use `py -3` on Windows if needed).
 
 In the first terminal, start the installed browser with `npx --offline --yes chvm@1.16.1 open "$BROWSER_REVISION"`. Go only to `http://127.0.0.1:8765/` and record the swatches. Quit Chromium before reconnecting. Stop the server with Ctrl+C. Repeat the steps with `BROWSER_REVISION` set to `1465706` instead. On macOS, do this in the second clean session; on Windows, a new terminal and fresh chvm home are enough for this recipe.
 
