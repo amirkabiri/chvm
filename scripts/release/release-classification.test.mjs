@@ -35,3 +35,31 @@ test('docs remain visible in release notes', () => {
   assert.ok(section?.section);
   assert.notEqual(section.hidden, true);
 });
+
+test('release notes distinguish issue references from closing actions', async () => {
+  const { generateNotes } = await import(
+    pathToFileURL(fromSemanticRelease.resolve('@semantic-release/release-notes-generator')).href
+  );
+  const notes = await generateNotes(releaseNotes, {
+    cwd: process.cwd(),
+    commits: [
+      {
+        message: 'docs: define Windows install-only helper release gates (#454)\n\nRefs #375 and #399.',
+        hash: 'ade57ba2bcfc4a2639c9beba40d9e195578e6fd4',
+      },
+      {
+        message: 'fix: mixed issue actions\n\nFixes #999001\nRefs #999002',
+        hash: 'a'.repeat(40),
+      },
+      { message: 'fix: mention #999003 in the subject', hash: 'b'.repeat(40) },
+    ],
+    lastRelease: { gitTag: 'v1.19.2' },
+    nextRelease: { gitTag: 'v1.20.0', version: '1.20.0' },
+    options: { repositoryUrl: 'https://github.com/amirkabiri/chvm.git' },
+    logger: { log() {} },
+  });
+  assert.match(notes, /references \[#375\]\(https:\/\/github\.com\/amirkabiri\/chvm\/issues\/375\)/);
+  assert.match(notes, /closes \[#999001\].*, references \[#999002\]/);
+  assert.match(notes, /mention \[#999003\]/);
+  assert.doesNotMatch(notes, /closes \[#(?:375|999002|999003)\]/);
+});
