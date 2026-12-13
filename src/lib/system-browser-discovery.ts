@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
+import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import { release } from 'node:os';
 import { posix, win32 } from 'node:path';
 import { promisify } from 'node:util';
 
-export type SystemBrowserProvider = 'edge-system' | 'safari-system' | 'safari-tp';
+export type SystemBrowserProvider = 'edge-system' | 'safari-system' | 'safari-tp' | 'chrome-system';
 type BinaryArch = 'arm64' | 'x64';
 type Reason = 'path-unreadable' | 'metadata-unavailable' | 'identity-unverified' |
   'architecture-unverified' | 'signature-unverified' | 'metadata-command-failed' |
@@ -32,15 +33,16 @@ export interface DiscoveryHost {
 
 export interface BrowserDiscoveryIO {
   realpath(path: string): Promise<string>;
-  read(path: string, position: number, count: number): Promise<Buffer>;
-  run(executable: string, argv: string[], env?: NodeJS.ProcessEnv): Promise<string>;
+  read(path: string, position: number, count: number, direct?: boolean): Promise<Buffer>;
+  run(executable: string, argv: string[], env?: NodeJS.ProcessEnv, input?: Buffer): Promise<string>;
 }
 
 const run = promisify(execFile);
 const fsIO: BrowserDiscoveryIO = {
   realpath,
-  async read(path, position, count) {
-    const file = await open(path, 'r');
+  async read(path, position, count, direct) {
+    const file = await open(path, direct ?
+      constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW : 'r');
     try {
       if (!(await file.stat()).isFile()) throw new Error('Not a file');
       const buffer = Buffer.alloc(count);
@@ -50,8 +52,8 @@ const fsIO: BrowserDiscoveryIO = {
       await file.close();
     }
   },
-  async run(executable, argv, env) {
-    const result = await run(executable, argv, {
+  async run(executable, argv, env, input) {
+    const pending = run(executable, argv, {
       env,
       cwd: process.platform === 'win32' ? windowsSystem32 : '/',
       encoding: 'utf8',
@@ -59,7 +61,13 @@ const fsIO: BrowserDiscoveryIO = {
       timeout: 20_000,
       windowsHide: true,
     });
-    return result.stdout;
+    if (input !== undefined) {
+      const stdin = pending.child.stdin;
+      // The child exit status carries the error when plutil closes early.
+      stdin?.on('error', () => {});
+      stdin?.end(input);
+    }
+    return (await pending).stdout;
   },
 };
 
@@ -114,8 +122,8 @@ async function peX64(io: BrowserDiscoveryIO, path: string): Promise<boolean> {
     pe.readUInt16LE(4) === 0x8664 && pe.readUInt16LE(24) === 0x020b;
 }
 
-async function machArchitectures(io: BrowserDiscoveryIO, path: string): Promise<BinaryArch[]> {
-  const header = await io.read(path, 0, 8);
+async function machArchitectures(io: BrowserDiscoveryIO, path: string, direct?: boolean): Promise<BinaryArch[]> {
+  const header = await io.read(path, 0, 8, direct);
   if (header.length !== 8) return [];
   const magic = header.readUInt32BE(0);
   if (magic === 0xcffaedfe || magic === 0xfeedfacf) {
@@ -129,7 +137,7 @@ async function machArchitectures(io: BrowserDiscoveryIO, path: string): Promise<
   const count = uint32(header, 4);
   if (count === 0 || count > 16) return [];
   const stride = magic === 0xcafebabf || magic === 0xbfbafeca ? 32 : 20;
-  const slices = await io.read(path, 8, count * stride);
+  const slices = await io.read(path, 8, count * stride, direct);
   if (slices.length !== count * stride) return [];
   const architectures = new Set<BinaryArch>();
   for (let index = 0; index < count; index++) {
@@ -314,6 +322,65 @@ async function probeSafari(io: BrowserDiscoveryIO, app: SafariApp): Promise<Syst
   });
 }
 
+
+const chromePath = '/Applications/Google Chrome.app';
+const chromeBundleId = 'com.google.Chrome';
+const chromeExecutableName = 'Google Chrome';
+const chromePlistLimit = 64 * 1024;
+const chromeMetadataEnvironment = { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C' };
+// Google's Developer ID application requirement, narrowed to the ordinary
+// Chrome bundle; Stable and Extended Stable share this identifier.
+const chromeRequirement = 'anchor apple generic and identifier = "com.google.Chrome" and ' +
+  'certificate 1[field.1.2.840.113635.100.6.2.6] and ' +
+  'certificate leaf[field.1.2.840.113635.100.6.1.13] and ' +
+  'certificate leaf[subject.OU] = "EQHXZ8M8AV"';
+
+async function probeChrome(io: BrowserDiscoveryIO): Promise<SystemBrowserObservation> {
+  return examine(io, 'chrome-system', [chromePath], async path => {
+    if (path !== chromePath) return 'identity-unverified';
+    const plist = posix.join(path, 'Contents', 'Info.plist');
+    const executable = posix.join(path, 'Contents', 'MacOS', chromeExecutableName);
+    const directBundlePaths = async () =>
+      await io.realpath(path) === path &&
+      await io.realpath(plist) === plist &&
+      await io.realpath(executable) === executable;
+    if (!await directBundlePaths()) return 'identity-unverified';
+
+    // Pass only bounded bytes to the parser, never a path which plutil might
+    // resolve on its own. This is an observation, not a launch/race guarantee.
+    const bytes = await io.read(plist, 0, chromePlistLimit + 1, true);
+    if (bytes.length === 0 || bytes.length > chromePlistLimit) return 'metadata-unavailable';
+    const info = parseObject(await io.run(
+      '/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'],
+      chromeMetadataEnvironment, bytes,
+    ));
+    if (info.CFBundleIdentifier !== chromeBundleId ||
+        info.CFBundleExecutable !== chromeExecutableName) return 'identity-unverified';
+    if (!numericVersion(info.CFBundleShortVersionString) ||
+        !/^\d+(?:\.\d+){3}$/.test(info.CFBundleShortVersionString) ||
+        !numericVersion(info.CFBundleVersion)) return 'metadata-unavailable';
+
+    const architectures = await machArchitectures(io, executable, true);
+    if (!architectures.includes('arm64')) return 'architecture-unverified';
+    try {
+      await io.run('/usr/bin/codesign', [
+        '--verify', '--strict', '--all-architectures', '-R=' + chromeRequirement, path,
+      ], chromeMetadataEnvironment);
+    } catch {
+      return 'signature-unverified';
+    }
+    if (!await directBundlePaths() ||
+        !bytes.equals(await io.read(plist, 0, chromePlistLimit + 1, true))) {
+      return 'metadata-unavailable';
+    }
+
+    return {
+      path, version: info.CFBundleShortVersionString, build: info.CFBundleVersion,
+      artifactArchitectures: architectures,
+    };
+  });
+}
+
 // Proof only: fixed first-party install paths, no browser launch, no install/update.
 // A matching file architecture is not evidence of a launched or native process.
 export async function discoverSystemBrowsers(
@@ -321,13 +388,16 @@ export async function discoverSystemBrowsers(
     platform: process.platform, arch: process.arch, osRelease: release(), env: process.env,
   },
   io: BrowserDiscoveryIO = fsIO,
+  options: { includeChrome?: boolean } = {},
 ) {
   const target = { platform: host.platform, arch: host.arch, osRelease: host.osRelease };
   if (host.platform === 'win32' && host.arch === 'x64') {
     return { target, observations: [await probeEdge(io, host)] };
   }
   if (host.platform === 'darwin' && host.arch === 'arm64') {
-    return { target, observations: await Promise.all(safariApps.map(app => probeSafari(io, app))) };
+    const probes = safariApps.map(app => probeSafari(io, app));
+    if (options.includeChrome) probes.push(probeChrome(io));
+    return { target, observations: await Promise.all(probes) };
   }
   return { target, observations: [] as SystemBrowserObservation[] };
 }

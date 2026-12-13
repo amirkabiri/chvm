@@ -116,9 +116,11 @@ chvm which 153.9.0esr --provider firefox-mozilla
 
 [Ubuntu 22.04 x64 CI](https://github.com/amirkabiri/chvm/actions/runs/48079659224/job/147523915956) verified offline reuse and rendered a local page with Firefox's content-process sandbox active. The `140.0esr` and `153.8.0esr` selectors still work. See the [Firefox preview notes](firefox-linux-x64-preview.md) for details. This preview does not manage `open`, `uninstall`, or Firefox updates.
 
-## Detect Edge or Safari already installed on this machine
+## Detect an installed browser without launching it
 
-`npx --yes chvm@1.7.0 detect --json` reports supported system browser metadata without installing, starting, or changing the browser. Native CI verified Windows x64 Edge and system Safari on Apple Silicon. Safari Technology Preview detection is experimental.
+`chvm detect` reports installed browser metadata without starting or changing a browser. It checks Edge on Windows x64 and Safari on Apple Silicon (Safari Technology Preview is experimental). On Apple Silicon it also checks Google Chrome at `/Applications/Google Chrome.app`. It does not search other folders, examine profiles, distinguish Stable from Extended Stable, or verify that Chrome launches.
+
+`chvm detect --json` keeps the original version 1 report. Use `chvm detect --json --json-version 2` to include Chrome on Apple Silicon. Neither report includes installation paths.
 
 ## Commands
 
