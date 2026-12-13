@@ -20,6 +20,7 @@ import { firefoxMozillaProvider } from '../lib/firefox-mozilla.js';
 import { findSelectedSnapshotLaunch, snapshotProvider } from '../lib/installed-executable.js';
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
 import { appleSiliconPreviewForHome, withAppleSiliconPreview, appleSiliconHostPin } from '../lib/apple-silicon-host-catalog.js';
+import { refuseWindowsHistoricalLaunch, windowsHistoricalPreviewEnabled, withWindowsHistoricalPreview } from '../lib/windows-historical-preview.js';
 import { canRunIntelMacPreview } from '../lib/experimental-mac-launch.js';
 
 export interface OpenCommandOptions {
@@ -76,18 +77,26 @@ export async function openCommand(
     if (provider !== snapshotProvider) {
       throw new Error('Unsupported launch provider. Use chromium-snapshot or firefox-mozilla.');
     }
+    refuseWindowsHistoricalLaunch(version);
     const { decodeChromiumLocatorRegistry } = await import('../lib/chromium-locator-registry.js');
     const readSnapshots = () => readInstalledRegistry(chvmHome, decodeChromiumLocatorRegistry);
     const installed = await readSnapshots();
     const versionToOpen = await prepareVersionToOpen(
       version,
       installed,
-      async () => withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview),
+      async () => {
+        const ordinary = withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview);
+        return ordinary.length && (version === 'latest' || version === 'oldest') ? ordinary :
+          withWindowsHistoricalPreview(ordinary, await windowsHistoricalPreviewEnabled());
+      },
       async (selector, installOptions) => {
+        refuseWindowsHistoricalLaunch(selector);
         console.log(chalk.blue(`${selector} not installed. Installing...`));
         return installChromium(selector, installOptions ?? {});
       }
     );
+
+    refuseWindowsHistoricalLaunch(versionToOpen.revision, (installed as Record<string, unknown>)[versionToOpen.version]);
 
     // A previously installed beta snapshot must keep preview protections even
     // when the overlay is disabled for listing and new installation.
@@ -97,8 +106,10 @@ export async function openCommand(
 
     // Auto-install may have changed the registry. Re-read it and verify that
     // the selected label still identifies the same pinned revision.
+    const latestInstalled = await readSnapshots() as Record<string, unknown>;
+    refuseWindowsHistoricalLaunch(versionToOpen.revision, latestInstalled?.[versionToOpen.version]);
     const { canonicalHome, directory, executablePath } = await findSelectedSnapshotLaunch(
-      versionToOpen, await readSnapshots(), chvmHome
+      versionToOpen, latestInstalled, chvmHome
     );
     if (isMacOSArm()) await verifyMacBundleEntry(directory);
     if (preview && options.disableCors) throw new Error('Preview Chromium must retain normal browser security.');
