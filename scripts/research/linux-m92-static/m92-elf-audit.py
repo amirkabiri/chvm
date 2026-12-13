@@ -145,6 +145,7 @@ def main():
             raise ValueError("short member or unsafe permissions")
         interp, needed, required, search_path = metadata(member, readelf)
         result = compare(needed, required, providers, readelf)
+    interpreter_exists = interp == "/lib64/ld-linux-x86-64.so.2" and Path(interp).is_file()
     print(json.dumps({
         "os": platform.freedesktop_os_release().get("VERSION_ID"),
         "image": os.environ.get("ImageVersion"),
@@ -152,7 +153,7 @@ def main():
         "archive_sha256": ARCHIVE_SHA256,
         "inspected_member_bytes": member_size,
         "interpreter": interp,
-        "interpreter_exists": Path(interp).is_file(),
+        "interpreter_exists": interpreter_exists,
         "direct_sonames": needed,
         "version_count": sum(len(group) for group in required.values()),
         "missing_sonames": result[0],
@@ -161,6 +162,8 @@ def main():
         "browser_executed": False,
         "scope": "stock cache names and version definitions only",
     }, sort_keys=True))
+    if not interpreter_exists or search_path or any(result):
+        raise ValueError("static ELF preflight failed: see reported interpreter and dependencies")
 
 
 if __name__ == "__main__":
