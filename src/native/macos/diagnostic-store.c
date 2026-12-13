@@ -313,7 +313,14 @@ static int put_row(const struct walk *w, int root, dev_t device, const char *rec
 int main(int argc, char **argv) {
   if (argc != 3 || getuid() == 0 || getuid() != geteuid() ||
       argv[2][0] != '/' || strlen(argv[2]) > 4096) return 2;
-  const int write_mode = strcmp(argv[1], "write-v1") == 0;
+#ifdef CHVM_PRIVATE_DIAG_PHASE_PROOF
+  /* A parse-only control for this private measurement build. Never activate
+   * this operation in ordinary compiler, package, or release paths. */
+  const int parse_only = strcmp(argv[1], "parse-only-v1") == 0;
+#else
+  const int parse_only = 0;
+#endif
+  const int write_mode = strcmp(argv[1], "write-v1") == 0 || parse_only;
   if (!write_mode && strcmp(argv[1], "read-v1") != 0) return 2;
   (void)umask(077);
   alarm(1); /* Parent still imposes its own bounded wait. */
@@ -327,6 +334,7 @@ int main(int argc, char **argv) {
       bytes += (size_t)n;
     }
     if (!chvm_valid_wire_record(input, bytes)) return 2;
+    if (parse_only) return 0;
   }
   char *path = strdup(argv[2] + 1);
   if (path == NULL) return 2;

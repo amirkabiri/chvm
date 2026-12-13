@@ -248,6 +248,9 @@ with tempfile.TemporaryDirectory(prefix="chvm-native-cli-package.", dir=Path.hom
     read_receipt("inert packaged feedback")
     assert not no_helper_times.exists()
     print("Explicit opt-in with no installed helper remains text-only.", flush=True)
+    if os.environ.get("CHVM_FIXTURE_PHASE_ONLY") == "1":
+        print("Installed package verified private storage refusals and exact offline feedback.", flush=True)
+        sys.exit(0)
     # Keep the installed shim, signed bytes and production spawn options.
     # The test preload substitutes an equally sized invalid row for the
     # matched no-write sample. Alternate order to avoid favoring either side.
