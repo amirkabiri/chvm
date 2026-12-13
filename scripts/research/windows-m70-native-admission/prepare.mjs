@@ -14,7 +14,11 @@ const pinned = execFileSync('git.exe', ['show','HEAD:' + file], {cwd:reviewed,en
 assert.equal(readFileSync(join(reviewed,file),'utf8').replace(/\r\n/g,'\n'), pinned);
 const dirs = JSON.parse(/^const directories = new Set\((\[.+\])\);$/m.exec(pinned)[1]);
 const rows = /^const files = new Map<string, readonly \[number, string\]>\(\[\n([\s\S]*?)\n\]\);$/m.exec(pinned)[1]
-  .split('\n').map(s => JSON.parse(s.trim().replace(/,$/,'')));
+  .split('\n').map(s => {
+    const [name, metadata] = JSON.parse(s.trim().replace(/,$/,''));
+    assert.ok(Array.isArray(metadata) && metadata.length === 2);
+    return [name, ...metadata];
+  });
 assert.deepEqual(dirs, ['MEIPreload','locales','swiftshader']);
 assert.equal(rows.length,74);
 assert.equal(new Set(rows.map(row => row[0].toLowerCase())).size,74);
