@@ -1,0 +1,64 @@
+name: Chrome official app metadata control on macOS
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/chrome-macos-official-app-metadata.yml
+      - tests/smoke/chrome-macos-official-app-metadata.ts
+
+permissions:
+  contents: read
+
+jobs:
+  official-chrome:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc -p tsconfig.test.json --noEmit
+      - name: Read the untouched Google Chrome app from its original disk image
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          work="$(mktemp -d)"
+          mounted=0
+          cleanup() {
+            if [ "$mounted" = 1 ]; then
+              /usr/bin/hdiutil detach "$work/mount" >/dev/null || return 1
+            fi
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+          mkdir -m 700 "$work/mount"
+          # Google Chrome Enterprise's documented ordinary app image, not CfT.
+          url=https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg
+          source="$(/usr/bin/curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 --max-time 150 --max-filesize 419430400 --write-out '%{url_effective}' "$url" -o "$work/googlechrome.dmg")"
+          case "$source" in
+            https://dl.google.com/*) ;;
+            *) echo 'Unexpected Chrome DMG delivery host.' >&2; exit 1 ;;
+          esac
+          bytes="$(/usr/bin/stat -f %z "$work/googlechrome.dmg")"
+          test "$bytes" -gt 0
+          test "$bytes" -le 419430400
+          digest="$(/usr/bin/shasum -a 256 "$work/googlechrome.dmg" | awk '{print $1}')"
+          printf 'Google Chrome official image bytes=%s sha256=%s\n' "$bytes" "$digest"
+          /usr/bin/hdiutil verify "$work/googlechrome.dmg" >/dev/null
+          /usr/bin/hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$work/mount" "$work/googlechrome.dmg" >/dev/null
+          mounted=1
+          app="$work/mount/Google Chrome.app"
+          test -d "$app"
+          test ! -L "$app"
+          /usr/bin/codesign --verify --strict --all-architectures -R='anchor apple generic and identifier = "com.google.Chrome" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "EQHXZ8M8AV"' "$app"
+          pnpm exec tsx tests/smoke/chrome-macos-official-app-metadata.ts "$work/mount"
+          printf 'Read-only metadata complete; no app installed or started.\n'
