@@ -74,11 +74,10 @@ for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
   };
 }
 '@ | Set-Content -LiteralPath $denyPreload -Encoding utf8NoBOM
-  $offline = '--require="' + $denyPreload + '"'
-  $env:NODE_OPTIONS = $offline
+  $nodeArguments = @('--require', $denyPreload)
 
   function Invoke-Packed([string[]] $Arguments, [bool] $ExpectedFailure = $false) {
-    $lines = & node $bin @Arguments 2>&1
+    $lines = & node @nodeArguments $bin @Arguments 2>&1
     $code = $LASTEXITCODE
     if (($code -ne 0) -ne $ExpectedFailure) {
       $output = $lines | Out-String
@@ -128,9 +127,9 @@ for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
   if (Test-Path -LiteralPath $denyLog) { throw 'An unapproved pin tried to make a network request.' }
 
   # Only the initial exact install may request its verified official archive.
-  $env:NODE_OPTIONS = $null
+  $nodeArguments = @()
   $null = Invoke-Packed @('install','587811')
-  $env:NODE_OPTIONS = $offline
+  $nodeArguments = @('--require', $denyPreload)
   $resolved = Invoke-Packed @('which','587811','--json') | ConvertFrom-Json
   if ($resolved.schemaVersion -ne 1 -or $resolved.provider -cne 'chromium-snapshot' -or
       $resolved.versionLabel -cne '70.0.3538.0' -or $resolved.revision -cne '587811') {
@@ -145,7 +144,7 @@ for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
         '1417e4856342a6a2510a3a00a19758499a5416a20d23d2205fbc0d4b4f2a8674') {
     throw 'Normal install did not yield the independently reviewed native AMD64 executable.'
   }
-  $null = Invoke-Packed @('install','587811')
+  $null = Invoke-Packed @('install','587811','--provider','chromium-snapshot')
   if ((Invoke-Packed @('which','587811')) -ine $executable.FullName -or
       (Test-Path -LiteralPath $denyLog)) {
     throw 'Warm install/lookup changed paths or attempted a network request.'
