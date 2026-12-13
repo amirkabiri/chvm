@@ -10,6 +10,8 @@ export interface SnapshotArchive {
   size: number;
   crc32c?: string;
   generation?: string;
+  /** Review-pinned digest only; never populated from the remote listing. */
+  sha256?: string;
 }
 
 export function pinMacSnapshotArchive(pin: {
@@ -34,6 +36,27 @@ export function pinMacSnapshotArchive(pin: {
   url.searchParams.set('generation', pin.generation);
   return Object.freeze({ name, mediaLink: url.href, size: pin.size,
     crc32c: pin.crc32c, generation: pin.generation });
+}
+
+interface ReviewedSnapshotPin extends SnapshotArchive {
+  readonly generation: string;
+  readonly crc32c: string;
+  readonly sha256: string;
+}
+
+// Exact static qualification only. The ordinary Windows decoder must not
+// select this historical ZIP name, and no CLI command enables the pin.
+export function windowsChromium70Archive(): Readonly<ReviewedSnapshotPin> {
+  const name = 'Win_x64/587811/chrome-win32.zip';
+  const generation = '1535669834391189';
+  const url = new URL('https://storage.googleapis.com/download/storage/v1/b/chromium-browser-snapshots/o/' +
+    encodeURIComponent(name));
+  url.searchParams.set('alt', 'media');
+  url.searchParams.set('generation', generation);
+  return Object.freeze({
+    name, mediaLink: url.href, generation, size: 136728839, crc32c: 'sv3WIw==',
+    sha256: 'fe5c6fc33db8d69c3270a22d6569fe5e9f2afb24cb0b7a0a451793c521ab6eef',
+  });
 }
 
 const mediaOrigins = new Set([
