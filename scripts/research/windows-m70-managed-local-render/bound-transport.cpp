@@ -305,7 +305,12 @@ static void run() {
   browser.admit(bundle[exact_index].value,expected_hash);
   check_lease(app_path,fport); // after kernel binding and detach, while still independently suspended
   browser.resume();
-  std::cout<<"READY "<<nonce<<" "<<browser.pid<<" "<<std::string(name.begin(),name.end())<<"\n"<<std::flush;
+  std::string wire_name;
+  for(const wchar_t c:name) {
+    require((c>=L'a' && c<=L'z') || (c>=L'0' && c<=L'9') || c==L'-',"exact ASCII profile marker");
+    wire_name.push_back(static_cast<char>(c));
+  }
+  std::cout<<"READY "<<nonce<<" "<<browser.pid<<" "<<wire_name<<"\n"<<std::flush;
   require(bounded_frame(11500)=="CLOSE "+nonce,"only matching managed fixture cleanup command may complete");
   browser.stop_browser();
   std::cout<<"DONE "<<nonce<<"\n"<<std::flush;
