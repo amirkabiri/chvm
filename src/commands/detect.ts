@@ -70,6 +70,7 @@ export function registerDetectCommand(program: Command): void {
       '\nWindows x64: system Edge on standard C:\\Windows installations.\n' +
         'macOS ARM64: system Safari and Firefox in /Applications; Technology Preview is experimental.\n' +
         'To include Firefox in JSON, use --json --json-version 2.\n' +
+        'Google Chrome is not detected. Use chvm ls to see Chromium builds managed by chvm.\n' +
         'Other hosts report unsupported. Detected files have not been launched.\n',
     )
     .action(detectCommand);
