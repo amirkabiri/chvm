@@ -24,6 +24,7 @@ import { assertWindowsHistoricalReceipt, hasWindowsHistoricalMarker, reservedWin
   verifyWindowsHistoricalExecutable, windowsHistoricalPreviewEnabled, windowsHistoricalRevision,
   windowsHistoricalRow, windowsHistoricalVersion, withWindowsHistoricalPreview } from '../lib/windows-historical-preview.js';
 import { assertWindowsPreviewPrivatePaths } from '../lib/windows-preview-private-paths.js';
+import { verifyWindowsM70RuntimeTree } from '../lib/windows-m70-runtime-tree.js';
 import { canRunIntelMacPreview } from '../lib/experimental-mac-launch.js';
 
 export interface OpenCommandOptions {
@@ -162,7 +163,8 @@ export async function openCommand(
           relative(join(directory, 'chrome.exe'), executablePath) !== '') {
         throw new Error('The Windows Chromium 70 preview requires direct managed directories.');
       }
-      await assertWindowsPreviewPrivatePaths([canonicalHome, installs, directory]);
+      await assertWindowsPreviewPrivatePaths([canonicalHome, installs, directory], directory);
+      await verifyWindowsM70RuntimeTree(directory);
     }
     await ensureDirectProfileDirectory(profiles);
     if (windowsPreview) await assertWindowsPreviewPrivatePaths([profiles]);
@@ -201,7 +203,18 @@ export async function openCommand(
     if (isWindows()) {
       // Return after the graphical process starts, not when it closes.
       await new Promise<void>((complete, fail) => {
-        const child = spawn(executablePath, args, { detached: true, stdio: 'ignore', shell: false });
+        const child = spawn(executablePath, args, {
+          detached: true, stdio: 'ignore', shell: false,
+          ...(windowsPreview ? {
+            // This old build must not search the caller's working directory
+            // or arbitrary inherited PATH entries for companion libraries.
+            cwd: directory,
+            env: {
+              ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'path')),
+              PATH: String.raw`C:\Windows\System32;C:\Windows`,
+            },
+          } : {}),
+        });
         let launchError = false;
         child.once('error', error => {
           launchError = true;
