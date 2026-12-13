@@ -17,16 +17,28 @@ const probe = [
   "$ErrorActionPreference = 'Stop'",
   "$ProgressPreference = 'SilentlyContinue'",
   "$phase = 'setup'",
+  'function Write-Phase([string]$name) {',
+  '  $script:phase = $name',
+  '  [Console]::WriteLine("chvm-private-paths=phase:" + $name)',
+  '  [Console]::Out.Flush()',
+  '}',
   'trap {',
   '  $known = @("Indirect directory","Unverifiable ACL","Foreign owner","Unexpected ACE","Nonprivate grant","Mutable ancestor","No direct owner full-access ACE","Invalid scope","Not local drive path","Not local NTFS","Depth limit")',
   '  $reason = if ($_.Exception.Message -cin $known) { $_.Exception.Message } else { "unknown failure" }',
   '  [Console]::WriteLine("chvm-private-paths=refused:" + $phase + ":" + $reason)',
   '  exit 0',
   '}',
+  'Write-Phase "identity"',
   "$self = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
   "$system = 'S-1-5-18'",
   "$administrators = 'S-1-5-32-544'",
-  "$installer = ([Security.Principal.NTAccount]::new('NT SERVICE','TrustedInstaller')).Translate([Security.Principal.SecurityIdentifier]).Value",
+  // Stock SC's showsid is read-only and local; no domain account translation.
+  // https://learn.microsoft.com/windows/win32/services/configuring-a-service-using-sc
+  'Write-Phase "service SID"',
+  "  $installer = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'",
+  "  $line = & (Join-Path $env:SystemRoot 'System32\\sc.exe') showsid TrustedInstaller",
+  "  if ($LASTEXITCODE -ne 0 -or (($line -join ' ') -split '\\s+') -cnotcontains $installer) { throw 'Invalid scope' }",
+  'Write-Phase "scope"',
   "$owners = @($self,$system,$administrators,$installer)",
   "$private = @($self,$system,$administrators)",
   "$allow = [Security.AccessControl.AceQualifier]::AccessAllowed",
@@ -71,12 +83,12 @@ const probe = [
   "  }",
   '  $depth = 0',
   '  while ($stack.Count -gt 0) {',
-  '    $script:phase = "ancestor " + $depth',
+  '    Write-Phase ("ancestor " + $depth)',
   '    $ancestor = $stack.Pop()',
   '    if ($checked.Add($ancestor)) { Test-Entry $ancestor $false $true }',
   '    $depth++',
   '  }',
-  '  $script:phase = "private directory"',
+  '  Write-Phase "private directory"',
   "  Test-Entry $path $true $true",
   '  $null = $checked.Add($path)',
   "}",
@@ -93,11 +105,13 @@ const probe = [
   '}',
   'if ($scope.runtimeTree) {',
   '  if ($paths -cnotcontains $scope.runtimeTree) { throw "Invalid scope" }',
-  '  $script:phase = "runtime companion"',
+  '  Write-Phase "runtime companion"',
   '  Test-Runtime $scope.runtimeTree 0',
   '}',
   "[Console]::WriteLine('chvm-private-paths=verified')",
 ].join('\n');
+
+const phasePattern = /^chvm-private-paths=phase:(identity|service SID|scope|ancestor \d{1,2}|private directory|runtime companion)$/;
 
 export async function assertWindowsPreviewPrivatePaths(paths: readonly string[], runtimeTree?: string): Promise<void> {
   try {
@@ -117,15 +131,17 @@ export async function assertWindowsPreviewPrivatePaths(paths: readonly string[],
         },
       }, (error, output, stderr) => {
         if (!error && !stderr) return accept(output);
-        const stage = error?.killed ? 'probe timed out' :
+        const recentPhase = output.trimEnd().split(/\r?\n/).at(-1)?.match(phasePattern)?.[1];
+        const stage = error?.killed ? 'probe timed out' + (recentPhase ? ' at ' + recentPhase : '') :
           /ParserError|UnexpectedToken/.test(stderr) ? 'probe parser failure' : 'probe process failed';
         reject(refused(stage));
       });
       child.stdin?.end();
     });
-    const reply = stdout.replace(/\r?\n$/, '');
-    if (reply === 'chvm-private-paths=verified') return;
-    const reason = /^chvm-private-paths=refused:((?:ancestor \d{1,2}|private directory|runtime companion|setup):(?:Indirect directory|Unverifiable ACL|Foreign owner|Unexpected ACE|Nonprivate grant|Mutable ancestor|No direct owner full-access ACE|Invalid scope|Not local drive path|Not local NTFS|Depth limit|unknown failure))$/.exec(reply);
+    const replies = stdout.trimEnd().split(/\r?\n/);
+    const reply = replies.pop() ?? '';
+    if (reply === 'chvm-private-paths=verified' && replies.length > 0 && replies.every(line => phasePattern.test(line))) return;
+    const reason = /^chvm-private-paths=refused:((?:ancestor \d{1,2}|private directory|runtime companion|setup|identity|service SID|scope):(?:Indirect directory|Unverifiable ACL|Foreign owner|Unexpected ACE|Nonprivate grant|Mutable ancestor|No direct owner full-access ACE|Invalid scope|Not local drive path|Not local NTFS|Depth limit|unknown failure))$/.exec(reply);
     throw refused(reason?.[1]);
   } catch (error) {
     if (error instanceof PrivateWindowsPathError) throw error;
