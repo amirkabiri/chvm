@@ -16,9 +16,9 @@ the directory using the exact held parent and a fixed relative name.
 [`NtCreateFile`](https://learn.microsoft.com/windows/win32/api/winternl/nf-winternl-ntcreatefile)
 and [`FILE_RENAME_INFORMATION`](https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)
 document the relative-directory inputs. The first stock run refused the
-Win32 wrapper approach (stage 38/87). The next head tests the documented
-native relative rename contract, not an absolute-path fallback. Its
-stock result determines whether that specific primitive is admissible.
+Win32 wrapper approach (stage 38/87). The [exact native run](https://github.com/amirkabiri/chvm/actions/runs/49149445043/job/151192707985)
+passed the documented native relative rename contract, not an absolute-path
+fallback.
 
 The fixture:
 - Closes and removes an incomplete stage without ever finding a committed
@@ -30,6 +30,24 @@ The fixture:
   closed before removing the parent. The ordinary sibling's control
   bytes and identity stay unchanged through the preview work; its own
   synthetic control then gets removed. Nothing real is migrated or freed.
+
+## Separate-process restart check
+
+The supervisor keeps the two inert roots admitted but passes no handles
+to either worker. Both worker primary tokens must independently be
+the same verified ordinary Windows user. The writer creates one complete
+inert commit and a separate payload-only stage and exits without cleaning
+them up. After it exits, the supervisor reads their exact identities and
+bytes without changing them. A distinct fresh worker re-resolves the
+Windows Known Folder, reopens and independently admits both original roots,
+looks up only the complete staged record, and verifies the partial stage
+still has no record. It checks both stored commit files and the ordinary
+control against the captured identities and exact bytes before removing
+only those bounded inert files and directories by handle. The supervisor
+then confirms there is no residue.
+
+This is a normal process exit and independent reopen; it is not a forced
+termination, crash-durability or power-loss guarantee.
 
 No browser bytes, archive parser, CLI command, package, user preference,
 real receipt, signer or production helper is added. A successful fixture is

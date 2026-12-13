@@ -339,6 +339,7 @@ static std::wstring upper_ascii(std::wstring text) {
 }
 
 #include "inert-held-transaction.hpp"
+#include "inert-transaction-restart.hpp"
 
 static void check_siblings() {
   Handle token;
@@ -356,7 +357,8 @@ static void check_siblings() {
   const auto home_id = identity(home);
   std::cout << "OS-resolved LocalAppData and its held same-NTFS ancestry admitted; final boundary is user-owned.\n";
 
-  const auto unique = L"chvm-profile-fixture-" + random_hex();
+  const auto nonce = random_hex();
+  const auto unique = L"chvm-profile-fixture-" + nonce;
   const auto ordinary_name = unique + L"-ordinary", preview_name = unique + L"-preview";
   const auto control_name = unique + L"-control", moved_name = unique + L"-moved";
   const auto ordinary_path = profile + L"\\" + ordinary_name, preview_path = profile + L"\\" + preview_name;
@@ -399,6 +401,7 @@ static void check_siblings() {
       need(identical(identity(verified.value), preview_id),
            "preview identity stays unchanged while the lease is held");
       inert_tx::run(home, ordinary_name.c_str(), preview_name.c_str(), ordinary_id, preview_id, user);
+      inert_restart::run(nonce, owner, user, ordinary.value, preview.value, ordinary_id, preview_id);
     }
     win(RemoveDirectoryW(ordinary_path.c_str()), "remove ordinary synthetic child");
     ordinary_created = false;
@@ -438,6 +441,8 @@ static int child_failure(const Failure& e) {
   else if (stage == "do not overwrite an existing inert commit") category = 39;
   else if (stage.find("transaction") != std::string_view::npos || stage.find("synthetic file") != std::string_view::npos)
     category = 40;
+  else if (stage == "inert restart writer failed") category = 41;
+  else if (stage == "fresh inert restart reader failed") category = 42;
   else if (stage.find("identity") != std::string_view::npos) category = 33;
   else if (stage == "verified primary token is effective for Known Folder query" ||
            stage == "OS-resolved LocalAppData Known Folder is unavailable") category = 35;
@@ -450,6 +455,20 @@ static int child_failure(const Failure& e) {
 }
 
 int wmain(int argc, wchar_t** argv) {
+  if (argc >= 2 && (std::wstring_view(argv[1]) == inert_restart::write_phase ||
+                   std::wstring_view(argv[1]) == inert_restart::recover_phase)) {
+    try {
+      const bool writer = std::wstring_view(argv[1]) == inert_restart::write_phase;
+      const size_t count = writer ? 2 : inert_restart::EvidenceCount;
+      need(static_cast<size_t>(argc) == count + 3, "fixed restart worker invocation");
+      inert_restart::Evidence known{};
+      for (size_t i = 0; i < count; ++i) known[i] = inert_restart::decode(argv[i + 3]);
+      inert_restart::worker(writer, argv[2], known);
+      return 0;
+    } catch (const Failure& e) {
+      return child_failure(e);
+    }
+  }
   if (argc == 2 && std::wstring_view(argv[1]) == L"--inspect-profile") {
     try {
       check_siblings();
@@ -507,6 +526,7 @@ int wmain(int argc, wchar_t** argv) {
       }
       need(code == 0, "standard-user profile proof failed", code);
       std::cout << "Held Windows inert write, relative commit, exact lookup, duplicate refusal and cleanup passed inside the unchanged sibling leases.\n";
+      std::cout << "Fresh verified standard-user process found only the complete inert commit after its writer exited; control and record bytes survived, bounded cleanup passed.\n";
     } catch (...) {
       if (WaitForSingleObject(process.value, 0) != WAIT_OBJECT_0) {
         TerminateProcess(process.value, 92);
