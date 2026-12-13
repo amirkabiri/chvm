@@ -32,6 +32,8 @@ jobs:
         run: node --test scripts/release/release-classification.test.mjs
       - name: Check read-only beta source evidence
         run: node --test scripts/npm-preview/beta-source-evidence.test.mjs
+      - name: Check read-only preview home sibling evidence
+        run: node --test scripts/research/preview-homes/preview-home-siblings.test.mjs
       - name: Check native helper handoff fixtures
         run: node --test scripts/release/mac-diagnostics-artifact.test.mjs
       - name: Type-check production code
