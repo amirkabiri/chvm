@@ -23,4 +23,5 @@ The two JSON lines report the versions and observed colors without local paths:
 
 These results concern this desktop fixture, not Smart TV support. A missing
 catalog mapping or failed check stops the comparison rather than substituting a
-different browser.
+different browser. A snapshot check failure names the exact revision and step
+when available, without printing the browser’s or installer’s raw output.

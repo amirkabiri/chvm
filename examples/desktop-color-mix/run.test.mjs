@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { summarize } from './run.mjs';
+import { childFailureMessage, summarize } from './run.mjs';
 
 const host = 'win32-x64';
 const literal = 'rgb(128, 144, 160)';
@@ -49,4 +49,27 @@ test('rejects wrong or non-color observations', () => {
   assert.throws(() => summarize(stdout(rows), host, 'x64'));
   rows[1].observed.colors.modern = literal;
   assert.throws(() => summarize(stdout(rows), host, 'x64'));
+});
+
+test('summarizes known phases and emits no raw child output', () => {
+  const phases = ['setup', 'catalog', 'install', 'executable', 'local-render', 'evidence'];
+  const labels = ['runner setup', 'catalog lookup', 'download or installation',
+    'executable verification', 'local page render', 'result recording'];
+  for (const [i, phase] of phases.entries()) {
+    assert.equal(childFailureMessage('private/path?token=secret\r\nchvm-desktop-phase-v1 1048383 ' + phase),
+      'Comparison failed (revision 1048383: ' + labels[i] + ').');
+  }
+  assert.equal(childFailureMessage('chvm-desktop-phase-v1 1465706 local-render\nchvm-desktop-phase-v1 1048383 catalog\n'),
+    'Comparison failed (revision 1048383: catalog lookup; revision 1465706: local page render).');
+});
+
+test('refuses malformed, ambiguous, oversized or unrecognized child reports', () => {
+  for (const input of [undefined, {}, 'untrusted message',
+    'chvm-desktop-phase-v1 987000 install',
+    'chvm-desktop-phase-v1 1048383 /private',
+    'chvm-desktop-phase-v1 1048383 install /private',
+    'chvm-desktop-phase-v1 1048383 install\nchvm-desktop-phase-v1 1048383 setup',
+    'x'.repeat(64 * 1024) + '\nchvm-desktop-phase-v1 1048383 install']) {
+    assert.equal(childFailureMessage(input), 'Comparison could not run both snapshots.');
+  }
 });
