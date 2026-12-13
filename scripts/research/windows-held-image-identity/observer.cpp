@@ -352,18 +352,22 @@ struct Child {
     PROCESS_INFORMATION pi{};
     wchar_t child_env[]=L"SystemRoot=C:\\Windows\0WINDIR=C:\\Windows\0";
     checked(CreateProcessW(image.c_str(),nullptr,nullptr,nullptr,FALSE,
-      CREATE_SUSPENDED|DEBUG_ONLY_THIS_PROCESS|CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT,
-      child_env,root.c_str(),&si,&pi), "create inert process suspended and debug-only");
+      DEBUG_ONLY_THIS_PROCESS|CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT,
+      child_env,root.c_str(),&si,&pi), "create inert process under the documented debug stop");
     process.value=pi.hProcess; thread.value=pi.hThread; pid=pi.dwProcessId; tid=pi.dwThreadId;
     debugged=true;
     checked(DebugSetProcessKillOnExit(TRUE),"fail closed if observer exits");
     checked(AssignProcessToJobObject(job.value,process.value),"own the suspended process job without breakaway");
   }
   Handle image_event() {
-    checked(WaitForDebugEvent(&event,1800),"bounded process-create debug event while suspended");
+    checked(WaitForDebugEvent(&event,1800),"bounded pre-user-mode create debug event");
     waiting=true;
     require(event.dwProcessId==pid && event.dwThreadId==tid && event.dwDebugEventCode==CREATE_PROCESS_DEBUG_EVENT,
       "exact owned initial create event");
+    // CREATE_PROCESS_DEBUG_EVENT has frozen this owned process before user-mode
+    // execution. We add a separate suspend count before allowing any
+    // ContinueDebugEvent so debugger detach cannot implicitly admit execution.
+    require(SuspendThread(thread.value)==0,"exact explicit suspension added inside create event");
     Handle file(event.u.CreateProcessInfo.hFile);
     event.u.CreateProcessInfo.hFile=nullptr;
     require(file.value && file.value!=INVALID_HANDLE_VALUE,"kernel-reported image file handle is available");
