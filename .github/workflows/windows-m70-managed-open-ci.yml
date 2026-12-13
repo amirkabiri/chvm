@@ -1,0 +1,64 @@
+name: Isolated Windows M70 managed open candidate
+on:
+  pull_request:
+    branches: [feat/windows-m70-managed-opt-in]
+    paths:
+      - '.github/workflows/windows-m70-managed-open-ci.yml'
+      - 'scripts/windows-historical/managed-open/**'
+
+permissions:
+  contents: read
+
+jobs:
+  exact-m70-candidate:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/windows-m70-managed-open'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061
+        with:
+          version: '10.14.0'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - name: Build the temporary exact-base candidate, then pack for local install only
+        shell: pwsh
+        env:
+          CHVM_CANDIDATE_BASE: ${{ github.event.pull_request.base.sha }}
+          CHVM_CANDIDATE_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = '7542128496e38ecfe1476c125f2c36ed635a15c1'
+          if ($env:CHVM_CANDIDATE_BASE -cne $base -or
+              (git rev-parse 'HEAD^1') -cne $base -or
+              (git rev-parse 'HEAD^2') -cne $env:CHVM_CANDIDATE_HEAD) {
+            throw 'The candidate requires the exact reviewed base and identified pull request head.'
+          }
+          git rev-parse HEAD
+          node ./scripts/windows-historical/managed-open/apply-candidate.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Could not apply exact-input qualification candidate.' }
+          try {
+            pnpm typecheck
+            if ($LASTEXITCODE -ne 0) { throw 'Candidate type-check failed.' }
+            pnpm build
+            if ($LASTEXITCODE -ne 0) { throw 'Candidate build failed.' }
+          } finally {
+            git restore -- src/commands/open.ts
+          }
+          $packRoot = Join-Path $env:RUNNER_TEMP ('chvm candidate package ' + [Guid]::NewGuid().ToString('N'))
+          $null = New-Item -ItemType Directory -Path $packRoot
+          try {
+            $raw = npm pack --offline --ignore-scripts --json --pack-destination $packRoot
+            if ($LASTEXITCODE -ne 0) { throw 'Could not pack qualification candidate.' }
+            $archives = @($raw | Out-String | ConvertFrom-Json)
+            $expected = (Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version
+            if ($archives.Count -ne 1 -or $archives[0].name -cne 'chvm' -or $archives[0].version -cne $expected -or
+                $archives[0].filename -cne "chvm-$expected.tgz") { throw 'Unexpected candidate package identity.' }
+            & ./scripts/windows-historical/managed-open/run-contained.ps1 -Tarball (Join-Path $packRoot $archives[0].filename) -Version $expected -Integrity $archives[0].integrity
+          } finally { Remove-Item -LiteralPath $packRoot -Recurse -Force }
+          exit 0
