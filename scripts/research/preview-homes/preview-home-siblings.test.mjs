@@ -17,7 +17,7 @@ test('observes distinct siblings without changing either existing receipt', { sk
     const oldBytes = '{"50":{"revision":"1"}}\n';
     const newBytes = '{"50":{"revision":"2"}}\n';
     await Promise.all([writeFile(receipt(usual), oldBytes), writeFile(receipt(preview), newBytes)]);
-    assert.deepEqual(await inspect(usual, preview), { isolatedAtObservation: true });
+    assert.deepEqual(await inspect(usual, preview), { distinctCanonicalSiblingSnapshot: true });
     assert.equal(await readFile(receipt(usual), 'utf8'), oldBytes);
     assert.equal(await readFile(receipt(preview), 'utf8'), newBytes);
     await assert.rejects(inspect(usual, usual), /distinct sibling/);
