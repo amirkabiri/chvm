@@ -48,11 +48,26 @@ function Test-ExactPolicy([string] $Path, [bool] $IsRoot) {
 
 function Assert-PrivatePaths([string] $Directory, [string[]] $Paths) {
   if (-not (Test-ExactPolicy $Directory $true)) { throw 'Preview fixture root did not have the exact protected owner/System ACL.' }
+  $mismatches = 0
+  $admins = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
   foreach ($name in $Paths) {
-    if (-not (Test-ExactPolicy (Join-Path $Directory $name) $false)) {
-      throw ('Storage path kind did not have the exact inherited owner/System ACL: ' + $name)
+    $path = Join-Path $Directory $name
+    if (-not (Test-ExactPolicy $path $false)) {
+      $mismatches += 1
+      # Only record fixture kinds and boolean/category results, never paths,
+      # raw security descriptors or real SIDs.
+      $acl = Get-Acl -LiteralPath $path
+      $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier])
+      $role = if ($null -eq $owner) { 'missing' } elseif ($owner.Value -eq $userSid.Value) { 'current-user' } elseif ($owner.Value -eq $admins.Value) { 'administrators' } elseif ($owner.Value -eq $systemSid.Value) { 'system' } else { 'other' }
+      $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+      $summary = foreach ($rule in $rules) {
+        $ruleRole = if ($rule.IdentityReference.Value -eq $userSid.Value) { 'user' } elseif ($rule.IdentityReference.Value -eq $systemSid.Value) { 'system' } elseif ($rule.IdentityReference.Value -eq $admins.Value) { 'administrators' } else { 'other' }
+        "$ruleRole/$($rule.IsInherited)/$($rule.FileSystemRights -eq $full)/$($rule.InheritanceFlags)/$($rule.AccessControlType)"
+      }
+      [Console]::Error.WriteLine(("ACL mismatch: kind={0} owner={1} protected={2} count={3} roles/inherited/full/flags/type={4}" -f $name,$role,$acl.AreAccessRulesProtected,$rules.Count,($summary -join ';')))
     }
   }
+  if ($mismatches -ne 0) { throw 'Real storage did not meet the exact inherited owner/System policy.' }
 }
 
 if ($Phase -eq 'DuringLock') {
