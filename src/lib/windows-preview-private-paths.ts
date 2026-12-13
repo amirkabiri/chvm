@@ -30,9 +30,9 @@ const probe = [
   "$private = @($self,$system,$administrators)",
   "$allow = [Security.AccessControl.AceQualifier]::AccessAllowed",
   "$deny = [Security.AccessControl.AceQualifier]::AccessDenied",
-  "function Test-Directory([string]$path,[bool]$isPrivate) {",
+  "function Test-Entry([string]$path,[bool]$isPrivate,[bool]$isDirectory) {",
   "  $item = Get-Item -LiteralPath $path -Force",
-  "  if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Indirect directory' }",
+  "  if ($item.PSIsContainer -ne $isDirectory -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Indirect directory' }",
   "  $acl = Get-Acl -LiteralPath $path",
   "  $sd = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(),0)",
   "  if (!$acl.AreAccessRulesCanonical -or $null -eq $sd.DiscretionaryAcl -or $sd.DiscretionaryAcl.Count -gt 96) { throw 'Unverifiable ACL' }",
@@ -51,7 +51,8 @@ const probe = [
   "  }",
   "  if ($isPrivate -and !$selfAllowed) { throw 'No direct owner full-access ACE' }",
   "}",
-  "$paths = ConvertFrom-Json $env:CHVM_PREVIEW_PRIVATE_PATHS",
+  '$scope = ConvertFrom-Json $env:CHVM_PREVIEW_PRIVATE_PATHS',
+  '$paths = $scope.paths',
   "if ($paths.Count -lt 1 -or $paths.Count -gt 4) { throw 'Invalid scope' }",
   "foreach ($path in $paths) {",
   "  if ($path -cnotmatch '^[A-Za-z]:\\\\' -or $path.Length -gt 32000) { throw 'Not local drive path' }",
@@ -68,16 +69,32 @@ const probe = [
   '  $depth = 0',
   '  while ($stack.Count -gt 0) {',
   '    $script:phase = "ancestor " + $depth',
-  '    Test-Directory ($stack.Pop()) $false',
+  '    Test-Entry ($stack.Pop()) $false $true',
   '    $depth++',
   '  }',
   '  $script:phase = "private directory"',
-  "  Test-Directory $path $true",
+  "  Test-Entry $path $true $true",
   "}",
+  '$script:entries = 0',
+  'function Test-Runtime([string]$directory,[int]$depth) {',
+  '  if ($depth -gt 8) { throw "Depth limit" }',
+  '  foreach ($entry in ([IO.DirectoryInfo]::new($directory)).EnumerateFileSystemInfos()) {',
+  '    $script:entries++',
+  '    if ($script:entries -gt 256) { throw "Invalid scope" }',
+  '    $isDirectory = ($entry.Attributes -band [IO.FileAttributes]::Directory) -ne 0',
+  '    Test-Entry $entry.FullName $true $isDirectory',
+  '    if ($isDirectory) { Test-Runtime $entry.FullName ($depth + 1) }',
+  '  }',
+  '}',
+  'if ($scope.runtimeTree) {',
+  '  if ($paths -cnotcontains $scope.runtimeTree) { throw "Invalid scope" }',
+  '  $script:phase = "runtime companion"',
+  '  Test-Runtime $scope.runtimeTree 0',
+  '}',
   "[Console]::WriteLine('chvm-private-paths=verified')",
 ].join('\n');
 
-export async function assertWindowsPreviewPrivatePaths(paths: readonly string[]): Promise<void> {
+export async function assertWindowsPreviewPrivatePaths(paths: readonly string[], runtimeTree?: string): Promise<void> {
   try {
     const stdout = await new Promise<string>((accept, reject) => {
       const child = execFile(win32.join(psDirectory, 'powershell.exe'), [
@@ -88,14 +105,14 @@ export async function assertWindowsPreviewPrivatePaths(paths: readonly string[])
         env: {
           SystemRoot: windows, WINDIR: windows, PATH: system,
           PSModulePath: win32.join(psDirectory, 'Modules'),
-          CHVM_PREVIEW_PRIVATE_PATHS: JSON.stringify(paths),
+          CHVM_PREVIEW_PRIVATE_PATHS: JSON.stringify({ paths, runtimeTree }),
         },
       }, (error, output, stderr) => error || stderr ? reject(refused()) : accept(output));
       child.stdin?.end();
     });
     const reply = stdout.replace(/\r?\n$/, '');
     if (reply === 'chvm-private-paths=verified') return;
-    const reason = /^chvm-private-paths=refused:((?:ancestor \d{1,2}|private directory|setup):(?:Indirect directory|Unverifiable ACL|Foreign owner|Unexpected ACE|Nonprivate grant|Mutable ancestor|No direct owner full-access ACE|Invalid scope|Not local drive path|Not local NTFS|Depth limit|unknown failure))$/.exec(reply);
+    const reason = /^chvm-private-paths=refused:((?:ancestor \d{1,2}|private directory|runtime companion|setup):(?:Indirect directory|Unverifiable ACL|Foreign owner|Unexpected ACE|Nonprivate grant|Mutable ancestor|No direct owner full-access ACE|Invalid scope|Not local drive path|Not local NTFS|Depth limit|unknown failure))$/.exec(reply);
     throw refused(reason?.[1]);
   } catch (error) {
     if (error instanceof PrivateWindowsPathError) throw error;
