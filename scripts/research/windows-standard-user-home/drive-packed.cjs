@@ -92,24 +92,32 @@ async function main() {
     phase = 20;
     await fs.mkdir(dirname(normalExe), { recursive: true });
     for (const name of ['logs', 'profiles', 'tmp']) await fs.mkdir(join(ordinary, name));
+    phase = 21;
     await fs.writeFile(normalExe, 'ordinary-inert-control', { flag: 'wx' });
     await fs.writeFile(normalCatalog, catalog(ordinaryRev), { flag: 'wx' });
     await fs.writeFile(join(preview, 'available.json'), catalog(previewRev), { flag: 'wx' });
     await fs.writeFile(normalReceipt, JSON.stringify({
       [label]: { path: normalExe, revision: ordinaryRev, installedAt: '2026-01-01T00:00:00Z', size: 22 },
     }) + '\n', { flag: 'wx' });
+    phase = 22;
     const normalKeys = (await fs.readdir(ordinary)).sort();
     const original = [normalReceipt, normalCatalog, normalExe].map((path) => readFileSync(path));
     assert.equal(status(fixtureRoute(undefined, ['--version']), 0), version);
+    phase = 23;
     assert.equal(relative(normalExe, status(fixtureRoute(undefined, ['which', label]), 0)), '');
 
+    phase = 24;
     for (const gate of [undefined, 'true', '01']) {
       const list = JSON.parse(status(fixtureRoute(gate, ['ls', '--json']), 0));
       assert.deepEqual(list.available.map((row) => String(row.chromium_main_branch_position)), [ordinaryRev]);
     }
+    phase = 25;
     status(fixtureRoute(undefined, ['which', previewRev]), 1);
+    phase = 26;
     status(fixtureRoute(undefined, ['install', previewRev, '--quiet']), 1);
+    phase = 27;
     status(fixtureRoute(undefined, ['open', previewRev]), 1);
+    phase = 28;
     await assertMissing(trace);
     await assertMissing(denied);
 
@@ -118,15 +126,19 @@ async function main() {
     assert.match(fixtureRoute('1', ['open', previewRev]).stderr, /cannot launch/);
     assert.match(fixtureRoute('1', ['open', label]).stderr, /cannot launch/);
     assert.equal(invocations, earlier, 'Preview launch must be refused before invoking the packed CLI.');
+    phase = 31;
     status(fixtureRoute('1', ['install', previewRev, '--quiet'], true), 0);
+    phase = 32;
     assert.equal(await fs.readFile(previewExe, 'utf8'), inert);
     assert.deepEqual((await fs.readFile(trace, 'utf8')).trim().split('\n'), ['metadata', 'archive']);
 
     phase = 40;
     assert.equal(relative(previewExe, status(fixtureRoute('1', ['which', previewRev]), 0)), '');
+    phase = 41;
     status(fixtureRoute('1', ['install', previewRev, '--quiet']), 0);
     status(fixtureRoute(undefined, ['which', previewRev]), 1);
     assert.equal(relative(normalExe, status(fixtureRoute('1', ['which', label]), 0)), '');
+    phase = 42;
     const beforeRemove = invocations;
     assert.match(fixtureRoute('1', ['open', previewRev]).stderr, /cannot launch/);
     assert.equal(invocations, beforeRemove);
@@ -134,6 +146,7 @@ async function main() {
 
     phase = 50;
     status(fixtureRoute('1', ['uninstall', previewRev]), 0);
+    phase = 51;
     await assertMissing(previewExe);
     assert.deepEqual(JSON.parse(await fs.readFile(join(preview, 'installed.json'), 'utf8')), {});
     status(fixtureRoute('1', ['which', previewRev]), 1);
