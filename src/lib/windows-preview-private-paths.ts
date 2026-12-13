@@ -1,7 +1,10 @@
 import { execFile } from 'node:child_process';
 import { win32 } from 'node:path';
 
-const refused = () => new Error('Windows Chromium 70 preview needs a direct, private local chvm home and profile. Use a chvm home in your Windows user profile.');
+class PrivateWindowsPathError extends Error {}
+const refused = (stage = 'probe unavailable') => new PrivateWindowsPathError(
+  'Windows Chromium 70 preview needs a direct, private local chvm home and profile. ' +
+  'Use a chvm home in your Windows user profile. (' + stage + ')');
 const windows = String.raw`C:\Windows`;
 const system = win32.join(windows, 'System32');
 const psDirectory = win32.join(system, 'WindowsPowerShell', 'v1.0');
@@ -12,6 +15,13 @@ const psDirectory = win32.join(system, 'WindowsPowerShell', 'v1.0');
 // This is not a guarantee against concurrent actors with the same or elevated SID.
 const probe = [
   "$ErrorActionPreference = 'Stop'",
+  "$phase = 'setup'",
+  'trap {',
+  '  $known = @("Indirect directory","Unverifiable ACL","Foreign owner","Unexpected ACE","Nonprivate grant","Mutable ancestor","No direct owner full-access ACE","Invalid scope","Not local drive path","Not local NTFS","Depth limit")',
+  '  $reason = if ($_.Exception.Message -cin $known) { $_.Exception.Message } else { "unknown failure" }',
+  '  [Console]::WriteLine("chvm-private-paths=refused:" + $phase + ":" + $reason)',
+  '  exit 0',
+  '}',
   "$self = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
   "$system = 'S-1-5-18'",
   "$administrators = 'S-1-5-32-544'",
@@ -37,7 +47,7 @@ const probe = [
   "    if ($isPrivate -and $who -notin $private) { throw 'Nonprivate grant' }",
   "    # Deny replacement, redirected attributes and privilege changes by other principals.",
   "    # Create/write data to unrelated children of an ancestor is not a replacement grant.",
-  "    if (!$isPrivate -and $who -notin $owners -and ($ace.AccessMask -band 0x500d0150)) { throw 'Mutable ancestor' }",
+  "    if (!$isPrivate -and $who -notin $owners -and ($ace.AccessMask -band 0x520d0150)) { throw 'Mutable ancestor' }",
   "  }",
   "  if ($isPrivate -and !$selfAllowed) { throw 'No direct owner full-access ACE' }",
   "}",
@@ -55,7 +65,13 @@ const probe = [
   "    $stack.Push($parent.FullName)",
   "    $parent = $parent.Parent",
   "  }",
-  "  while ($stack.Count -gt 0) { Test-Directory ($stack.Pop()) $false }",
+  '  $depth = 0',
+  '  while ($stack.Count -gt 0) {',
+  '    $script:phase = "ancestor " + $depth',
+  '    Test-Directory ($stack.Pop()) $false',
+  '    $depth++',
+  '  }',
+  '  $script:phase = "private directory"',
   "  Test-Directory $path $true",
   "}",
   "[Console]::WriteLine('chvm-private-paths=verified')",
@@ -77,8 +93,12 @@ export async function assertWindowsPreviewPrivatePaths(paths: readonly string[])
       }, (error, output, stderr) => error || stderr ? reject(refused()) : accept(output));
       child.stdin?.end();
     });
-    if (stdout.replace(/\r?\n$/, '') !== 'chvm-private-paths=verified') throw refused();
-  } catch {
+    const reply = stdout.replace(/\r?\n$/, '');
+    if (reply === 'chvm-private-paths=verified') return;
+    const reason = /^chvm-private-paths=refused:((?:ancestor \d{1,2}|private directory|setup):(?:Indirect directory|Unverifiable ACL|Foreign owner|Unexpected ACE|Nonprivate grant|Mutable ancestor|No direct owner full-access ACE|Invalid scope|Not local drive path|Not local NTFS|Depth limit|unknown failure))$/.exec(reply);
+    throw refused(reason?.[1]);
+  } catch (error) {
+    if (error instanceof PrivateWindowsPathError) throw error;
     throw refused();
   }
 }
