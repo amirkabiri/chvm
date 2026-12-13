@@ -73,7 +73,7 @@ try {
   assert.match((await call('--seed-foreign')).stdout, /^foreign-grant-control=created-exclusively$/m);
   await refuse(/foreign runtime or profile grant/);
 } finally {
-  await rmdir(profiles);
+  await rmdir(profiles).catch(error => { if (error.code !== 'ENOENT') throw error; });
   await rename(ownSaved, profiles);
 }
 await empty();
