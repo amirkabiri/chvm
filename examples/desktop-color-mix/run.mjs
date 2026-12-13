@@ -65,6 +65,26 @@ export function summarize(stdout, host, arch) {
   });
 }
 
+// Never forward child error text: paths, output, and connection details can be private.
+export function childFailureMessage(stderr) {
+  const generic = 'Comparison could not run both snapshots.';
+  if (typeof stderr !== 'string' || Buffer.byteLength(stderr) > 64 * 1024) return generic;
+  const labels = {
+    setup: 'runner setup', catalog: 'catalog lookup', install: 'download or installation',
+    executable: 'executable verification', 'local-render': 'local page render', evidence: 'result recording',
+  };
+  const failures = new Map();
+  for (const line of stderr.split(/\r?\n/)) {
+    if (!line.startsWith('chvm-desktop-phase-v1 ')) continue;
+    const match = /^chvm-desktop-phase-v1 (1048383|1465706) ([a-z-]+)$/.exec(line);
+    if (!match || !Object.hasOwn(labels, match[2]) || failures.has(match[1])) return generic;
+    failures.set(match[1], labels[match[2]]);
+  }
+  const details = expected.filter(({revision}) => failures.has(revision))
+    .map(({revision}) => `revision ${revision}: ${failures.get(revision)}`);
+  return details.length ? 'Comparison failed (' + details.join('; ') + ').' : generic;
+}
+
 async function compare() {
   const host = process.platform + '-' + process.arch;
   if (!Object.hasOwn(supported, host) || process.env.PROCESSOR_ARCHITEW6432?.toUpperCase() === 'ARM64') {
@@ -83,24 +103,40 @@ async function compare() {
     throw new Error('The installed package is not the expected chvm 1.8.7.');
   }
   // Use the runner's writable temp area when provided (especially on Windows).
-  const scratch = await mkdtemp(join(resolve(process.env.RUNNER_TEMP || tmpdir()), 'chvm desktop compare '));
+  let scratch;
+  try {
+    scratch = await mkdtemp(join(resolve(process.env.RUNNER_TEMP || tmpdir()), 'chvm desktop compare '));
+  } catch {
+    throw new Error('Could not create a temporary directory for browser testing.');
+  }
   let results;
   try {
     // Reuse the existing harness with freshly owned state. Do not inherit a
     // CI summary path that could write outside this disposable example.
-    const env = { ...process.env, RUNNER_ARCH: supported[host], RUNNER_TEMP: scratch };
+    const env = { ...process.env, RUNNER_ARCH: supported[host], RUNNER_TEMP: scratch, CHVM_DESKTOP_PHASE_REPORT: '1' };
     delete env.GITHUB_STEP_SUMMARY;
     delete env.CHVM_HOME;
     delete env.NODE_OPTIONS;
     console.error('Checking two snapshots. Browser downloads may take a few minutes.');
-    const { stdout } = await promisify(execFile)(process.execPath, [
-      join(example, 'scripts', 'check-native-chromium.mjs'), packageDir,
-    ], { cwd: example, env, windowsHide: true, maxBuffer: 256 * 1024 });
-    results = summarize(stdout, host, process.arch);
-  } catch {
-    throw new Error('Comparison did not verify both snapshots. Check your network, temporary disk space and supported desktop target.');
+    let stdout;
+    try {
+      ({ stdout } = await promisify(execFile)(process.execPath, [
+        join(example, 'scripts', 'check-native-chromium.mjs'), packageDir,
+      ], { cwd: example, env, windowsHide: true, maxBuffer: 256 * 1024 }));
+    } catch (error) {
+      throw new Error(childFailureMessage(error?.stderr));
+    }
+    try {
+      results = summarize(stdout, host, process.arch);
+    } catch {
+      throw new Error('Comparison output did not verify both exact snapshots.');
+    }
   } finally {
-    await rm(scratch, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
+    try {
+      await rm(scratch, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
+    } catch {
+      throw new Error('Could not clean up the temporary browser comparison.');
+    }
   }
   for (const result of results) console.log(JSON.stringify(result));
 }
