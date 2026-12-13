@@ -35,7 +35,7 @@ jobs:
           Invoke-WebRequest -Uri 'https://registry.npmjs.org/chvm/-/chvm-1.19.1.tgz' -OutFile $legacy
           $packedJson = npm pack --offline --ignore-scripts --json --pack-destination "$env:RUNNER_TEMP"
           if ($LASTEXITCODE -ne 0) { throw 'Candidate npm pack failed.' }
-          $packed = $packedJson | ConvertFrom-Json
+          $packed = ConvertFrom-Json -InputObject ($packedJson -join [Environment]::NewLine)
           $candidate = Join-Path $env:RUNNER_TEMP $packed.filename
           node scripts/research/windows-install-only/storage-fixture.mjs $legacy $candidate
           if ($LASTEXITCODE -ne 0) { throw 'Install-only namespace fixture failed.' }

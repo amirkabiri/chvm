@@ -21,14 +21,16 @@ assert.equal('sha512-' + createHash('sha512').update(legacyBytes).digest('base64
 const scratch = await realpath(await mkdtemp(join(tmpdir(), 'chvm-namespace-')));
 try {
   const config = join(scratch, 'npmrc');
+  const globalConfig = join(scratch, 'global-npmrc');
   await writeFile(config, '', { flag: 'wx' });
+  await writeFile(globalConfig, '', { flag: 'wx' });
   const npmEntry = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
   await lstat(npmEntry);
   const npmEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
     !/^(npm_config_|chvm_|sentry_|node_options$|node_path$|http_proxy$|https_proxy$|all_proxy$)/i.test(name)));
   Object.assign(npmEnv, {
     npm_config_userconfig: config,
-    npm_config_globalconfig: config,
+    npm_config_globalconfig: globalConfig,
     npm_config_cache: join(scratch, 'npm-cache'),
     CI: 'true',
     NO_COLOR: '1',
