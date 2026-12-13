@@ -222,7 +222,10 @@ function preloadFixture() {
     assert.ok(part.readUInt16LE(6)<=3000);
     const row=[...part.subarray(4,9)];
     trace('native-start',row);
+    const started=performance.now();
     const result=spawn(file,args,options);
+    const nativeMs=performance.now()-started;
+    if(process.env.PACKED_JOIN_PERF==='1') trace('native-duration-ms',nativeMs);
     assert.ifError(result.error);
     assert.equal(result.status,0);
     assert.equal(result.signal,null);
@@ -246,7 +249,7 @@ assert.equal(dsn.length,1);
 const url=new URL(dsn[0]);
 const envelope=new URL('/api'+url.pathname+'/envelope/',url.origin).href;
 let serial=0;
-function run(artifact, mode, outcome, {browserHome=home}={}) {
+function run(artifact, mode, outcome, {browserHome=home, measure=false}={}) {
   const cache=path.join(browserHome,cacheName);
   fs.writeFileSync(cache,oldBytes);
   const trace=path.join(scratch,'control-'+String(serial++)+'.jsonl');
@@ -260,7 +263,7 @@ function run(artifact, mode, outcome, {browserHome=home}={}) {
        CHVM_PRIVATE_UPDATE_NATIVE_MODE:mode,CI:'true',NO_PROXY:'*',TERM:'xterm-256color',NO_COLOR:'1',
        PACKED_JOIN_TRACE:trace,PACKED_JOIN_MOCK_SENTRY:envelope,PACKED_JOIN_EXE:exactExe,
        PACKED_JOIN_BROWSER_HOME:browserHome,PACKED_JOIN_CASE:outcome,PACKED_JOIN_NEW_CATALOG:JSON.stringify(newCatalog),
-       PACKED_JOIN_PRIVATE_TEXT:fixtureContent},
+       PACKED_JOIN_PRIVATE_TEXT:fixtureContent,PACKED_JOIN_PERF:measure ? '1':'0'},
   });
   const timing=performance.now()-before;
   assert.ifError(child.error);
@@ -352,6 +355,67 @@ try {
   const bad=negative.events[3].args;
   assert.deepEqual([bad[0],bad[1],bad[4]],[1,1,1]);
   installedRows([good,bad]);
+
+  // Compare fresh CLI processes launching the same installed diagnostic
+  // package with and without opt-in. Fill the ring once, then alternate pair
+  // order within each cohort. Time only the command pairs, not verification.
+  const history=[good,bad];
+  const references={refresh:referenceOK,http:referenceFail};
+  function extend(check,outcome,{measure=false}={}) {
+    assert.deepEqual(effect(check),effect(references[outcome]));
+    const report=outcome==='http'?['mock-report','mock-complete']:[];
+    order(check,['catalog',...report,'native-start',...(measure?['native-duration-ms']:[]),'native-reaped','exit']);
+    const row=check.events.find(event=>event.event==='native-start').args;
+    const failure=outcome==='http'?1:0;
+    assert.deepEqual([row[0],row[1],row[4]],[1,failure,failure]);
+    history.push(row);
+    if(history.length>8)history.shift();
+    installedRows(history);
+  }
+  while(history.length<8) {
+    const outcome=history.length%2?'http':'refresh';
+    extend(run(installed,'joined',outcome),outcome);
+  }
+  const pairedSampleCount=32;
+  const measurements={refresh:[],http:[]};
+  const historySnapshot=()=>['slot-a','slot-b'].map(file=>fs.readFileSync(path.join(store,file)));
+  for(let index=0;index<pairedSampleCount;index++) {
+    for(const outcome of (index%2?['http','refresh']:['refresh','http'])) {
+      let baseline, joined;
+      function control() {
+        const before=historySnapshot();
+        baseline=run(installed,'omit',outcome,{measure:true});
+        assert.deepEqual(effect(baseline),effect(references[outcome]));
+        order(baseline,outcome==='http'?['catalog','mock-report','mock-complete','exit']:['catalog','exit']);
+        assert.deepEqual(historySnapshot(),before,'opt-out leaves both native slots unchanged');
+      }
+      function measured() {
+        joined=run(installed,'joined',outcome,{measure:true});
+        extend(joined,outcome,{measure:true});
+      }
+      if(index%2) { measured(); control(); } else { control(); measured(); }
+      const nativeMs=joined.events.find(event=>event.event==='native-duration-ms').args;
+      assert.ok(Number.isFinite(nativeMs)&&nativeMs>0);
+      measurements[outcome].push({off:baseline.timing,on:joined.timing,delta:joined.timing-baseline.timing,nativeMs});
+    }
+  }
+  const rank=(rows,key,fraction)=>rows.map(row=>row[key]).sort((a,b)=>a-b)[Math.ceil(rows.length*fraction)-1];
+  const metric=(rows,key)=>Object.fromEntries([[0.5,'median'],[0.95,'p95'],[1,'max']].map(
+    ([q,label])=>[label,Number(rank(rows,key,q).toFixed(2))]));
+  const budgets={deltaP95Ms:100,deltaMaxMs:250,nativeP95Ms:100};
+  const summary=Object.fromEntries(Object.entries(measurements).map(([cohort,rows])=>{
+    assert.equal(rows.length,pairedSampleCount);
+    return [cohort,Object.fromEntries(['off','on','delta','nativeMs'].map(key=>[key,metric(rows,key)]))];
+  }));
+  console.log('Windows full-ring private update timings (milliseconds; stock hosted runner): '+JSON.stringify({
+    pairsPerCohort:pairedSampleCount,measurements:summary,proposedBudgets:budgets,
+  }));
+  for(const rows of Object.values(measurements)) {
+    assert.ok(rank(rows,'delta',0.95)<=budgets.deltaP95Ms,'Windows update paired p95 exceeds candidate budget');
+    assert.ok(rank(rows,'delta',1)<=budgets.deltaMaxMs,'Windows update paired max exceeds candidate budget');
+    assert.ok(rank(rows,'nativeMs',0.95)<=budgets.nativeP95Ms,'Windows helper p95 exceeds candidate budget');
+  }
+
   console.log('Packaged actual update: refresh returned 0, HTTP failure reported to offline mock then exited 1; joined helper reaped before each exit. Exact two normalized rows; ordinary output/route and omission, host, custom-home and changed-image refusals preserved.');
   console.log('Single fixture command samples ms, not a latency claim: refresh ordinary/joined '+
     referenceOK.timing.toFixed(2)+'/'+positive.timing.toFixed(2)+
