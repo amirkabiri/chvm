@@ -6,7 +6,7 @@ on:
     paths:
       - '.github/workflows/desktop-example-download.yml'
       - 'docs/index.html'
-      - 'docs/assets/chvm-desktop-example-1.8.7.zip'
+      - 'docs/assets/chvm-desktop-example-1.8.7-r2.zip'
       - 'examples/desktop-color-mix/**'
       - 'scripts/check-native-chromium.mjs'
       - 'scripts/fixtures/native-color-mix.mjs'
@@ -36,8 +36,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          asset=docs/assets/chvm-desktop-example-1.8.7.zip
-          grep -Fq 'href="./assets/chvm-desktop-example-1.8.7.zip" download' docs/index.html
+          asset=docs/assets/chvm-desktop-example-1.8.7-r2.zip
+          grep -Fq 'href="./assets/chvm-desktop-example-1.8.7-r2.zip" download' docs/index.html
           python3 examples/desktop-color-mix/build.py "$RUNNER_TEMP/desktop-example.zip"
           cmp "$asset" "$RUNNER_TEMP/desktop-example.zip"
           printf 'sha256=%s\n' "$(sha256sum "$asset" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -70,7 +70,7 @@ jobs:
           EXPECTED_HOST: ${{ matrix.host }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $archive = 'docs/assets/chvm-desktop-example-1.8.7.zip'
+          $archive = 'docs/assets/chvm-desktop-example-1.8.7-r2.zip'
           $sha = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($sha -cne $env:EXPECTED_SHA256) { throw 'Unexpected desktop ZIP digest' }
           $root = Join-Path $env:RUNNER_TEMP 'desktop example in a path with spaces'
@@ -82,6 +82,21 @@ jobs:
           try {
             npm ci --ignore-scripts
             if ($LASTEXITCODE -ne 0) { throw 'Installing the locked example dependency failed' }
+            # Exercise the exact extracted wrapper with a known, pre-download
+            # failure. Only change the disposable copy, then restore it.
+            $catalog = 'public/manifest/win_x64.json'
+            Move-Item -LiteralPath $catalog -Destination "$catalog.saved"
+            try {
+              $negative = @(node run.mjs 2>&1 | ForEach-Object { $_.ToString() })
+              $negativeExit = $LASTEXITCODE
+            } finally {
+              Move-Item -LiteralPath "$catalog.saved" -Destination $catalog
+            }
+            $failure = 'Comparison failed (revision 1048383: catalog lookup; revision 1465706: catalog lookup).'
+            if ($negativeExit -ne 1 -or ($negative -join "`n") -cne
+                ("Checking two snapshots. Browser downloads may take a few minutes.`n" + $failure)) {
+              throw 'Expected only the two allowlisted revision/phase diagnostics.'
+            }
             $lines = @(npm run compare)
             if ($LASTEXITCODE -ne 0) { throw 'Desktop comparison did not produce verified results' }
           } finally {

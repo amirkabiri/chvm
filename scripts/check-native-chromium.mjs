@@ -250,13 +250,14 @@ async function observeBrowser(executable, profile, target, snapshot) {
   }
 }
 
-async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath) {
+async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath, markPhase) {
   const { revision, catalogVersion } = snapshot;
   const host = process.platform + '-' + process.arch;
   const target = targets[host];
   assert.ok(target, 'Unsupported native smoke host: ' + host);
   assert.equal(process.env.RUNNER_ARCH, target.runnerArch, 'Runner is not the required architecture');
 
+  markPhase('catalog');
   for (const platform of Object.values(targets)) {
     const url = new URL('../public/manifest/' + platform.catalog + '.json', import.meta.url);
     const committed = JSON.parse(await readFile(url, 'utf8'));
@@ -287,11 +288,13 @@ async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath
     entry => String(entry.chromium_main_branch_position) === revision
   );
   assert.equal(selected?.version, catalogVersion, 'Pinned revision is missing or its catalog label changed');
+  markPhase('install');
   if (!existingHome) {
     console.log('Resolved catalog label ' + catalogVersion + ' to snapshot revision ' + revision + '. Downloading.');
     run('install', revision);
   }
 
+  markPhase('executable');
   const installed = JSON.parse(run('ls', '--json')).installed[catalogVersion];
   assert.equal(installed?.revision, revision);
   const independentlyLocated = await realpath(join(installed.path, ...target.executable));
@@ -321,7 +324,9 @@ async function smoke(packageDir, scratch, snapshot, existingHome, quickstartPath
   const profile = await mkdtemp(join(scratch, 'isolated-profile-'));
   console.log('Packaged CLI which returned the independently verified executable. Launching with a disposable profile and local-only fixture.');
   const asset = [target.assetPrefix, revision, target.archive].join('/');
+  markPhase('local-render');
   const observed = await observeBrowser(executable, profile, target, snapshot);
+  markPhase('evidence');
   const evidence = { host, packageVersion: manifest.version, revision, catalogVersion, asset,
     executableArch, observed };
   console.log(JSON.stringify(evidence, null, 2));
@@ -361,11 +366,17 @@ const scratch = await mkdtemp(join(process.env.RUNNER_TEMP || tmpdir(), 'chvm-na
 try {
   const failures = [];
   for (const snapshot of selectedSnapshots) {
+    let phase = 'setup';
     try {
-      await smoke(packageDir, scratch, snapshot, existingHome, quickstartPath);
+      await smoke(packageDir, scratch, snapshot, existingHome, quickstartPath, next => { phase = next; });
     } catch (error) {
-      console.error('Snapshot ' + snapshot.revision + ' failed:', error);
-      failures.push(error);
+      if (process.env.CHVM_DESKTOP_PHASE_REPORT === '1') {
+        console.error('chvm-desktop-phase-v1 ' + snapshot.revision + ' ' + phase);
+        failures.push(new Error('Desktop snapshot check failed'));
+      } else {
+        console.error('Snapshot ' + snapshot.revision + ' failed:', error);
+        failures.push(error);
+      }
     }
   }
   if (failures.length) throw new AggregateError(failures, 'Native Chromium checks failed');
