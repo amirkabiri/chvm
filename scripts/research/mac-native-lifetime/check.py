@@ -12,9 +12,9 @@ import time
 
 CONTROL, FIXTURE = map(Path, sys.argv[1:3])
 PARENT = Path(__file__).with_name("parent.cjs").resolve()
-SEED = b"1\tupdate\tok\t2\n"
-CANDIDATE = b"1\tupdate\tcommand-failed\t5\n"
-SUCCESSOR = b"1\tupdate\tok\t7\n"
+SEED = b"1\tupdate\tok\t200\n"
+CANDIDATE = b"1\tupdate\tcommand-failed\t500\n"
+SUCCESSOR = b"1\tupdate\tok\t700\n"
 
 def control(op, home, data=None):
     return subprocess.run([CONTROL, op, home], input=data, capture_output=True,

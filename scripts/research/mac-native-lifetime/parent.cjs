@@ -14,7 +14,7 @@ child.stdout.pipe(process.stdout, { end: false });
 child.on('error', () => { process.exitCode = 1; });
 child.on('spawn', () => {
   console.log(JSON.stringify({ pid: child.pid }));
-  child.stdin.end('1\tupdate\tcommand-failed\t5\n');
+  child.stdin.end('1\tupdate\tcommand-failed\t500\n');
 });
 child.once('close', (status, signal) => {
   child.stdio[3].destroy();
