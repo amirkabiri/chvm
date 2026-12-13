@@ -1,0 +1,27 @@
+name: Static Linux M81 stock ELF eligibility
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/linux-m81-static-stock.yml'
+      - 'scripts/research/linux-legacy-stock/m81-elf-audit.py'
+
+permissions:
+  contents: read
+
+jobs:
+  elf-audit:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    name: Static M81 ELF requirements (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Read pinned ELF headers and compare stock system metadata without launching Chromium
+        run: python3 scripts/research/linux-legacy-stock/m81-elf-audit.py
