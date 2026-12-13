@@ -275,7 +275,9 @@ function preloadFixture() {
     assert.equal(options.windowsHide,true);
     assert.deepEqual(options.stdio,['pipe','pipe','pipe']);
     assert.ok(Object.keys(options.env).every(x=>x==='SystemRoot'));
+    const began=performance.now();
     const child=start(file,args,options);
+    let sentAt;
     assert.ok(Number.isSafeInteger(child.pid) && child.pid>0);
     trace('async-spawn');
     const write=child.stdin.end;
@@ -283,18 +285,24 @@ function preloadFixture() {
       assert.equal(packet.length,10);
       assert.deepEqual([...packet.subarray(0,5)],[67,72,1,2,1]);
       assert.equal(packet[9],0);
+      sentAt=performance.now();
       trace('async-input',[...packet.subarray(4,9)]);
       return write.call(this,packet,...rest);
     };
     let head=Buffer.alloc(0);
     child.stdout.on('data', bytes=>{ if(head.length<4)head=Buffer.concat([head,bytes.subarray(0,4-head.length)]); });
     child.once('close',(status,signal)=>{
+      const finished=performance.now();
       const code=head[3];
       assert.equal(status,0);
       assert.equal(signal,null);
       assert.ok(code===0 || code===2);
       assert.throws(()=>process.kill(child.pid,0),error=>error.code==='ESRCH');
       trace('async-reaped',code);
+      if(process.env.PACKED_JOIN_MEASURE==='1') {
+        trace('async-lifetime-ms',finished-began);
+        if(sentAt!==undefined)trace('async-post-input-ms',finished-sentAt);
+      }
     });
     return child;
   };
@@ -336,7 +344,7 @@ assert.equal(dsn.length,1);
 const url=new URL(dsn[0]);
 const envelope=new URL('/api'+url.pathname+'/envelope/',url.origin).href;
 let serial=0;
-function run(artifact, mode, outcome, {browserHome=home, delay=0}={}) {
+function run(artifact, mode, outcome, {browserHome=home, delay=0, cached=false, measure=false}={}) {
   const cache=path.join(browserHome,cacheName);
   fs.writeFileSync(cache,oldBytes);
   const trace=path.join(scratch,'control-'+String(serial++)+'.jsonl');
@@ -344,19 +352,19 @@ function run(artifact, mode, outcome, {browserHome=home, delay=0}={}) {
   for(const key of Object.keys(env))if(/^(node_options|force_color|no_color|https?_proxy|all_proxy|no_proxy|chvm_)/i.test(key))delete env[key];
   if (browserHome!==home) env.CHVM_HOME=browserHome;
   const before=performance.now();
-  const child=spawnSync(process.execPath,['--require',mocks,path.join(artifact.dir,'cli.cjs'),'update','--force'],{
+  const child=spawnSync(process.execPath,['--require',mocks,path.join(artifact.dir,'cli.cjs'),'update',...(cached?[]:['--force'])],{
     cwd:browserHome,encoding:'utf8',timeout:10000,windowsHide:true,shell:false,
     env:{...env,CHVM_ERROR_REPORTING:'1',CHVM_DISABLE_UPDATE_CHECK:'1',
        CHVM_PRIVATE_UPDATE_NATIVE_MODE:mode,CI:'true',NO_PROXY:'*',TERM:'xterm-256color',NO_COLOR:'1',
        PACKED_JOIN_TRACE:trace,PACKED_JOIN_MOCK_SENTRY:envelope,PACKED_JOIN_EXE:exactExe,
        PACKED_JOIN_BROWSER_HOME:browserHome,PACKED_JOIN_CASE:outcome,PACKED_JOIN_NEW_CATALOG:JSON.stringify(newCatalog),
-       PACKED_JOIN_PRIVATE_TEXT:fixtureContent,PACKED_JOIN_DELAY: delay ? String(delay):''},
+       PACKED_JOIN_PRIVATE_TEXT:fixtureContent,PACKED_JOIN_DELAY: delay ? String(delay):'',PACKED_JOIN_MEASURE:measure?'1':'0'},
   });
   const timing=performance.now()-before;
   assert.ifError(child.error);
   assert.equal(child.signal,null);
   assert.equal(child.status,outcome==='http'?1:0);
-  assert.equal(fs.readFileSync(cache,'utf8'),outcome==='http'?oldBytes:newBytes);
+  assert.equal(fs.readFileSync(cache,'utf8'),outcome==='http'||cached?oldBytes:newBytes);
   const events=fs.readFileSync(trace,'utf8').trim().split('\n').map(JSON.parse);
   assert.equal(events.at(-1).event,'exit');
   assert.equal(events.at(-1).args,child.status);
@@ -478,6 +486,99 @@ try {
   installedRows(rows);
   assert.deepEqual(['slot-a','slot-b'].map(file=>fs.readFileSync(path.join(store,file))),originalSlots);
   console.log('Windows prestart: success and handled HTTP failure overlapped native startup; one exact row each, reaped before exit, same output and status. Late completion reaped the unused stalled worker, made no retry and changed neither slot.');
+
+
+  const lanes={
+    fastCache:{outcome:'refresh',cached:true,delay:0},
+    refresh100:{outcome:'refresh',cached:false,delay:100},
+    failure100:{outcome:'http',cached:false,delay:100},
+  };
+  while(rows.length<8) {
+    const warm=run(installed,'joined','refresh');
+    order(warm,['catalog','native-start','native-reaped','exit']);
+    rows.push(warm.events[1].args);
+    installedRows(rows);
+  }
+  const samples={fastCache:[],refresh100:[],failure100:[]};
+  const pairs=32;
+  const slotBytes=()=>['slot-a','slot-b'].map(file=>fs.readFileSync(path.join(store,file)));
+  for(let i=0;i<pairs;i++) {
+    const entries=Object.entries(lanes);
+    if(i%2)entries.reverse();
+    for(const [lane,contract] of entries) {
+      let off,on,status,submitted,workerMs,postInputMs;
+      const options={cached:contract.cached,delay:contract.delay,measure:true};
+      const expectedPrimary=contract.cached?['exit']:
+        ['catalog','catalog-ready',...(contract.outcome==='http'?['mock-report','mock-complete']:[]),'exit'];
+      function control() {
+        const saved=slotBytes();
+        off=run(installed,'omit',contract.outcome,options);
+        order(off,expectedPrimary);
+        assert.deepEqual(slotBytes(),saved,'off: both slot bytes unchanged');
+      }
+      function candidate() {
+        const saved=slotBytes();
+        on=run(installed,'overlap',contract.outcome,options);
+        const events=on.events;
+        const labels=events.map(event=>event.event);
+        assert.equal(labels[0],'async-spawn');
+        assert.equal(labels.filter(label=>label==='async-spawn').length,1);
+        assert.equal(labels.filter(label=>label==='async-reaped').length,1);
+        assert.equal(labels.filter(label=>label==='async-lifetime-ms').length,1);
+        assert.deepEqual(labels.filter(label=>!label.startsWith('async-')),expectedPrimary);
+        assert.ok(labels.indexOf('async-reaped')<labels.indexOf('exit'));
+        const worker=events.find(event=>event.event==='async-reaped');
+        const handoffs=events.filter(event=>event.event==='async-input');
+        assert.ok(handoffs.length<=1,'one or no handoff per real command');
+        submitted=handoffs.length===1;
+        status=worker.args===0?'accepted':'stalled';
+        assert.ok(worker.args===0||worker.args===2,'no unclassified worker result');
+        workerMs=events.find(event=>event.event==='async-lifetime-ms').args;
+        postInputMs=events.find(event=>event.event==='async-post-input-ms')?.args??null;
+        assert.equal(postInputMs!==null,submitted);
+        assert.ok(Number.isFinite(workerMs)&&workerMs>0);
+        if(submitted)assert.ok(postInputMs>0&&postInputMs<=workerMs);
+        if(status==='accepted') {
+          assert.ok(submitted,'native success accompanied an actual frame');
+          const row=handoffs[0].args;
+          const failure=contract.outcome==='http'?1:0;
+          assert.deepEqual([row[0],row[1],row[4]],[1,failure,failure]);
+          rows.push(row); rows.shift();
+        } else {
+          assert.deepEqual(slotBytes(),saved,'explicit native stall must never mutate a slot');
+        }
+        installedRows(rows);
+      }
+      if(i%2) { candidate();control(); } else { control();candidate(); }
+      assert.deepEqual(effect(on),effect(off),'unchanged installed stdout/stderr/exit status');
+      samples[lane].push({off:off.timing,on:on.timing,delta:on.timing-off.timing,workerMs,postInputMs,
+        status,submitted});
+    }
+  }
+  const rank=(rows,key,fraction)=>rows.map(row=>row[key]).sort((left,right)=>left-right)[Math.ceil(rows.length*fraction)-1];
+  const stats=(rows,key)=>rows.length?Object.fromEntries([[0.5,'median'],[0.95,'p95'],[1,'max']].map(
+    ([q,label])=>[label,Number(rank(rows,key,q).toFixed(2))])):null;
+  const thresholds={deltaP95Ms:100,deltaMaxMs:250,comparatorWorkerP95Ms:100,postInputP95Ms:100,expectedDrops:0};
+  const report=Object.fromEntries(Object.entries(samples).map(([lane,measurements])=>{
+    assert.equal(measurements.length,pairs);
+    const dropped=measurements.filter(row=>row.status==='stalled');
+    const submitted=measurements.filter(row=>row.submitted);
+    const wallBudgetMet=rank(measurements,'delta',0.95)<=thresholds.deltaP95Ms&&
+      rank(measurements,'delta',1)<=thresholds.deltaMaxMs;
+    const originalWorkerBudgetMet=rank(measurements,'workerMs',0.95)<=thresholds.comparatorWorkerP95Ms;
+    const postInputBudgetMet=submitted.length>0&&rank(submitted,'postInputMs',0.95)<=thresholds.postInputP95Ms;
+    return [lane,{
+      pairs:measurements.length,accepted:measurements.length-dropped.length,
+      dropped:dropped.length,droppedWithoutHandoff:dropped.filter(row=>!row.submitted).length,
+      droppedAfterHandoffAttempt:dropped.filter(row=>row.submitted).length,
+      dropFraction:dropped.length/measurements.length,wallBudgetMet,originalWorkerBudgetMet,postInputBudgetMet,
+      off:stats(measurements,'off'),on:stats(measurements,'on'),delta:stats(measurements,'delta'),
+      workerMs:stats(measurements,'workerMs'),postInputMs:stats(submitted,'postInputMs'),
+    }];
+  }));
+  console.log('Windows prestart paired timing and drop results (milliseconds): '+JSON.stringify({thresholds,lanes:report}));
+  assert.ok(Object.values(report).every(lane=>lane.wallBudgetMet&&lane.postInputBudgetMet&&lane.dropped===thresholds.expectedDrops),
+    'Windows prestarted diagnostic candidate did not meet unchanged #465 budget and no-drops gate');
 
   console.log('Packaged actual update: refresh returned 0, HTTP failure reported to offline mock then exited 1; joined helper reaped before each exit. Exact two normalized rows; ordinary output/route and omission, host, custom-home and changed-image refusals preserved.');
   console.log('Single fixture command samples ms, not a latency claim: refresh ordinary/joined '+
