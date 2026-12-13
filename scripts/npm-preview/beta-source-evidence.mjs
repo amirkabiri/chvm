@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { comparePreviewPolicy, loadPreviewPolicy } from './beta-source-policy.mjs';
+import { verifyActiveHead } from './beta-request.mjs';
 
 const repository = 'amirkabiri/chvm';
 const workflow = '.github/workflows/npm-pr-preview.yml';
@@ -114,4 +115,77 @@ export async function verifyPreviewSourceRun(expected, get) {
   assert.equal(marker.pr, expected.pr, 'Wrong marker PR');
   assert.equal(marker.head, expected.prHead, 'Wrong marker head');
   return Object.freeze({ runId: expected.runId, sourceCommit: expected.sourceCommit, policyDigest, markerBlob: sha });
+}
+
+const successfulJobNames = [
+  'Verify the reviewed exact PR head',
+  'Build the reviewed PR in an unprivileged job',
+  'Seal the same-run package in a trusted read-only job',
+  'Consume exact package on macos-latest',
+  'Consume exact package on ubuntu-24.04',
+  'Consume exact package on windows-2025',
+  'Verify the npm staging handoff without npm credentials',
+];
+const stagingJob = 'Protected npm staging';
+
+function verifiedCollection(payload, name) {
+  const rows = payload?.[name];
+  assert.ok(Array.isArray(rows) && rows.length < 100 && payload.total_count === rows.length,
+    'Incomplete ' + name + ' collection');
+  const ids = new Set();
+  for (const row of rows) {
+    const id = integerId(row?.id);
+    assert.ok(id && !ids.has(id), 'Invalid or repeated ' + name + ' ID');
+    ids.add(id);
+  }
+  return rows;
+}
+
+// Metadata evidence only. This does not fetch tarballs, verify approvals,
+// authorize a caller, or establish the contents of any artifact.
+export async function verifyPreviewCandidateEvidence(expected, get) {
+  assert.ok(typeof expected?.artifactId === 'string' && decimal.test(expected.artifactId),
+    'Expected a reviewer-selected artifact ID');
+  assert.ok(typeof expected?.artifactDigest === 'string' && /^sha256:[a-f0-9]{64}$/.test(expected.artifactDigest),
+    'Expected a reviewer-selected artifact digest');
+  const source = await verifyPreviewSourceRun(expected, get);
+  const root = 'actions/runs/' + source.runId;
+  const [jobReply, artifactReply] = await Promise.all([
+    get(root + '/jobs?per_page=100'), get(root + '/artifacts?per_page=100'),
+  ]);
+  const jobs = verifiedCollection(jobReply, 'jobs');
+  for (const job of jobs) {
+    assert.equal(integerId(job.run_id), source.runId, 'Job belongs to a different run');
+    assert.equal(job.run_attempt, 1, 'Job belongs to a different run attempt');
+    assert.equal(job.head_sha, source.sourceCommit, 'Job belongs to a different source commit');
+  }
+  for (const name of [...successfulJobNames, stagingJob]) {
+    const matches = jobs.filter(job => job.name === name);
+    assert.equal(matches.length, 1, 'Missing unique source job: ' + name);
+    assert.equal(matches[0].status, 'completed', 'Source job is incomplete: ' + name);
+    assert.equal(matches[0].conclusion, name === stagingJob ? 'skipped' : 'success',
+      'Unexpected source job result: ' + name);
+  }
+  const candidates = verifiedCollection(artifactReply, 'artifacts')
+    .filter(artifact => artifact.name === 'verified-downloadable-pr-preview');
+  assert.equal(candidates.length, 1, 'Expected one verified downloadable preview');
+  const [artifact] = candidates;
+  assert.equal(integerId(artifact.id), expected.artifactId, 'Verified artifact ID changed');
+  assert.equal(artifact.digest, expected.artifactDigest, 'Verified artifact digest changed');
+  assert.equal(artifact.expired, false, 'Verified artifact has expired');
+  const origin = artifact.workflow_run;
+  assert.equal(integerId(origin?.id), source.runId, 'Artifact belongs to a different run');
+  assert.equal(integerId(origin.repository_id), expected.repoId, 'Artifact repository ID changed');
+  assert.equal(integerId(origin.head_repository_id), expected.repoId, 'Artifact head repository ID changed');
+  assert.equal(origin.head_branch, 'main', 'Artifact is not from main');
+  assert.equal(origin.head_sha, source.sourceCommit, 'Artifact belongs to a different source commit');
+
+  const [currentRun, pull] = await Promise.all([get(root), get('pulls/' + expected.pr)]);
+  assert.equal(integerId(currentRun?.id), source.runId, 'Source run identity changed');
+  assert.equal(currentRun.head_sha, source.sourceCommit, 'Source run commit changed');
+  assert.equal(currentRun.run_attempt, 1, 'Source run was rerun during verification');
+  assert.equal(currentRun.status, 'completed', 'Source run is no longer complete');
+  assert.equal(currentRun.conclusion, 'success', 'Source run is no longer successful');
+  verifyActiveHead({ pr: expected.pr, head: expected.prHead, repoId: expected.repoId }, pull);
+  return Object.freeze({ ...source, artifactId: expected.artifactId, artifactDigest: expected.artifactDigest });
 }
