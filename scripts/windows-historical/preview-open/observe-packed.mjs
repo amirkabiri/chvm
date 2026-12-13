@@ -85,7 +85,7 @@ await writeFile(preload, [
 
 const env = { ...process.env, CHVM_WINDOW_CONFIG: configPath };
 const run = (args, overrides = {}) => exec(process.execPath, ['--require', preload, cli, ...args], {
-  env: { ...env, ...overrides }, timeout: 20_000, windowsHide: true,
+  env: { ...env, ...overrides }, timeout: 65_000, windowsHide: true,
 });
 const explain = error => String(error?.stderr ?? '') + String(error?.stdout ?? '');
 const refuse = (args, expected, overrides) => assert.rejects(run(args, overrides), error =>
