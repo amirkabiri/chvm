@@ -21,7 +21,8 @@ import { findSelectedSnapshotLaunch, snapshotProvider } from '../lib/installed-e
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
 import { appleSiliconPreviewForHome, withAppleSiliconPreview, appleSiliconHostPin } from '../lib/apple-silicon-host-catalog.js';
 import { assertWindowsHistoricalReceipt, hasWindowsHistoricalMarker, reservedWindowsHistoricalRevision,
-  verifyWindowsHistoricalExecutable, windowsHistoricalPreviewEnabled, withWindowsHistoricalPreview } from '../lib/windows-historical-preview.js';
+  verifyWindowsHistoricalExecutable, windowsHistoricalPreviewEnabled, windowsHistoricalRevision,
+  windowsHistoricalRow, windowsHistoricalVersion, withWindowsHistoricalPreview } from '../lib/windows-historical-preview.js';
 import { assertWindowsPreviewPrivatePaths } from '../lib/windows-preview-private-paths.js';
 import { canRunIntelMacPreview } from '../lib/experimental-mac-launch.js';
 
@@ -94,7 +95,7 @@ export async function openCommand(
       installed,
       async () => {
         const ordinary = withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview);
-        return ordinary.length && (version === 'latest' || version === 'oldest') ? ordinary :
+        return version === 'latest' || version === 'oldest' ? ordinary :
           withWindowsHistoricalPreview(ordinary, await windowsEnabled());
       },
       async (selector, installOptions) => {
@@ -113,7 +114,13 @@ export async function openCommand(
     if (windowsPreview) {
       await requireWindowsPreview();
       if (!reservedWindowsRevision) throw new Error('The Windows Chromium 70 preview selection is invalid.');
+      if (version !== windowsHistoricalRevision && version !== windowsHistoricalVersion) {
+        throw new Error('Open the Windows Chromium 70 preview by exact revision 587811 or full version 70.0.3538.0.');
+      }
       assertWindowsHistoricalReceipt(versionToOpen.version, rows);
+      if (!withWindowsHistoricalPreview(await readAvailableVersions(chvmHome), true).includes(windowsHistoricalRow)) {
+        throw new Error('The Windows Chromium 70 preview conflicts with the ordinary Chromium catalog.');
+      }
     }
 
     // A previously installed beta snapshot must keep preview protections even
