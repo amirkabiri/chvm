@@ -27,7 +27,7 @@ $chvmTestHome = Join-Path $root 'fresh browser home'
 $denyLog = Join-Path $root 'unexpected-network-or-launch'
 $denyPreload = Join-Path $root 'deny-network.cjs'
 $envNames = @('CHVM_HOME','CHVM_WINDOWS_HISTORICAL_PREVIEW','CHVM_DISABLE_UPDATE_CHECK','CHVM_SMOKE_DENY_LOG',
-  'NODE_OPTIONS','NO_COLOR','npm_config_cache')
+  'CHVM_SMOKE_ORDINARY_ZIP','CHVM_SMOKE_ORDINARY_TRACE','CHVM_ERROR_REPORTING','NODE_OPTIONS','NO_COLOR','npm_config_cache')
 $previous = @{}
 foreach ($name in $envNames) { $previous[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
 New-Item -ItemType Directory -Path $consumer,$chvmTestHome | Out-Null
@@ -51,16 +51,41 @@ try {
   $env:CHVM_HOME = $chvmTestHome
   $env:CHVM_DISABLE_UPDATE_CHECK = '1'
   $env:CHVM_SMOKE_DENY_LOG = $denyLog
+  $env:CHVM_ERROR_REPORTING = '0'
+  $env:CHVM_SMOKE_ORDINARY_ZIP = $null
+  $env:CHVM_SMOKE_ORDINARY_TRACE = $null
   $env:NO_COLOR = '1'
   @'
 const fs = require('node:fs');
 const path = require('node:path');
 const child = require('node:child_process');
+const { EventEmitter } = require('node:events');
+const ordinaryLabel = '70.0.3538.0';
+const ordinaryArchive = 'Win_x64/587812/chrome-win.zip';
+const metadataUrl = new URL('https://www.googleapis.com/storage/v1/b/chromium-browser-snapshots/o');
+metadataUrl.searchParams.set('delimiter', '/');
+metadataUrl.searchParams.set('prefix', 'Win_x64/587812/');
+metadataUrl.searchParams.set('fields', 'items(kind,mediaLink,metadata,name,size,crc32c,contentEncoding,updated),kind,prefixes,nextPageToken');
+const mediaUrl = 'https://storage.googleapis.com/download/storage/v1/b/chromium-browser-snapshots/o/' +
+  encodeURIComponent(ordinaryArchive) + '?alt=media';
+const trace = (entry) => fs.appendFileSync(process.env.CHVM_SMOKE_ORDINARY_TRACE, entry + '\n');
 const fail = () => {
   fs.appendFileSync(process.env.CHVM_SMOKE_DENY_LOG, 'unexpected network or launch\n');
   throw new Error('Unexpected network or browser launch in CLI boundary fixture');
 };
-globalThis.fetch = fail;
+globalThis.fetch = async (url) => {
+  if (!process.env.CHVM_SMOKE_ORDINARY_ZIP || !process.env.CHVM_SMOKE_ORDINARY_TRACE) return fail();
+  const archive = fs.readFileSync(process.env.CHVM_SMOKE_ORDINARY_ZIP);
+  if (url === metadataUrl.href) {
+    trace('metadata');
+    return Response.json({items: [{name: ordinaryArchive, size: String(archive.length), mediaLink: mediaUrl}]});
+  }
+  if (url === mediaUrl) {
+    trace('archive');
+    return new Response(archive, {headers: {'content-length': String(archive.length)}});
+  }
+  return fail();
+};
 require('node:net').Socket.prototype.connect = fail;
 for (const module of [require('node:http'), require('node:https')]) {
   module.request = fail;
@@ -69,7 +94,21 @@ for (const module of [require('node:http'), require('node:https')]) {
 for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
   const original = child[method];
   child[method] = function (command, ...args) {
-    if (typeof command === 'string' && path.win32.basename(command).toLowerCase() === 'chrome.exe') return fail();
+    if (typeof command === 'string' && path.win32.basename(command).toLowerCase() === 'chrome.exe') {
+      if (method !== 'spawn' || !process.env.CHVM_SMOKE_ORDINARY_TRACE) return fail();
+      const home = fs.realpathSync(process.env.CHVM_HOME);
+      const executable = path.win32.join(home, 'installs', ordinaryLabel, 'chrome.exe');
+      const profile = path.win32.join(home, 'profiles', ordinaryLabel);
+      if (command.toLowerCase() !== executable.toLowerCase() ||
+          fs.readFileSync(command, 'utf8').trim() !== 'non-executable ordinary fixture' ||
+          args[0]?.length !== 1 || args[0][0].toLowerCase() !== ('--user-data-dir=' + profile).toLowerCase() ||
+          args[1]?.detached !== true || args[1]?.stdio !== 'ignore' || args[1]?.shell !== false) return fail();
+      trace('ordinary-spawn-double');
+      const fixture = new EventEmitter();
+      fixture.unref = () => {};
+      queueMicrotask(() => fixture.emit('spawn'));
+      return fixture;
+    }
     return original.call(this, command, ...args);
   };
 }
@@ -112,7 +151,19 @@ for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
       throw "The cold preview open guard did not identify $query before download."
     }
   }
-  $catalogPath = Join-Path $chvmTestHome 'available.win_x64.json'
+  # The normal row owns this label when its revision is different. Prove the
+  # packed CLI does an ordinary cold install and dispatches open, without any
+  # access to an upstream archive or starting a real/synthetic executable.
+  $ordinaryHome = Join-Path $root 'ordinary collision home'
+  $zipSource = Join-Path $root 'ordinary zip source'
+  $fakeExecutableDirectory = Join-Path $zipSource 'chrome-win'
+  $ordinaryZip = Join-Path $root 'ordinary inert.zip'
+  $ordinaryTrace = Join-Path $root 'ordinary trace'
+  $null = New-Item -ItemType Directory -Path $ordinaryHome,$fakeExecutableDirectory
+  Set-Content -LiteralPath (Join-Path $fakeExecutableDirectory 'chrome.exe') -Value 'non-executable ordinary fixture' -Encoding utf8NoBOM
+  [IO.Compression.ZipFile]::CreateFromDirectory($zipSource,$ordinaryZip)
+  $env:CHVM_HOME = $ordinaryHome
+  $catalogPath = Join-Path $ordinaryHome 'available.win_x64.json'
   try {
     Set-Content -LiteralPath $catalogPath -Encoding utf8NoBOM -Value '[{"version":"70.0.3538.0","channel":"Stable","chromium_main_branch_position":587812},{"version":"123.0.0.0","channel":"Stable","chromium_main_branch_position":1234567}]'
     $collision = Invoke-Packed @('ls','--json') | ConvertFrom-Json
@@ -120,11 +171,51 @@ for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
       throw 'The preview displaced an ordinary catalog label or dropped another row.'
     }
     $null = Invoke-Packed @('install','587811') $true
+    $env:CHVM_SMOKE_ORDINARY_ZIP = $ordinaryZip
+    $env:CHVM_SMOKE_ORDINARY_TRACE = $ordinaryTrace
+    $null = Invoke-Packed @('install','70.0.3538.0','--provider','chromium-snapshot')
+    $ordinaryRegistry = Join-Path $ordinaryHome 'installed.json'
+    $ordinaryRows = Get-Content -LiteralPath $ordinaryRegistry -Raw | ConvertFrom-Json -AsHashtable
+    $ordinaryReceipt = $ordinaryRows['70.0.3538.0']
+    if ($ordinaryReceipt.revision -cne '587812' -or $ordinaryReceipt.Contains('windowsHistoricalPreview')) {
+      throw 'The same-label catalog row did not retain its ordinary install receipt.'
+    }
+    $null = Invoke-Packed @('open','70.0.3538.0','--provider','chromium-snapshot')
+    if (((Get-Content -LiteralPath $ordinaryTrace) -join ',') -cne 'metadata,archive,ordinary-spawn-double') {
+      throw 'The same-label ordinary row did not use ordinary metadata, download, and launch dispatch.'
+    }
+
+    # A stale ordinary catalog/receipt cannot make the actual reserved build
+    # installable or launchable, even after disabling the shell gate.
     Set-Content -LiteralPath $catalogPath -Encoding utf8NoBOM -Value '[{"version":"71.0.0.0","channel":"Stable","chromium_main_branch_position":587811}]'
-    $null = Invoke-Packed @('install','71.0.0.0') $true
-    $null = Invoke-Packed @('open','71.0.0.0') $true
-  } finally { Remove-Item -LiteralPath $catalogPath -Force }
-  if (Test-Path -LiteralPath $denyLog) { throw 'An unapproved pin tried to make a network request.' }
+    $env:CHVM_SMOKE_ORDINARY_ZIP = $null
+    $env:CHVM_SMOKE_ORDINARY_TRACE = $null
+    $ordinaryReceipt.revision = '587811'
+    $ordinaryRows | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $ordinaryRegistry -Encoding utf8NoBOM
+    foreach ($gate in @('1','0')) {
+      $env:CHVM_WINDOWS_HISTORICAL_PREVIEW = $gate
+      $list = Invoke-Packed @('ls','--json') | ConvertFrom-Json
+      if (@($list.available).Count -ne 1 -or $list.available[0].version -cne '71.0.0.0') {
+        throw 'A reserved-revision collision was overwritten by the preview.'
+      }
+      foreach ($query in @('71.0.0.0','587811')) {
+        if ((Invoke-Packed @('install',$query) $true) -notmatch 'preview revision is reserved') {
+          throw 'An ordinary catalog row escaped the reserved revision check.'
+        }
+      }
+      foreach ($query in @('71.0.0.0','70.0.3538.0','587811')) {
+        if ((Invoke-Packed @('open',$query) $true) -notmatch 'does not launch the Windows Chromium 70 preview') {
+          throw 'An ordinary catalog row or stale receipt escaped the reserved revision launch check.'
+        }
+      }
+    }
+  } finally {
+    $env:CHVM_HOME = $chvmTestHome
+    $env:CHVM_WINDOWS_HISTORICAL_PREVIEW = '1'
+    $env:CHVM_SMOKE_ORDINARY_ZIP = $null
+    $env:CHVM_SMOKE_ORDINARY_TRACE = $null
+  }
+  if (Test-Path -LiteralPath $denyLog) { throw 'An unapproved pin tried to make a network request or spawn a browser.' }
 
   # Only the initial exact install may request its verified official archive.
   $nodeArguments = @()
@@ -177,7 +268,7 @@ for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
   $null = Invoke-Packed @('install','587811') $true
 
   if (Test-Path -LiteralPath $denyLog) { throw 'An offline refusal tried to reach the network or spawn Chromium.' }
-  Write-Output 'Packed M70 native Windows: exact opt-in, catalog/provider precedence, managed install/lookup, warm offline lookup, open refusal, counterfeit receipt and executable rejection passed. No browser executed.'
+  Write-Output 'Packed M70 native Windows: exact opt-in, ordinary same-label dispatch (inert), reserved revision refusal, provider precedence, managed install/lookup, warm offline lookup, open refusal, counterfeit receipt and executable rejection passed. No browser executed.'
 
 } finally {
   foreach ($name in $envNames) { [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process') }
