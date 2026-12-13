@@ -1,0 +1,75 @@
+name: Firefox ESR macOS static identity
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/firefox-macos-static-identity.yml
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - name: Check signed Mozilla checksum, ARM64 slice and untouched app signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          command -v gpg >/dev/null
+          work="$(mktemp -d)"
+          mounted=0
+          cleanup() {
+            if [ "$mounted" = 1 ]; then
+              /usr/bin/hdiutil detach "$work/mount" >/dev/null || return 1
+            fi
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+          mkdir -m 700 "$work/gpg" "$work/mount"
+          export GNUPGHOME="$work/gpg"
+          base=https://archive.mozilla.org/pub/firefox/releases/153.9.0esr
+          # Pinned to Mozilla's August 2026 security notice; do not infer trust
+          # from a fetched key or from the subject string in a certificate.
+          primary=14F26682D0916CDD81E37B6D61B7B526D98F0353
+          signer=827E658608679618CD349F93678E455D76767AA3
+          for name in KEY SHA512SUMS SHA512SUMS.asc; do
+            /usr/bin/curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 45 --max-filesize 2097152 "$base/$name" -o "$work/$name"
+          done
+          gpg --batch --no-auto-key-retrieve --import "$work/KEY"
+          gpg --batch --no-auto-key-retrieve --status-fd 1 --verify "$work/SHA512SUMS.asc" "$work/SHA512SUMS" >"$work/status"
+          awk -v signer="$signer" -v primary="$primary" '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { count++; if ($3 == signer && $NF == primary) good++ } END { exit (count == 1 && good == 1) ? 0 : 1 }' "$work/status"
+          hash="$(python3 - "$work/SHA512SUMS" <<'PY'
+          import re, sys
+          from pathlib import Path
+          manifest = Path(sys.argv[1]).read_bytes()
+          assert len(manifest) <= 2_097_152
+          expected = b'mac/en-US/Firefox 153.9.0esr.dmg'
+          hits = []
+          for line in manifest.splitlines():
+              fields = line.split(None, 1)
+              if len(fields) == 2 and fields[1] == expected:
+                  assert re.fullmatch(rb'[a-f0-9]{128}', fields[0])
+                  hits.append(fields[0])
+          assert len(hits) == 1
+          print(hits[0].decode('ascii'))
+          PY
+          )"
+          /usr/bin/curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 150 --max-filesize 209715200 "$base/mac/en-US/Firefox%20153.9.0esr.dmg" -o "$work/browser.dmg"
+          test "$hash" = 471e851548b55036461f326f7d44726ae8015d45275843ad53bfd92f1227cee901c19cab3f86ca9c03baf142e83e5db70e17a74c0d0bcc512cbcf1612c481526
+          actual="$(/usr/bin/shasum -a 512 "$work/browser.dmg" | awk '{ print $1 }')"
+          test "$actual" = "$hash"
+          printf 'Verified exact Mozilla DMG checksum: %s\n' "$hash"
+          /usr/bin/hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$work/mount" "$work/browser.dmg" >/dev/null
+          mounted=1
+          app="$work/mount/Firefox.app"
+          /usr/bin/codesign --verify --deep --strict --all-architectures "$app"
+          /usr/bin/codesign --verify --strict --all-architectures -R='anchor apple generic and identifier "org.mozilla.firefox" and certificate leaf[subject.OU] = "43AQ936H96"' "$app"
+          version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")"
+          case "$version" in 153.9.0|153.9.0esr) ;; *) exit 1 ;; esac
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")" = firefox
+          /usr/bin/lipo -archs "$app/Contents/MacOS/firefox" | grep -Eq '(^|[[:space:]])arm64([[:space:]]|$)'
+          printf 'Mozilla app identity, version %s and ARM64 slice verified; nothing launched.\n' "$version"
