@@ -431,17 +431,17 @@ static Handle select_store(const Location& location, bool writing) {
   }
   if (!writing) return Handle{};  // Reading missing history must not create anything.
   auto folder = location.create_child();
-  constexpr std::array<const wchar_t*,3> names{L"lock", leaves[0], leaves[1]};
+  constexpr std::array<const wchar_t*,3> setup_files{L"lock", leaves[0], leaves[1]};
   size_t created = 0;
   try {
-    for (const auto item : names) {
+    for (const auto item : setup_files) {
       static_cast<void>(local_file(folder.value, item, location.owner, FILE_WRITE_DATA, nt_create));
       ++created;
     }
   } catch (...) {
     while (created) {
       --created;
-      auto owned = local_file(folder.value, names[created], location.owner, DELETE);
+      auto owned = local_file(folder.value, setup_files[created], location.owner, DELETE);
       delete_created(owned.value);
     }
     delete_created(folder.value);
