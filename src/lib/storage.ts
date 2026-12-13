@@ -38,6 +38,21 @@ export function getChvmHome(): string {
   return process.env.CHVM_HOME || join(homedir(), '.chvm');
 }
 
+/**
+ * Bind the snapshot catalog, receipt and executable root for one operation.
+ * Preference and log state stay in the ordinary home. This type does not
+ * authorize alternate-root writes; current command entry points select only
+ * the ordinary context.
+ */
+export interface SnapshotStorageContext {
+  readonly snapshotHome: string;
+  readonly ordinaryHome: string;
+}
+
+export function ordinarySnapshotStorageContext(home = getChvmHome()): SnapshotStorageContext {
+  return { snapshotHome: home, ordinaryHome: home };
+}
+
 export async function ensureChvmDir(chvmHome: string): Promise<void> {
   const dirs = [
     chvmHome,
