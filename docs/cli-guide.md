@@ -114,7 +114,13 @@ chvm install 153.9.0esr --provider firefox-mozilla
 chvm which 153.9.0esr --provider firefox-mozilla
 ```
 
-[Ubuntu 22.04 x64 CI](https://github.com/amirkabiri/chvm/actions/runs/48079659224/job/147523915956) verified offline reuse and rendered a local page with Firefox's content-process sandbox active. The `140.0esr` and `153.8.0esr` selectors still work. See the [Firefox preview notes](firefox-linux-x64-preview.md) for details. This preview does not manage `open`, `uninstall`, or Firefox updates.
+[Ubuntu 22.04 x64 CI](https://github.com/amirkabiri/chvm/actions/runs/48079659224/job/147523915956) verified offline reuse and rendered a local page with Firefox's content-process sandbox active. The `140.0esr` and `153.8.0esr` selectors still work. For managed launch, use [chvm 1.17.0](https://github.com/amirkabiri/chvm/releases/tag/v1.17.0) or newer in a non-root graphical Linux x64 session:
+
+```sh
+chvm open 153.9.0esr --provider firefox-mozilla
+```
+
+Only `153.9.0esr` supports `open`; the packaged launch was verified on Ubuntu 24.04 x64 with X11. Use trusted test content. See the [Firefox launch notes](firefox-linux-x64-preview.md#open-firefox) for profile and runtime details. chvm does not manage Firefox uninstall or updates.
 
 ## Detect an installed browser without launching it
 
