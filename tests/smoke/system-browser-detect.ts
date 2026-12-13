@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +17,17 @@ assert.equal(actualHost, expectedHost);
 const expectedProvider = actualHost === 'win32/x64' ? 'edge-system' :
   actualHost === 'darwin/arm64' ? 'safari-system' : undefined;
 assert.ok(expectedProvider, 'Smoke must run on a declared system-browser host');
+
+const chromeApp = '/Applications/Google Chrome.app';
+const chromePlistPath = chromeApp + '/Contents/Info.plist';
+const chromeBinaryPath = chromeApp + '/Contents/MacOS/Google Chrome';
+function chromeIdentity() {
+  return [chromePlistPath, chromeBinaryPath].map(path => {
+    const { dev, ino, mtimeMs, size } = statSync(path);
+    return [dev, ino, mtimeMs, size];
+  });
+}
+const installedChromeIdentity = actualHost === 'darwin/arm64' ? chromeIdentity() : undefined;
 
 const scratch = mkdtempSync(join(tmpdir(), 'chvm-detect-'));
 try {
@@ -65,7 +76,38 @@ try {
   assert.equal(expected?.state, 'found', 'Expected signed, preinstalled browser; got ' + json);
   assert.match(expected.version, /^\d+(?:\.\d+)+$/);
   assert.ok(expected.artifactArchitectures.includes(process.arch));
-  assert.ok(run().includes(expectedProvider));
+  assert.deepEqual(
+    report.observations.map((item: { provider: string }) => item.provider),
+    actualHost === 'darwin/arm64' ? ['safari-system', 'safari-tp'] : ['edge-system'],
+    'Existing version 1 consumers must see the same providers',
+  );
+  assert.deepEqual(JSON.parse(run('--json', '--json-version', '1')), report);
+  const v2 = JSON.parse(run('--json', '--json-version', '2'));
+  assert.equal(v2.schemaVersion, 2);
+  assert.ok(!v2.observations.some((item: object) => Object.hasOwn(item, 'path')));
+  const human = run();
+  assert.ok(human.includes(expectedProvider));
+
+  if (installedChromeIdentity) {
+    assert.deepEqual(v2.observations.slice(0, -1), report.observations);
+    const chrome = v2.observations.at(-1);
+    assert.equal(chrome.provider, 'chrome-system');
+    assert.equal(chrome.state, 'found', 'Expected the stock signed Chrome app: ' + JSON.stringify(chrome));
+    assert.ok(chrome.artifactArchitectures.includes('arm64'));
+    assert.match(chrome.version, /^\d+\.\d+\.\d+\.\d+$/);
+    assert.ok(human.includes('chrome-system  ' + chrome.version));
+    const info = spawnSync('/usr/libexec/PlistBuddy', [
+      '-c', 'Print CFBundleShortVersionString', chromePlistPath,
+    ], { encoding: 'utf8', timeout: 5_000 });
+    assert.equal(info.status, 0);
+    assert.equal(info.stdout.trim(), chrome.version);
+    assert.deepEqual(chromeIdentity(), installedChromeIdentity, 'Installed Chrome must be left unchanged');
+    console.log(JSON.stringify({ provider: chrome.provider, version: chrome.version,
+      artifactArchitectures: chrome.artifactArchitectures, metadataOnly: true }));
+  } else {
+    assert.deepEqual(v2.observations, report.observations);
+    assert.ok(!human.includes('chrome-system'));
+  }
   assert.deepEqual(readdirSync(home), [], 'detect must not write state');
   console.log(json.trimEnd());
 } finally {

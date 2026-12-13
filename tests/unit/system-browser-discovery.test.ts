@@ -48,22 +48,24 @@ function fixtures({
   binaries?: Record<string, Buffer>;
   invoke?: BrowserDiscoveryIO['run'];
 } = {}) {
-  const commands: { file: string; argv: string[]; target?: string; env?: NodeJS.ProcessEnv }[] = [];
+  const commands: { file: string; argv: string[]; target?: string; env?: NodeJS.ProcessEnv; input?: Buffer }[] = [];
+  const reads: { path: string; count: number; direct?: boolean }[] = [];
   const io: BrowserDiscoveryIO = {
     async realpath(path) {
       if (path in paths) return paths[path];
       throw Object.assign(new Error('missing fixture'), { code: 'ENOENT' });
     },
-    async read(path, at, count) {
+    async read(path, at, count, direct) {
+      reads.push({ path, count, direct });
       return binaries[path]?.subarray(at, at + count) ?? Buffer.alloc(0);
     },
-    async run(file, argv, env) {
-      commands.push({ file, argv, target: env?.CHVM_SYSTEM_PROBE_TARGET, env });
+    async run(file, argv, env, input) {
+      commands.push({ file, argv, target: env?.CHVM_SYSTEM_PROBE_TARGET, env, input });
       if (!invoke) throw new Error('unexpected command');
-      return invoke(file, argv, env);
+      return invoke(file, argv, env, input);
     },
   };
-  return { io, commands };
+  return { io, commands, reads };
 }
 
 const edgeVersion = {
@@ -213,5 +215,130 @@ describe('system browser discovery (offline fixtures)', () => {
       { provider: 'safari-system', state: 'unverified', reasons: ['identity-unverified'] },
     );
     expect(commands.map(command => command.file)).toEqual(['/usr/bin/plutil']);
+  });
+});
+
+const chrome = '/Applications/Google Chrome.app';
+const chromePlist = chrome + '/Contents/Info.plist';
+const chromeExecutable = chrome + '/Contents/MacOS/Google Chrome';
+const chromePaths = {
+  [chrome]: chrome,
+  [chromePlist]: chromePlist,
+  [chromeExecutable]: chromeExecutable,
+};
+const plistFixture = Buffer.from('inert plist bytes');
+const chromeMetadata = {
+  ...appleInfo('com.google.Chrome', 'Google Chrome'),
+  CFBundleShortVersionString: '159.0.8161.82',
+  CFBundleVersion: '8161.82',
+};
+
+describe('Apple Silicon installed Chrome discovery', () => {
+  const includeChrome = { includeChrome: true };
+
+  it('does not change the version 1 probe set or inspect other hosts', async () => {
+    const { io, commands } = fixtures({ paths: chromePaths });
+    const v1 = await discoverSystemBrowsers(macHost, io);
+    expect(v1.observations.map(x => x.provider)).toEqual(['safari-system', 'safari-tp']);
+    const windows = await discoverSystemBrowsers(winHost, io, includeChrome);
+    expect(windows.observations.map(x => x.provider)).toEqual(['edge-system']);
+    const intel = await discoverSystemBrowsers({ ...macHost, arch: 'x64' }, io, includeChrome);
+    expect(intel.observations).toEqual([]);
+    expect(commands).toEqual([]);
+  });
+
+  it('reports the fixed Chrome app missing without searching elsewhere', async () => {
+    const { io, commands, reads } = fixtures({
+      paths: { '/Users/fixture/Applications/Google Chrome.app': '/Users/fixture/Applications/Google Chrome.app' },
+    });
+    expect((await discoverSystemBrowsers(macHost, io, includeChrome)).observations.at(-1))
+      .toEqual({ provider: 'chrome-system', state: 'not-found' });
+    expect(commands).toEqual([]);
+    expect(reads).toEqual([]);
+  });
+
+  it('requires the signed Google identifier, bounded metadata and an ARM64 slice', async () => {
+    const { io, commands, reads } = fixtures({
+      paths: chromePaths,
+      binaries: { [chromePlist]: plistFixture, [chromeExecutable]: universalMachO() },
+      invoke: async file => file === '/usr/bin/plutil' ? JSON.stringify(chromeMetadata) : '',
+    });
+    expect((await discoverSystemBrowsers(macHost, io, includeChrome)).observations.at(-1))
+      .toEqual({
+        provider: 'chrome-system', state: 'found', version: '159.0.8161.82',
+        build: '8161.82', path: chrome, artifactArchitectures: ['arm64', 'x64'],
+      });
+    expect(reads.every(item => item.direct === true && item.count <= 65_537)).toBe(true);
+    expect(commands.map(item => item.file)).toEqual(['/usr/bin/plutil', '/usr/bin/codesign']);
+    expect(commands[0].input).toEqual(plistFixture);
+    expect(commands[0].argv).toEqual(['-convert', 'json', '-o', '-', '-']);
+    expect(commands[1].argv).toEqual([
+      '--verify', '--strict', '--all-architectures',
+      '-R=anchor apple generic and identifier = "com.google.Chrome" and ' +
+        'certificate 1[field.1.2.840.113635.100.6.2.6] and ' +
+        'certificate leaf[field.1.2.840.113635.100.6.1.13] and ' +
+        'certificate leaf[subject.OU] = "EQHXZ8M8AV"',
+      chrome,
+    ]);
+  });
+
+  it('rejects noncanonical bundle, plist and executable paths before reading', async () => {
+    for (const link of [chrome, chromePlist, chromeExecutable]) {
+      const { io, commands, reads } = fixtures({
+        paths: { ...chromePaths, [link]: '/private/linked-fixture' },
+      });
+      expect((await discoverSystemBrowsers(macHost, io, includeChrome)).observations.at(-1))
+        .toEqual({ provider: 'chrome-system', state: 'unverified', reasons: ['identity-unverified'] });
+      expect(commands).toEqual([]);
+      expect(reads).toEqual([]);
+    }
+  });
+
+  it('refuses spoofed IDs, invalid versions, no ARM64 slice and wrong signatures', async () => {
+    for (const [metadata, binary, rejectsSignature, reason] of [
+      [{ ...chromeMetadata, CFBundleIdentifier: 'com.google.Chrome.beta' },
+        universalMachO(), false, 'identity-unverified'],
+      [{ ...chromeMetadata, CFBundleExecutable: '../fake' },
+        universalMachO(), false, 'identity-unverified'],
+      [{ ...chromeMetadata, CFBundleShortVersionString: 'latest' },
+        universalMachO(), false, 'metadata-unavailable'],
+      [chromeMetadata, thinMachO(0x01000007), false, 'architecture-unverified'],
+      [chromeMetadata, universalMachO(), true, 'signature-unverified'],
+    ] as const) {
+      const { io } = fixtures({
+        paths: chromePaths,
+        binaries: { [chromePlist]: plistFixture, [chromeExecutable]: binary },
+        invoke: async file => {
+          if (file === '/usr/bin/plutil') return JSON.stringify(metadata);
+          if (rejectsSignature) throw new Error('signature rejected');
+          return '';
+        },
+      });
+      expect((await discoverSystemBrowsers(macHost, io, includeChrome)).observations.at(-1))
+        .toEqual({ provider: 'chrome-system', state: 'unverified', reasons: [reason] });
+    }
+  });
+
+  it('does not parse a plist beyond its size bound', async () => {
+    const { io, commands } = fixtures({
+      paths: chromePaths, binaries: { [chromePlist]: Buffer.alloc(65_537) },
+    });
+    expect((await discoverSystemBrowsers(macHost, io, includeChrome)).observations.at(-1))
+      .toEqual({ provider: 'chrome-system', state: 'unverified', reasons: ['metadata-unavailable'] });
+    expect(commands).toEqual([]);
+  });
+
+  it('refuses metadata changed during signature verification', async () => {
+    const binaries = { [chromePlist]: plistFixture, [chromeExecutable]: universalMachO() };
+    const { io } = fixtures({
+      paths: chromePaths, binaries,
+      invoke: async file => {
+        if (file === '/usr/bin/plutil') return JSON.stringify(chromeMetadata);
+        binaries[chromePlist] = Buffer.from('changed inert plist bytes');
+        return '';
+      },
+    });
+    expect((await discoverSystemBrowsers(macHost, io, includeChrome)).observations.at(-1))
+      .toEqual({ provider: 'chrome-system', state: 'unverified', reasons: ['metadata-unavailable'] });
   });
 });

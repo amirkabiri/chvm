@@ -8,11 +8,11 @@ describe('detect (bundled CLI)', () => {
   beforeEach(() => { home = createTestDir(); });
   afterEach(() => cleanupTestDir(home));
 
-  it('names the supported browsers in top-level help', () => {
+  it('describes read-only detection in top-level help', () => {
     const result = runBuiltCli(['--help'], home);
     expect(result.status).toBe(0);
     expect(result.stderr).toBe('');
-    expect(result.stdout).toMatch(/detect\s+\[options\]\s+Check installed Safari or Edge versions\s+without launching/);
+    expect(result.stdout).toMatch(/detect\s+\[options\]\s+Check installed browsers\s+without launching/);
     expect(readdirSync(home)).toEqual([]);
   });
 
@@ -21,9 +21,21 @@ describe('detect (bundled CLI)', () => {
     expect(result.status).toBe(0);
     expect(result.stderr).toBe('');
     expect(result.stdout).toContain('Windows x64');
-    expect(result.stdout).toContain('macOS ARM64');
+    expect(result.stdout).toContain('macOS ARM64: system Safari and Google Chrome');
+    expect(result.stdout).toContain('--json --json-version 2');
     expect(result.stdout).toContain('--json');
     expect(result.stdout).toContain('have not been launched');
+    expect(readdirSync(home)).toEqual([]);
+  });
+
+  it('rejects a schema option without JSON and rejects invalid versions', () => {
+    const noJson = runBuiltCli(['detect', '--json-version', '2'], home);
+    expect(noJson.status).toBe(1);
+    expect(noJson.stderr).toContain('--json-version requires --json');
+    expect(noJson.stdout).toBe('');
+    const invalid = runBuiltCli(['detect', '--json', '--json-version', '3'], home);
+    expect(invalid.status).toBe(1);
+    expect(invalid.stderr).toContain('Allowed choices are 1, 2');
     expect(readdirSync(home)).toEqual([]);
   });
 
