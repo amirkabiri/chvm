@@ -30,7 +30,7 @@ Revision `1465706` is labeled `138.0.7204.185` in the catalog. The binary report
 
 For a bare `chvm` command, run `npm install --global chvm`. Use `chvm ls --json` for your platform's catalog. The selector `latest` means the newest entry in that catalog, not the latest public Google Chrome release. Short version selectors match whole components: `138` and `138.0` can select `138.0.7204.185`, but `13` and `138.0.72` cannot. A catalog entry alone does not prove the browser will run. Use old snapshots only with isolated profiles and local fixtures.
 
-On Apple Silicon, looking for builds older than the normal ARM64 catalog? See [what has been tested and what remains research](verified-browser-coverage.md#older-chromium-on-apple-silicon). The Intel Chromium 50 candidate is not an install option in chvm today.
+On Apple Silicon, use `chvm eap` to enable the [compatibility preview](apple-silicon-host-preview.md) and install Chromium milestones from 50 onward. Chromium 50 and 80 can be installed, but both have [known launch issues](https://github.com/amirkabiri/chvm/issues/353).
 
 ### Try a fresh Chromium install
 
