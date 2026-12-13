@@ -32,3 +32,9 @@ The first decision sprint runs December 6–12, 2026 (Tehran time). Review the r
 Check daily during the decision sprint: first-run attempts, time to first result, repeat runs, common failure, and maintenance cost. Link only public or explicitly permitted sanitized proof. Keep “listed,” “installed,” and “ran with this fixture” separate. If projects already succeed with setup-chrome or their test runner and do not need chvm, record that as a failed differentiation hypothesis.
 
 At the day-seven review, if no independent run succeeded, fix onboarding or positioning before adding browser providers. If runs happen but don't repeat, compare the actual workflow with competitors and simplify or stop the narrow feature. If the results meet the activation/repeat targets, improve the most common blocker first. Defer a generalized installer Action, bundled drivers, hosted browser service, and broad historical Safari work until distinct demand warrants them.
+
+### December 13 sprint review
+
+The December 6–12 sprint verified two exact builds and a fresh-profile replay in the maintainer-run CI fixture. No independent attempts, first successes, repeats, or blockers were reported in the public issue reports and discussions checked. That measures reported evidence only, not user count or conversion.
+
+Next: make the desktop result and the existing opt-in sharing link easier to find. Revisit direction when independent reports identify a repeated need; do not infer demand from the technical replay alone.
