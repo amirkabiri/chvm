@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, readdir, realpath, rename, rmdir, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, readFile, readdir, realpath, rename, rmdir, stat, symlink, truncate, unlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import net from 'node:net';
 import { basename, dirname, join } from 'node:path';
@@ -64,6 +64,7 @@ await writeFile(preload, [
   "child.spawn = (file, args, options) => {",
   "  if (!['blank', 'loopback'].includes(config.mode) || typeof file !== 'string' || file.toLowerCase() !== config.browserPath.toLowerCase()) return fail();",
   "  if (options.shell !== false || options.detached !== true || options.stdio !== 'ignore' || args.length !== 2 || args[1] !== 'about:blank') return fail();",
+  "  if (options.cwd.toLowerCase() !== path.dirname(config.browserPath).toLowerCase() || options.env.PATH !== 'C:\\\\Windows\\\\System32;C:\\\\Windows') return fail();",
   "  if (!args[0].startsWith('--user-data-dir=')) return fail();",
   "  const profile = args[0].slice('--user-data-dir='.length);",
   "  if (path.dirname(profile).toLowerCase() !== config.profiles.toLowerCase() || !/^preview-[a-z0-9]{6}$/i.test(path.basename(profile))) return fail();",
@@ -147,6 +148,15 @@ for (const query of [revision, version, '70']) {
   await refuse(['open', query, '--disable-cors'], cors);
   await refuse(['open', '--disable-cors', query], cors);
 }
+await refuse(['open', '70'], /preview by exact revision/);
+for (const name of ['latest', 'oldest']) await refuse(['open', name], /Version .* not found/);
+
+const catalog = join(home, 'available.win_x64.json');
+await writeFile(catalog, JSON.stringify([{version, chromium_main_branch_position: 587812, channel: 'Stable'}]));
+try {
+  await refuse(['open', revision], /preview conflicts with the ordinary Chromium catalog/);
+} finally { await unlink(catalog); }
+
 const registry = join(home, 'installed.json');
 const parked = join(home, 'installed.qualification-parked');
 await rename(registry, parked);
@@ -192,10 +202,30 @@ try {
   await refuse(['open', revision], /needs a direct, private local chvm home and profile/);
   assert.deepEqual(await readdir(profiles), []);
 } finally { await rmdir(profiles); }
+// The official companion is kept untouched at a reserved private sibling
+// during the same-length inert replacement probe; it is restored before A/B.
+const runtime = dirname(browserPath);
+const companion = join(runtime, 'chrome.dll');
+const heldCompanion = join(root, 'owned-exact-companion.dll');
+const mirror = join(root, 'owned-companion-hardlink');
+const { size: companionSize } = await stat(companion);
+const companions = /preview runtime files did not match the reviewed build/;
+await rename(companion, heldCompanion);
+try {
+  await writeFile(companion, 'NOT EXECUTABLE: inert companion shape test', { flag: 'wx' });
+  await truncate(companion, companionSize);
+  await refuse(['open', revision], companions);
+} finally {
+  await unlink(companion);
+  await rename(heldCompanion, companion);
+}
+await link(companion, mirror);
+try { await refuse(['open', revision], companions); }
+finally { await unlink(mirror); }
 await noFile(launchLog);
 await noFile(denyLog);
 assert.equal(await countOwned(), 0);
-console.log('Launch negatives: off/unset, cold open, explicit --disable-cors, wrong receipt, redirected and foreign-writable profile paths refused with no network or launch.');
+console.log('Launch negatives: off/unset, cold open, broad selectors, catalog collision, --disable-cors, wrong receipt, redirected and foreign-writable profiles, and replaced/hard-linked companions refused without network or launch.');
 
 const nonce = randomBytes(24).toString('hex');
 const title = 'Chromium compatibility ' + nonce;
@@ -268,7 +298,7 @@ try {
   assert.equal(getCount, 0);
   assert.equal(postCount, 0);
   await noFile(denyLog);
-  console.log('A: packaged normal open launched about:blank with unchanged argv, a fresh isolated profile, an owned visible window, and an attributable restricted renderer.');
+  console.log('A: warm enabled packed production open launched about:blank with unchanged argv, a verified fresh private profile, an owned visible window, and a restricted renderer.');
   await stopOwned();
   await rename(launchLog, join(root, 'blank-launch.json'));
 
