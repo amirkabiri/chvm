@@ -1,0 +1,20 @@
+name: Windows local-only M70 egress preflight
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/research-windows-m70-local-egress.yml'
+      - 'scripts/research/windows-m70-local-egress/**'
+permissions:
+  contents: read
+jobs:
+  stock-local-only:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/windows-m70-local-egress'
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - name: Prove exact TCP connect-authorization denial without a live endpoint
+        shell: pwsh
+        run: ./scripts/research/windows-m70-local-egress/run.ps1
