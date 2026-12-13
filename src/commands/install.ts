@@ -35,6 +35,8 @@ import { chromeForTestingProvider, installChromeForTesting } from '../lib/chrome
 import { firefoxMozillaProvider, installFirefoxMozilla } from '../lib/firefox-mozilla.js';
 import { findSelectedSnapshotLaunch, snapshotProvider } from '../lib/installed-executable.js';
 import { getChromiumPlatformPrefix, isMacOSArm, isWindows } from '../lib/platform-check.js';
+import { windowsChromium70Archive } from '../lib/snapshot-archive-metadata.js';
+import { assertWindowsHistoricalReceipt, assertWindowsHistoricalReceiptVacant, hasWindowsHistoricalMarker, reservedWindowsHistoricalRevision, verifyWindowsHistoricalExecutable, windowsHistoricalMarker, windowsHistoricalPreviewEnabled, windowsHistoricalRevision, windowsHistoricalRow, windowsHistoricalVersion, withWindowsHistoricalPreview } from '../lib/windows-historical-preview.js';
 
 export interface InstallCommandOptions {
   cache?: boolean;
@@ -129,7 +131,11 @@ export async function installChromium(
   return withLock(
     chvmHome,
     async () => {
-      const available = withAppleSiliconPreview(await readAvailableVersions(chvmHome), await appleSiliconPreviewForHome(isMacOSArm(), chvmHome));
+      const ordinary = withAppleSiliconPreview(await readAvailableVersions(chvmHome), await appleSiliconPreviewForHome(isMacOSArm(), chvmHome));
+      // Offer the one Windows preview only for an explicit full label or revision.
+      // Listing never changes precedence of ordinary partial/latest/oldest selectors.
+      const available = version === windowsHistoricalVersion || version === windowsHistoricalRevision
+        ? withWindowsHistoricalPreview(ordinary, await windowsHistoricalPreviewEnabled()) : ordinary;
 
       if (available.length === 0) {
         throw new Error(
@@ -156,6 +162,10 @@ export async function installChromium(
       if (typeof installKey !== 'string' || (!fullVersion.test(installKey) && installKey !== revision)) {
         throw new Error('The Chromium catalog does not name a valid snapshot installation.');
       }
+      const windowsPreview = resolved === windowsHistoricalRow;
+      if (reservedWindowsHistoricalRevision(revision) && !windowsPreview) {
+        throw new Error('The Windows Chromium 70 preview revision is reserved. Enable the preview and resolve any catalog collision first.');
+      }
       const displayVersion = resolved.version || `Revision ${revision}`;
       if (!options.quiet) {
         console.log(chalk.blue(`Resolving '${version}' -> ${displayVersion} (revision: ${revision})`));
@@ -172,9 +182,17 @@ export async function installChromium(
             `Installed version ${displayVersion} records a different revision; refusing to replace it. Uninstall it explicitly before installing revision ${revision}.`
           );
         }
-        const { directory } = await findSelectedSnapshotLaunch(
+        if (windowsPreview) assertWindowsHistoricalReceipt(installKey, installed);
+        else if (hasWindowsHistoricalMarker(existing)) throw new Error('The installed Windows Chromium 70 preview receipt is invalid.');
+        const { directory, executablePath } = await findSelectedSnapshotLaunch(
           { version: installKey, revision }, installed, chvmHome
         );
+        if (windowsPreview) {
+          if (relative(join(directory, 'chrome.exe'), executablePath) !== '') {
+            throw new Error('The Windows Chromium 70 preview executable directory is invalid.');
+          }
+          await verifyWindowsHistoricalExecutable(executablePath);
+        }
         if (options.cache === false) {
           throw new Error('--no-cache will not replace an existing Chromium snapshot. Use a fresh CHVM_HOME and run "chvm update" there.');
         }
@@ -184,6 +202,7 @@ export async function installChromium(
         return { version: installKey, path: directory };
       }
 
+      if (windowsPreview) assertWindowsHistoricalReceiptVacant(installed);
       getChromiumPlatformPrefix();
       const home = await fs.realpath(chvmHome);
       const installs = join(home, 'installs');
@@ -208,7 +227,8 @@ export async function installChromium(
         const previewPin = resolved.appleSiliconPreview ? appleSiliconHostPin(installKey, revision) : undefined;
         if (resolved.appleSiliconPreview && !previewPin) throw new Error('Reviewed preview pin does not match the selection.');
         const previewPython = previewPin ? await resolveManagedAppleSiliconPython() : undefined;
-        const archiveObject = previewPin?.archive ?? await fetchRevisionArchive(revision);
+        const archiveObject = windowsPreview ? windowsChromium70Archive() :
+          (previewPin?.archive ?? await fetchRevisionArchive(revision));
 
         if (spinner) spinner.text = `Downloading Chromium ${displayVersion}...`;
         const size = await withSnapshotWorkspace(tmp, async downloadDir => {
@@ -233,7 +253,7 @@ export async function installChromium(
               await extractZip(archive, extractPath, progress => {
                 if (spinner) spinner.text = `Extracting: ${progress.extractedFiles} files...`;
               });
-              stagedPath = await findStagedApp(extractPath);
+              stagedPath = windowsPreview ? join(extractPath, 'chrome-win32') : await findStagedApp(extractPath);
             }
             if (spinner) spinner.text = 'Verifying installation...';
             const valid = await verifyAppBundle(stagedPath, {
@@ -247,18 +267,25 @@ export async function installChromium(
             }
 
             const candidate = isWindows() ? resolveWindowsAppPath(stagedPath) : stagedPath;
+            if (windowsPreview) {
+              if (relative(stagedPath, candidate) !== '') throw new Error('Unexpected Windows preview archive layout.');
+              await prepareSnapshotRoot(stagedPath, 'installs');
+              await verifyWindowsHistoricalExecutable(join(stagedPath, 'chrome.exe'));
+            }
             const bytes = await calculateDirectorySize(candidate);
             // The chvm lock covers cooperating writers. These are structural
             // checks, not a no-race guarantee against other filesystem actors.
             await requireVacantSnapshotDestination(destination);
-            await checkInstalledVersionAddition(chvmHome, { version: installKey, revision, path: finalPath, size: bytes });
+            await checkInstalledVersionAddition(chvmHome, { version: installKey, revision, path: finalPath, size: bytes,
+              windowsHistoricalPreview: windowsPreview ? windowsHistoricalMarker : undefined });
             await fs.rename(candidate, destination);
             return bytes;
           });
         });
 
         try {
-          await addInstalledVersion(chvmHome, { version: installKey, revision, path: finalPath, size });
+          await addInstalledVersion(chvmHome, { version: installKey, revision, path: finalPath, size,
+            windowsHistoricalPreview: windowsPreview ? windowsHistoricalMarker : undefined });
         } catch (cause) {
           throw new Error(
             `Chromium was staged at "installs/${name}", but its receipt could not be saved. Check installed.json and move the unrecorded directory aside before retrying.`,

@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { access, lstat, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isMacOSArm, isWindows } from './platform-check.js';
+import { assertWindowsHistoricalReceipt, hasWindowsHistoricalMarker, reservedWindowsHistoricalRevision, verifyWindowsHistoricalExecutable, windowsHistoricalPreviewEnabled } from './windows-historical-preview.js';
 
 export const snapshotProvider = 'chromium-snapshot' as const;
 const fullVersion = /^\d+\.\d+\.\d+\.\d+$/;
@@ -90,7 +91,21 @@ export async function findInstalledExecutable(
   }
   const [versionLabel, rawReceipt] = match;
   const receipt = parseLocatorReceipt(versionLabel, rawReceipt);
-  const { executablePath } = await locateSnapshotDirectory(receipt, home);
+  let executablePath: string;
+  if (reservedWindowsHistoricalRevision(receipt.revision) || hasWindowsHistoricalMarker(rawReceipt)) {
+    if (!await windowsHistoricalPreviewEnabled()) {
+      throw new Error('The Windows Chromium 70 preview requires explicit opt-in on a verified native Windows x64 host.');
+    }
+    assertWindowsHistoricalReceipt(versionLabel, installed);
+    const located = await findSelectedSnapshotLaunch({ version: versionLabel, revision: receipt.revision }, installed, home);
+    if (relative(join(located.directory, 'chrome.exe'), located.executablePath) !== '') {
+      throw new Error('The Windows Chromium 70 preview executable directory is invalid.');
+    }
+    await verifyWindowsHistoricalExecutable(located.executablePath);
+    executablePath = located.executablePath;
+  } else {
+    ({ executablePath } = await locateSnapshotDirectory(receipt, home));
+  }
   return {
     schemaVersion: 1,
     provider: snapshotProvider,
