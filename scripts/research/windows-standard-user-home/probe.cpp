@@ -1,6 +1,7 @@
 // Disposable proof; only newly minted account and fixed synthetic leaves.
 #include "probe-common.hpp"
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <shlobj.h>
 #include <memory>
@@ -337,6 +338,8 @@ static std::wstring upper_ascii(std::wstring text) {
   return text;
 }
 
+#include "inert-held-transaction.hpp"
+
 static void check_siblings() {
   Handle token;
   win(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value), "open standard profile token");
@@ -395,6 +398,7 @@ static void check_siblings() {
       Handle verified(open_relative(home, preview_name, nt_open));
       need(identical(identity(verified.value), preview_id),
            "preview identity stays unchanged while the lease is held");
+      inert_tx::run(home, ordinary_name.c_str(), preview_name.c_str(), ordinary_id, preview_id, user);
     }
     win(RemoveDirectoryW(ordinary_path.c_str()), "remove ordinary synthetic child");
     ordinary_created = false;
@@ -430,6 +434,10 @@ static int child_failure(const Failure& e) {
            stage == "every profile segment stays on the same volume") category = 30;
   else if (stage == "unheld positive rename control") category = 31;
   else if (stage == "held preview root cannot be renamed by the test owner") category = 32;
+  else if (stage == "promote directory through the held preview parent") category = 38;
+  else if (stage == "do not overwrite an existing inert commit") category = 39;
+  else if (stage.find("transaction") != std::string_view::npos || stage.find("synthetic file") != std::string_view::npos)
+    category = 40;
   else if (stage.find("identity") != std::string_view::npos) category = 33;
   else if (stage == "verified primary token is effective for Known Folder query" ||
            stage == "OS-resolved LocalAppData Known Folder is unavailable") category = 35;
@@ -498,7 +506,7 @@ int wmain(int argc, wchar_t** argv) {
                   << "/" << (code & 0xffff) << "\n";
       }
       need(code == 0, "standard-user profile proof failed", code);
-      std::cout << "OS-resolved LocalAppData ancestry, distinct stable sibling IDs, case-alias check and held rename refusal all passed.\n";
+      std::cout << "Held Windows inert write, relative commit, exact lookup, duplicate refusal and cleanup passed inside the unchanged sibling leases.\n";
     } catch (...) {
       if (WaitForSingleObject(process.value, 0) != WAIT_OBJECT_0) {
         TerminateProcess(process.value, 92);

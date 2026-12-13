@@ -1,4 +1,4 @@
-name: Windows OS-resolved LocalAppData boundary
+name: Windows held inert receipt transaction
 on:
   pull_request:
     paths:
@@ -33,7 +33,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Exact test checkout missing' }
           $helperCommit = git -C qualification-base rev-parse HEAD
           if ($LASTEXITCODE -ne 0 -or $helperCommit -ne 'cad18223a2384067a346c1127a57a1602863226d') { throw 'Wrong helper checkout' }
-      - name: Validate the disposable user's Known Folder and stable sibling identities
+      - name: Exercise an inert handle-relative transaction under verified LocalAppData
         working-directory: source
         shell: pwsh
         run: |
