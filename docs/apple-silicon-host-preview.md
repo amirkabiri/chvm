@@ -21,4 +21,13 @@ Installing a Preview entry uses the generation-pinned archive and verifies the c
 
 Preview launches use a new profile and open a blank page. Do not use historical Chromium for everyday browsing, sign in, or open untrusted sites. System launch protections are unchanged. A successful install or launch request does not prove the browser window opened. The separate offline research commands remain available for isolated testing.
 
-On one physical M1, Chromium 50 opened a blank window without a toolbar and Chromium 80 crashed at startup. Catalog and installation checks are not evidence of a usable launch. These versions are not marked as working.
+On one physical M1, Chromium 50 opened a blank window without a toolbar and Chromium 80 closed at startup before its toolbar appeared. Catalog and installation checks are not evidence of a usable launch. These versions are not marked as working.
+
+## If a preview closes or stays blank
+
+`chvm open` asks macOS to launch Chromium. A successful request does not mean the browser stayed open, and chvm does not collect macOS crash reports or process samples.
+
+- **Closes immediately:** In [Console](https://support.apple.com/en-mo/guide/console/cnsl664be99a/mac), open **Crash Reports** and look for an existing `.ips` report from that attempt. Match the time and process name. `Chromium` is the browser; `Chromium Helper (GPU)` and other helpers are separate processes.
+- **Blank or stuck window:** If it's still running, select the main `Chromium` process, not a helper, in [Activity Monitor](https://support.apple.com/guide/activity-monitor/run-system-diagnostics-actmntr2225/mac). Open the **More** menu and choose **Sample Process**.
+
+If you report the problem, include the Chromium version and revision (if known), macOS version, and whether it closed or stayed blank. Share only a short summary you've reviewed. Don't post full reports or logs, usernames, file paths, or URLs. No need to repeat the launch or turn on error reporting.
