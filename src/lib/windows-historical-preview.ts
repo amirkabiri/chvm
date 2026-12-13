@@ -4,7 +4,6 @@ import { relative } from 'node:path';
 import { assertHistoricalNativeHost } from './historical-host.js';
 import { isWindows } from './platform-check.js';
 import type { CachedChromiumVersion } from './storage.js';
-import type { HostPreviewEntry } from './apple-silicon-host-catalog.js';
 
 export const windowsHistoricalMarker = 'win-x64-587811' as const;
 export const windowsHistoricalVersion = '70.0.3538.0';
@@ -12,7 +11,7 @@ export const windowsHistoricalRevision = '587811';
 const executableSha256 = '1417e4856342a6a2510a3a00a19758499a5416a20d23d2205fbc0d4b4f2a8674';
 const maxExecutableBytes = 128 * 1024 * 1024;
 
-export const windowsHistoricalRow = Object.freeze<HostPreviewEntry>({
+export const windowsHistoricalRow = Object.freeze<CachedChromiumVersion & { appleSiliconPreview?: never }>({
   version: windowsHistoricalVersion,
   chromium_main_branch_position: Number(windowsHistoricalRevision),
   channel: 'Preview',
