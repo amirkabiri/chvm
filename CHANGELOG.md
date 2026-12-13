@@ -1,3 +1,18 @@
+## [1.20.0](https://github.com/amirkabiri/chvm/compare/v1.19.2...v1.20.0) (2026-12-13)
+
+### ✨ Features
+
+* detect installed Firefox on Apple Silicon without launching ([#459](https://github.com/amirkabiri/chvm/issues/459)) ([c5e5b4e](https://github.com/amirkabiri/chvm/commit/c5e5b4ebc8bd5e4dcdbaf5655c8141d31e09c228))
+
+### 📚 Documentation
+
+* define Windows install-only helper release gates ([#454](https://github.com/amirkabiri/chvm/issues/454)) ([ade57ba](https://github.com/amirkabiri/chvm/commit/ade57ba2bcfc4a2639c9beba40d9e195578e6fd4)), closes [#375](https://github.com/amirkabiri/chvm/issues/375)
+* distinguish Apple Silicon Chromium exits from hangs ([#455](https://github.com/amirkabiri/chvm/issues/455)) ([7c2055b](https://github.com/amirkabiri/chvm/commit/7c2055b22682a7182c305e659a457712de62f3c4))
+
+### ✅ Tests
+
+* verify read-only sealed beta artifact bytes ([#450](https://github.com/amirkabiri/chvm/issues/450)) ([7c47027](https://github.com/amirkabiri/chvm/commit/7c47027477bb3e902485bff7f1a71d62f64fa423))
+
 ## [1.19.2](https://github.com/amirkabiri/chvm/compare/v1.19.1...v1.19.2) (2026-12-13)
 
 ### 🐛 Bug Fixes
