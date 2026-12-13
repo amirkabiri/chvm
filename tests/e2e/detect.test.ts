@@ -12,7 +12,7 @@ describe('detect (bundled CLI)', () => {
     const result = runBuiltCli(['--help'], home);
     expect(result.status).toBe(0);
     expect(result.stderr).toBe('');
-    expect(result.stdout).toMatch(/detect\s+\[options\]\s+Check installed browsers\s+without launching/);
+    expect(result.stdout).toMatch(/detect\s+\[options\]\s+Check installed Safari,\s+Firefox,\s+or\s+Edge\s+without\s+launching/);
     expect(readdirSync(home)).toEqual([]);
   });
 

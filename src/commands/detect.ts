@@ -61,7 +61,7 @@ export function registerDetectCommand(program: Command): void {
   program
     .command('detect')
     .allowExcessArguments(false)
-    .description('Check installed browsers without launching')
+    .description('Check installed Safari, Firefox, or Edge without launching')
     .option('--json', 'Show a versioned JSON report (defaults to version 1)')
     .addOption(new Option('--json-version <version>', 'Use JSON version 1 or 2 (requires --json)')
       .choices(['1', '2']))
