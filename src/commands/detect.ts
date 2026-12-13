@@ -52,7 +52,7 @@ export function registerDetectCommand(program: Command): void {
   program
     .command('detect')
     .allowExcessArguments(false)
-    .description('Inspect supported preinstalled browsers without starting them')
+    .description('Check installed Safari or Edge versions without launching')
     .option('--json', 'Show a versioned JSON report')
     .addHelpText(
       'after',
