@@ -60,6 +60,9 @@ async function main() {
       encoding: 'utf8',
       windowsHide: true,
     });
+    if (out.error && phase === 23) {
+      phase = ({ EACCES: 61, EPERM: 62, ETIMEDOUT: 63, ENOENT: 64 })[out.error.code] || 65;
+    }
     assert.ifError(out.error);
     assert.equal(out.signal, null);
     return out;
@@ -78,6 +81,18 @@ async function main() {
   }
 
   function status(run, expected) {
+    if (run.status !== expected && phase === 23) {
+      const error = run.stderr || '';
+      phase = /Could not read the installed Chromium registry/.test(error) ? 71
+        : /No installed Chromium snapshot matches/.test(error) ? 72
+        : /installs directory is missing or unreadable/.test(error) ? 73
+        : /outside the chvm installs directory/.test(error) ? 74
+        : /installed Chromium directory is missing or unreadable/.test(error) ? 75
+        : /executable is not accessible/.test(error) ? 76
+        : /executable is missing/.test(error) ? 77
+        : /Offline fixture blocked/.test(error) ? 78
+        : /installed Chromium record is invalid/.test(error) ? 79 : 70;
+    }
     assert.equal(run.status, expected, run.stderr);
     return run.stdout.trim();
   }
@@ -104,7 +119,9 @@ async function main() {
     const original = [normalReceipt, normalCatalog, normalExe].map((path) => readFileSync(path));
     assert.equal(status(fixtureRoute(undefined, ['--version']), 0), version);
     phase = 23;
-    assert.equal(relative(normalExe, status(fixtureRoute(undefined, ['which', label]), 0)), '');
+    const ordinaryLookup = status(fixtureRoute(undefined, ['which', label]), 0);
+    if (relative(normalExe, ordinaryLookup)) phase = ordinaryLookup ? 81 : 80;
+    assert.equal(relative(normalExe, ordinaryLookup), '');
 
     phase = 24;
     for (const gate of [undefined, 'true', '01']) {
