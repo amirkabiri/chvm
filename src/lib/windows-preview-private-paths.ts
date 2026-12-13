@@ -31,9 +31,10 @@ const probe = [
   "$allow = [Security.AccessControl.AceQualifier]::AccessAllowed",
   "$deny = [Security.AccessControl.AceQualifier]::AccessDenied",
   "function Test-Entry([string]$path,[bool]$isPrivate,[bool]$isDirectory) {",
-  "  $item = Get-Item -LiteralPath $path -Force",
-  "  if ($item.PSIsContainer -ne $isDirectory -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Indirect directory' }",
-  "  $acl = Get-Acl -LiteralPath $path",
+  "  $attributes = [IO.File]::GetAttributes($path)",
+  "  $directory = ($attributes -band [IO.FileAttributes]::Directory) -ne 0",
+  "  if ($directory -ne $isDirectory -or ($attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Indirect directory' }",
+  "  $acl = if ($directory) { [IO.Directory]::GetAccessControl($path) } else { [IO.File]::GetAccessControl($path) }",
   "  $sd = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(),0)",
   "  if (!$acl.AreAccessRulesCanonical -or $null -eq $sd.DiscretionaryAcl -or $sd.DiscretionaryAcl.Count -gt 96) { throw 'Unverifiable ACL' }",
   "  if ($sd.Owner.Value -notin $owners -or ($isPrivate -and $sd.Owner.Value -notin $private)) { throw 'Foreign owner' }",
@@ -98,7 +99,10 @@ export async function assertWindowsPreviewPrivatePaths(paths: readonly string[],
   try {
     const stdout = await new Promise<string>((accept, reject) => {
       const child = execFile(win32.join(psDirectory, 'powershell.exe'), [
-        '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', probe,
+        // PowerShell 5.1 consumes -Command after Windows/native argv quoting.
+        // Its documented encoding keeps the fixed script intact; paths are
+        // passed separately as bounded data, never interpolated into the command.
+        '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(probe, 'utf16le').toString('base64'),
       ], {
         shell: false, encoding: 'utf8', timeout: 8_000, maxBuffer: 4_096, windowsHide: true,
         cwd: system,
@@ -107,7 +111,12 @@ export async function assertWindowsPreviewPrivatePaths(paths: readonly string[],
           PSModulePath: win32.join(psDirectory, 'Modules'),
           CHVM_PREVIEW_PRIVATE_PATHS: JSON.stringify({ paths, runtimeTree }),
         },
-      }, (error, output, stderr) => error || stderr ? reject(refused()) : accept(output));
+      }, (error, output, stderr) => {
+        if (!error && !stderr) return accept(output);
+        const stage = error?.killed ? 'probe timed out' :
+          /ParserError|UnexpectedToken/.test(stderr) ? 'probe parser failure' : 'probe process failed';
+        reject(refused(stage));
+      });
       child.stdin?.end();
     });
     const reply = stdout.replace(/\r?\n$/, '');
