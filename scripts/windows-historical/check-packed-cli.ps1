@@ -274,7 +274,7 @@ for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
   $null = Invoke-Packed @('install','587811') $true
 
   if (Test-Path -LiteralPath $denyLog) { throw 'An offline refusal tried to reach the network or spawn Chromium.' }
-  Write-Output 'Packed M70 native Windows: exact opt-in, ordinary same-label dispatch (inert), reserved revision refusal, provider precedence, managed install/lookup, warm offline lookup, open refusal, counterfeit receipt and executable rejection passed. No browser executed.'
+  Write-Output 'Packed M70 native Windows: exact opt-in, ordinary same-label dispatch (inert), reserved revision refusal, provider precedence, managed install/lookup, warm offline lookup, cold or disabled/unsafe open refusal, counterfeit receipt and executable rejection passed. Warm enabled native launch is covered by the separate production-pack workflow; no browser executed in this install-only fixture.'
 
 } finally {
   foreach ($name in $envNames) { [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process') }
