@@ -337,7 +337,55 @@ static std::wstring upper_ascii(std::wstring text) {
   return text;
 }
 
-static void check_siblings() {
+static bool lowercase_hex(const std::wstring& value, size_t size) {
+  return value.size() == size && std::all_of(value.begin(), value.end(), [](wchar_t ch) {
+    return (ch >= L'0' && ch <= L'9') || (ch >= L'a' && ch <= L'f');
+  });
+}
+
+static bool numeric_version(const std::wstring& value) {
+  return !value.empty() && value.size() <= 24 &&
+    std::count(value.begin(), value.end(), L'.') == 2 &&
+    std::all_of(value.begin(), value.end(), [](wchar_t ch) {
+      return (ch >= L'0' && ch <= L'9') || ch == L'.';
+    });
+}
+
+static void run_inert_cli(const std::wstring& ordinary, const std::wstring& preview,
+                          const std::wstring& digest, const std::wstring& version,
+                          const std::wstring& user) {
+  need(lowercase_hex(digest, 64) && numeric_version(version), "exact sealed fixture bin digest and version");
+  const auto harness = executable_path();
+  const auto directory = harness.substr(0, harness.rfind(L'\\'));
+  const auto node = directory + L"\\node.exe";
+  const auto driver = directory + L"\\drive-packed.cjs";
+  const auto bin = directory + L"\\cli.cjs";
+  auto command = quote(node) + L" " + quote(driver) + L" " + quote(bin) + L" " + digest + L" " + version
+    + L" " + quote(ordinary) + L" " + quote(preview);
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION child{};
+  win(CreateProcessW(node.c_str(), command.data(), nullptr, nullptr, FALSE,
+    CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr, directory.c_str(), &startup, &child),
+    "start exact packed fixture driver under current standard account");
+  Handle process(child.hProcess), thread(child.hThread);
+  try {
+    check_primary_identity(process.value, user);
+    need(ResumeThread(thread.value) == 1, "start verified packed fixture driver", GetLastError());
+    need(WaitForSingleObject(process.value, 45000) == WAIT_OBJECT_0, "packed fixture deadline");
+    DWORD code = 1;
+    win(GetExitCodeProcess(process.value, &code), "read packed inert route result");
+    need(code == 0, "packed fixture driver rejected a required assertion", code);
+  } catch (...) {
+    if (WaitForSingleObject(process.value, 0) != WAIT_OBJECT_0) {
+      TerminateProcess(process.value, 92);
+      WaitForSingleObject(process.value, 5000);
+    }
+    throw;
+  }
+}
+
+static void check_siblings(const std::wstring& digest, const std::wstring& version) {
   Handle token;
   win(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value), "open standard profile token");
   const auto owner = user_sid(token.value);
@@ -395,6 +443,12 @@ static void check_siblings() {
       Handle verified(open_relative(home, preview_name, nt_open));
       need(identical(identity(verified.value), preview_id),
            "preview identity stays unchanged while the lease is held");
+      run_inert_cli(ordinary_path, preview_path, digest, version, owner);
+      Handle ordinary_after(open_relative(home, ordinary_name, nt_open));
+      Handle preview_after(open_relative(home, preview_name, nt_open));
+      need(identical(identity(ordinary_after.value), ordinary_id) &&
+           identical(identity(preview_after.value), preview_id),
+           "after actual packed tests both held root identities were preserved");
     }
     win(RemoveDirectoryW(ordinary_path.c_str()), "remove ordinary synthetic child");
     ordinary_created = false;
@@ -430,6 +484,8 @@ static int child_failure(const Failure& e) {
            stage == "every profile segment stays on the same volume") category = 30;
   else if (stage == "unheld positive rename control") category = 31;
   else if (stage == "held preview root cannot be renamed by the test owner") category = 32;
+  else if (stage == "packed fixture driver rejected a required assertion") category = 38;
+  else if (stage.find("packed fixture") != std::string_view::npos) category = 39;
   else if (stage.find("identity") != std::string_view::npos) category = 33;
   else if (stage == "verified primary token is effective for Known Folder query" ||
            stage == "OS-resolved LocalAppData Known Folder is unavailable") category = 35;
@@ -442,9 +498,9 @@ static int child_failure(const Failure& e) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-  if (argc == 2 && std::wstring_view(argv[1]) == L"--inspect-profile") {
+  if (argc == 4 && std::wstring_view(argv[1]) == L"--inspect-profile") {
     try {
-      check_siblings();
+      check_siblings(argv[2], argv[3]);
       return 0;
     } catch (const Failure& e) {
       return child_failure(e);
@@ -457,7 +513,7 @@ int wmain(int argc, wchar_t** argv) {
   bool made_base = false, profile_attempted = false;
   int result = 0;
   try {
-    need(argc == 1, "fixed fixture mode");
+    need(argc == 8 && lowercase_hex(argv[6], 64) && numeric_version(argv[7]), "fixed clean package harness inputs");
     account.create(cleanup_logon, &password.value);
     require_standard_identity(account.token.value);
     sid = user_sid(account.token.value);
@@ -474,10 +530,15 @@ int wmain(int argc, wchar_t** argv) {
     win(CreateDirectoryW(base.c_str(), &bootstrap.attrs), "fresh synthetic harness directory");
     made_base = true;
     copy_fixture(executable_path().c_str(), stage);
+    const wchar_t* sealed[] = { L"\\node.exe", L"\\drive-packed.cjs", L"\\cli.cjs",
+      L"\\offline-preload.cjs", L"\\inert.zip" };
+    for (int i = 0; i < 5; ++i) {
+      copy_fixture(argv[i + 1], base + sealed[i]);
+    }
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION child{};
-    auto command = quote(stage) + L" --inspect-profile";
+    auto command = quote(stage) + L" --inspect-profile " + argv[6] + L" " + argv[7];
     profile_attempted = true;
     const BOOL launched = CreateProcessWithLogonW(account.name.c_str(), L".", password.value.c_str(),
       LOGON_WITH_PROFILE, stage.c_str(), command.data(), CREATE_SUSPENDED,
@@ -490,7 +551,7 @@ int wmain(int argc, wchar_t** argv) {
       check_primary_identity(process.value, sid);
       std::cout << "Verified primary token belongs to the disposable non-elevated standard user.\n";
       need(ResumeThread(thread.value) == 1, "start verified fixture", GetLastError());
-      need(WaitForSingleObject(process.value, 45000) == WAIT_OBJECT_0, "profile fixture deadline");
+      need(WaitForSingleObject(process.value, 65000) == WAIT_OBJECT_0, "profile fixture deadline");
       DWORD code = 1;
       win(GetExitCodeProcess(process.value, &code), "read profile proof outcome");
       if ((code & 0xff000000) == 0x3C000000) {
@@ -498,7 +559,7 @@ int wmain(int argc, wchar_t** argv) {
                   << "/" << (code & 0xffff) << "\n";
       }
       need(code == 0, "standard-user profile proof failed", code);
-      std::cout << "OS-resolved LocalAppData ancestry, distinct stable sibling IDs, case-alias check and held rename refusal all passed.\n";
+      std::cout << "Held LocalAppData identities and packed standard-user inert install, lookup, uninstall, default-off and no-launch assertions passed.\n";
     } catch (...) {
       if (WaitForSingleObject(process.value, 0) != WAIT_OBJECT_0) {
         TerminateProcess(process.value, 92);
@@ -511,7 +572,11 @@ int wmain(int argc, wchar_t** argv) {
     result = 1;
   }
   if (made_base) {
-    if (!DeleteFileW(stage.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) result = 1;
+    for (const auto* leaf_name : { L"\\harness.exe", L"\\node.exe", L"\\drive-packed.cjs",
+                                  L"\\cli.cjs", L"\\offline-preload.cjs", L"\\inert.zip" }) {
+      const auto path = base + leaf_name;
+      if (!DeleteFileW(path.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) result = 1;
+    }
     if (!RemoveDirectoryW(base.c_str())) result = 1;
   }
   if (profile_attempted) {
