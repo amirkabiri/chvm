@@ -1,0 +1,51 @@
+name: Windows diagnostics private package proof
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/research-windows-diagnostics-private-package.yml'
+      - 'scripts/research/windows-diagnostics-private-package/**'
+
+permissions:
+  contents: read
+
+jobs:
+  fixture:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.node-version'
+      - name: Prove exact build, private injection, local pack and offline installed entry
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne [System.Runtime.InteropServices.Architecture]::X64) {
+            throw 'Native Windows x64 runner required'
+          }
+          $env:CHVM_PROOF_KNOWN_LOCAL = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+          if (-not $env:CHVM_PROOF_KNOWN_LOCAL) { throw 'Known LocalAppData unavailable' }
+          $nodeDir = Split-Path (Get-Command node.exe).Source
+          $env:CHVM_PROOF_NPM_CLI = Join-Path $nodeDir 'node_modules\npm\bin\npm-cli.js'
+          if (-not (Test-Path -LiteralPath $env:CHVM_PROOF_NPM_CLI -PathType Leaf)) { throw 'Bundled npm CLI unavailable' }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $msvc = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $msvc) { throw 'MSVC not present' }
+          $env:CHVM_TEST_VCVARS = Join-Path $msvc 'VC\Auxiliary\Build\vcvars64.bat'
+          $slot = Join-Path $env:RUNNER_TEMP ('chvm private history ' + [Guid]::NewGuid().ToString('N'))
+          New-Item -Path $slot -ItemType Directory | Out-Null
+          $env:CHVM_TEST_SLOT = $slot
+          try {
+            cmd.exe /d /c scripts\research\windows-diagnostics-private-package\compile.cmd
+            if ($LASTEXITCODE -ne 0) { throw 'Private native fixture build failed' }
+            $sha = (git rev-parse HEAD).Trim()
+            node scripts/research/windows-diagnostics-private-package/check.mjs $slot (Join-Path $slot 'history-win-x64.exe') $sha
+            if ($LASTEXITCODE -ne 0) { throw 'Private package verification failed' }
+          } finally {
+            Remove-Item -LiteralPath $slot -Recurse -Force
+          }
