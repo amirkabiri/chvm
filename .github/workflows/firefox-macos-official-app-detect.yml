@@ -1,0 +1,58 @@
+name: Firefox installed inventory source proof on macOS
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/firefox-macos-official-app-detect.yml
+      - tests/smoke/firefox-macos-official-app-detect.ts
+
+permissions:
+  contents: read
+
+jobs:
+  official-firefox:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc -p tsconfig.test.json --noEmit
+      - name: Observe the signed Firefox ESR app from an untouched read-only mount
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          work="$(mktemp -d)"
+          mounted=0
+          cleanup() {
+            if [ "$mounted" = 1 ]; then
+              /usr/bin/hdiutil detach "$work/mount" >/dev/null || return 1
+            fi
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+          mkdir -m 700 "$work/mount"
+          url='https://archive.mozilla.org/pub/firefox/releases/153.9.0esr/mac/en-US/Firefox%20153.9.0esr.dmg'
+          /usr/bin/curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 --max-time 150 --max-filesize 209715200 "$url" -o "$work/firefox.dmg"
+          digest="$(/usr/bin/shasum -a 512 "$work/firefox.dmg" | awk '{print $1}')"
+          # From Mozilla's signed release manifest, independently verified by #433 and #434.
+          test "$digest" = 471e851548b55036461f326f7d44726ae8015d45275843ad53bfd92f1227cee901c19cab3f86ca9c03baf142e83e5db70e17a74c0d0bcc512cbcf1612c481526
+          printf 'Matched the signed Mozilla DMG digest: %s\n' "$digest"
+          /usr/bin/hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$work/mount" "$work/firefox.dmg" >/dev/null
+          mounted=1
+          app="$work/mount/Firefox.app"
+          test -d "$app"
+          test ! -L "$app"
+          /usr/bin/codesign --verify --deep --strict --all-architectures "$app"
+          /usr/bin/codesign --verify --strict --all-architectures -R='anchor apple generic and identifier = "org.mozilla.firefox" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "43AQ936H96"' "$app"
+          pnpm exec tsx tests/smoke/firefox-macos-official-app-detect.ts "$work/mount"
+          printf 'Read-only Firefox metadata complete; no browser installed or started.\n'
