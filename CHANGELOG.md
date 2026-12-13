@@ -1,3 +1,9 @@
+## [1.19.1](https://github.com/amirkabiri/chvm/compare/v1.19.0...v1.19.1) (2026-12-13)
+
+### 🐛 Bug Fixes
+
+* use a keyboard checklist for Early Access ([#398](https://github.com/amirkabiri/chvm/issues/398)) ([0b861ae](https://github.com/amirkabiri/chvm/commit/0b861ae3c3a2a7a023906b087f709b3e753cef95)), closes [#397](https://github.com/amirkabiri/chvm/issues/397)
+
 ## [1.19.0](https://github.com/amirkabiri/chvm/compare/v1.18.1...v1.19.0) (2026-12-12)
 
 ### ✨ Features
