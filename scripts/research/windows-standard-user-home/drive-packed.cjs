@@ -112,7 +112,7 @@ async function main() {
     await fs.writeFile(normalCatalog, catalog(ordinaryRev), { flag: 'wx' });
     await fs.writeFile(join(preview, 'available.json'), catalog(previewRev), { flag: 'wx' });
     await fs.writeFile(normalReceipt, JSON.stringify({
-      [label]: { path: normalExe, revision: ordinaryRev, installedAt: '2026-01-01T00:00:00Z', size: 22 },
+      [label]: { path: dirname(normalExe), revision: ordinaryRev, installedAt: '2026-01-01T00:00:00Z', size: 22 },
     }) + '\n', { flag: 'wx' });
     phase = 22;
     const normalKeys = (await fs.readdir(ordinary)).sort();
