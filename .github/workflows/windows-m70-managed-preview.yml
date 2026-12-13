@@ -1,0 +1,59 @@
+name: Packed Windows Chromium 70 preview
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-m70-managed-preview.yml'
+      - 'scripts/windows-historical/check-packed-cli.ps1'
+      - 'src/lib/windows-historical-preview.ts'
+      - 'src/lib/installed-executable.ts'
+      - 'src/lib/storage.ts'
+      - 'src/lib/downloader.ts'
+      - 'src/lib/snapshot-archive-metadata.ts'
+      - 'src/commands/install.ts'
+      - 'src/commands/open.ts'
+      - 'src/commands/which.ts'
+      - 'src/commands/ls.ts'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  packed:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061
+        with:
+          version: '10.14.0'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Prove exact packed install, lookup, and refusal on native Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('chvm Windows managed package ' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          try {
+            $pack = npm pack --offline --ignore-scripts --json --pack-destination $root
+            if ($LASTEXITCODE -ne 0) { throw 'Could not pack the exact CLI.' }
+            $archives = @($pack | Out-String | ConvertFrom-Json)
+            $expected = (Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version
+            if ($archives.Count -ne 1 -or $archives[0].name -cne 'chvm' -or
+                $archives[0].version -cne $expected -or $archives[0].filename -cne "chvm-$expected.tgz") {
+              throw 'Unexpected packed package identity.'
+            }
+            & ./scripts/windows-historical/check-packed-cli.ps1 -Tarball (Join-Path $root $archives[0].filename) -Version $expected -Integrity $archives[0].integrity
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }
+          # The final negative probe intentionally exits nonzero. Mark success only after the checked harness and cleanup both return.
+          exit 0

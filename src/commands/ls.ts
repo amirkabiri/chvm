@@ -7,6 +7,7 @@ import { ChromiumRegistryTooLarge } from '../lib/installed-registry-encoding.js'
 import chalk from 'chalk';
 import { Command } from 'commander';
 import { appleSiliconPreviewForHome, catalogRowsNewestFirst, withAppleSiliconPreview } from '../lib/apple-silicon-host-catalog.js';
+import { assertWindowsHistoricalReceipt, windowsHistoricalPreviewEnabled, windowsHistoricalRow, withWindowsHistoricalPreview } from '../lib/windows-historical-preview.js';
 import { isMacOSArm } from '../lib/platform-check.js';
 import {
   getChvmHome,
@@ -62,7 +63,8 @@ export async function lsCommand(options: LsCommandOptions): Promise<void> {
     await ensureChvmDir(chvmHome);
 
     const hostPreview = await appleSiliconPreviewForHome(isMacOSArm(), chvmHome);
-    const available = withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview);
+    const ordinary = withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview);
+    const available = withWindowsHistoricalPreview(ordinary, await windowsHistoricalPreviewEnabled());
     const installed = await readListRegistry(chvmHome);
 
     if (options.json) {
@@ -83,7 +85,11 @@ export async function lsCommand(options: LsCommandOptions): Promise<void> {
           if (key) catalogKeys.add(key);
           const receipt = key && Object.hasOwn(installed, key) ? installed[key] : undefined;
           const recorded = recordedRevision(receipt);
-          const status = recorded
+          let previewReceiptVerified = item !== windowsHistoricalRow;
+          if (item === windowsHistoricalRow && key && recorded === catalogRevision) {
+            try { assertWindowsHistoricalReceipt(key, installed); previewReceiptVerified = true; } catch { /* Not a preview receipt. */ }
+          }
+          const status = recorded && previewReceiptVerified
             ? (recorded === catalogRevision ? chalk.green('* installed') : `recorded revision ${recorded}`)
             : '';
           console.log(tableRow(

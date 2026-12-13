@@ -7,7 +7,7 @@ import { observeEarlyBrowserExit } from '../lib/browser-startup-observation.js';
 import chalk from 'chalk';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'fs/promises';
-import { join, relative } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { Command } from 'commander';
 import {
   getChvmHome,
@@ -20,6 +20,11 @@ import { firefoxMozillaProvider } from '../lib/firefox-mozilla.js';
 import { findSelectedSnapshotLaunch, snapshotProvider } from '../lib/installed-executable.js';
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
 import { appleSiliconPreviewForHome, withAppleSiliconPreview, appleSiliconHostPin } from '../lib/apple-silicon-host-catalog.js';
+import { assertWindowsHistoricalReceipt, hasWindowsHistoricalMarker, reservedWindowsHistoricalRevision,
+  verifyWindowsHistoricalExecutable, windowsHistoricalPreviewEnabled, windowsHistoricalRevision,
+  windowsHistoricalRow, windowsHistoricalVersion, withWindowsHistoricalPreview } from '../lib/windows-historical-preview.js';
+import { assertWindowsPreviewPrivatePaths } from '../lib/windows-preview-private-paths.js';
+import { verifyWindowsM70RuntimeTree } from '../lib/windows-m70-runtime-tree.js';
 import { canRunIntelMacPreview } from '../lib/experimental-mac-launch.js';
 
 export interface OpenCommandOptions {
@@ -76,18 +81,48 @@ export async function openCommand(
     if (provider !== snapshotProvider) {
       throw new Error('Unsupported launch provider. Use chromium-snapshot or firefox-mozilla.');
     }
+    let policy: Promise<boolean> | undefined;
+    const windowsEnabled = () => policy ??= windowsHistoricalPreviewEnabled();
+    const requireWindowsPreview = async () => {
+      if (options.disableCors) throw new Error('Windows Chromium 70 preview must retain normal browser security; --disable-cors is not permitted.');
+      if (!(await windowsEnabled())) throw new Error('Windows Chromium 70 preview is unavailable or not enabled on this host.');
+    };
+    if (reservedWindowsHistoricalRevision(version)) await requireWindowsPreview();
     const { decodeChromiumLocatorRegistry } = await import('../lib/chromium-locator-registry.js');
     const readSnapshots = () => readInstalledRegistry(chvmHome, decodeChromiumLocatorRegistry);
     const installed = await readSnapshots();
     const versionToOpen = await prepareVersionToOpen(
       version,
       installed,
-      async () => withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview),
+      async () => {
+        const ordinary = withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview);
+        return version === 'latest' || version === 'oldest' ? ordinary :
+          withWindowsHistoricalPreview(ordinary, await windowsEnabled());
+      },
       async (selector, installOptions) => {
+        if (reservedWindowsHistoricalRevision(selector)) {
+          await requireWindowsPreview();
+          throw new Error('Install the Windows Chromium 70 preview explicitly with chvm install 587811 before opening it.');
+        }
         console.log(chalk.blue(`${selector} not installed. Installing...`));
         return installChromium(selector, installOptions ?? {});
       }
     );
+
+    const rows = installed as Record<string, unknown>;
+    const reservedWindowsRevision = reservedWindowsHistoricalRevision(versionToOpen.revision);
+    const windowsPreview = reservedWindowsRevision || hasWindowsHistoricalMarker(rows[versionToOpen.version]);
+    if (windowsPreview) {
+      await requireWindowsPreview();
+      if (!reservedWindowsRevision) throw new Error('The Windows Chromium 70 preview selection is invalid.');
+      if (version !== windowsHistoricalRevision && version !== windowsHistoricalVersion) {
+        throw new Error('Open the Windows Chromium 70 preview by exact revision 587811 or full version 70.0.3538.0.');
+      }
+      assertWindowsHistoricalReceipt(versionToOpen.version, rows);
+      if (!withWindowsHistoricalPreview(await readAvailableVersions(chvmHome), true).includes(windowsHistoricalRow)) {
+        throw new Error('The Windows Chromium 70 preview conflicts with the ordinary Chromium catalog.');
+      }
+    }
 
     // A previously installed beta snapshot must keep preview protections even
     // when the overlay is disabled for listing and new installation.
@@ -97,8 +132,13 @@ export async function openCommand(
 
     // Auto-install may have changed the registry. Re-read it and verify that
     // the selected label still identifies the same pinned revision.
+    const latestInstalled = await readSnapshots() as Record<string, unknown>;
+    if (windowsPreview) assertWindowsHistoricalReceipt(versionToOpen.version, latestInstalled);
+    else if (hasWindowsHistoricalMarker(latestInstalled?.[versionToOpen.version])) {
+      throw new Error('The Windows Chromium 70 preview receipt is not admitted for ordinary launch.');
+    }
     const { canonicalHome, directory, executablePath } = await findSelectedSnapshotLaunch(
-      versionToOpen, await readSnapshots(), chvmHome
+      versionToOpen, latestInstalled, chvmHome
     );
     if (isMacOSArm()) await verifyMacBundleEntry(directory);
     if (preview && options.disableCors) throw new Error('Preview Chromium must retain normal browser security.');
@@ -116,12 +156,28 @@ export async function openCommand(
 
     // Prepare profile directory
     const profiles = join(canonicalHome, 'profiles');
+    if (windowsPreview) {
+      const installs = join(canonicalHome, 'installs');
+      if (relative(resolve(chvmHome), canonicalHome) !== '' ||
+          relative(installs, dirname(directory)) !== '' ||
+          relative(join(directory, 'chrome.exe'), executablePath) !== '') {
+        throw new Error('The Windows Chromium 70 preview requires direct managed directories.');
+      }
+      await assertWindowsPreviewPrivatePaths([canonicalHome, installs, directory], directory);
+      await verifyWindowsM70RuntimeTree(directory);
+    }
     await ensureDirectProfileDirectory(profiles);
-    const profileDir = preview ? await fs.mkdtemp(join(profiles, 'preview-')) : join(profiles, versionToOpen.version);
-    if (!preview) await ensureDirectProfileDirectory(profileDir);
+    if (windowsPreview) await assertWindowsPreviewPrivatePaths([profiles]);
+    const isolated = preview || windowsPreview;
+    const profileDir = isolated ? await fs.mkdtemp(join(profiles, 'preview-')) : join(profiles, versionToOpen.version);
+    if (windowsPreview) {
+      await assertWindowsPreviewPrivatePaths([profileDir]);
+      await verifyWindowsHistoricalExecutable(executablePath);
+    }
+    if (!isolated) await ensureDirectProfileDirectory(profileDir);
 
     const args: string[] = [`--user-data-dir=${profileDir}`];
-    if (preview) {
+    if (isolated) {
       console.warn('Historical Chromium preview: use trusted local test pages, not everyday browsing.');
       args.push('about:blank');
     }
@@ -147,7 +203,18 @@ export async function openCommand(
     if (isWindows()) {
       // Return after the graphical process starts, not when it closes.
       await new Promise<void>((complete, fail) => {
-        const child = spawn(executablePath, args, { detached: true, stdio: 'ignore', shell: false });
+        const child = spawn(executablePath, args, {
+          detached: true, stdio: 'ignore', shell: false,
+          ...(windowsPreview ? {
+            // This old build must not search the caller's working directory
+            // or arbitrary inherited PATH entries for companion libraries.
+            cwd: directory,
+            env: {
+              ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'path')),
+              PATH: String.raw`C:\Windows\System32;C:\Windows`,
+            },
+          } : {}),
+        });
         let launchError = false;
         child.once('error', error => {
           launchError = true;

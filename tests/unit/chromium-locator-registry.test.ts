@@ -13,6 +13,8 @@ describe('Chromium locator registry decoder', () => {
     '{"108.0.5306.0":{"path":"one","path":"two"}}',
     '{"108.0.5306.0":{"Revision":"1","revision":"2"}}',
     '{"108.0.5306.0":{"Path":"only"}}',
+    '{"70.0.3538.0":{"windowsHistoricalPreview":"win-x64-587811","windowsHistoricalPreview":null}}',
+    '{"70.0.3538.0":{"WindowsHistoricalPreview":"win-x64-587811"}}',
   ])('rejects multiple or case-aliased identities in %s', (raw) => {
     expect(() => decodeChromiumLocatorRegistry(raw)).toThrow(AmbiguousChromiumRegistryError);
   });
