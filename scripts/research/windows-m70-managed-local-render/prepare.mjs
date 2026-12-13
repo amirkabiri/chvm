@@ -46,7 +46,8 @@ const cng=observer.slice(observer.indexOf('struct Algorithm'),observer.indexOf('
 assert.ok(cng.includes('static std::wstring hash(HANDLE image)'));
 const addon=readFileSync(here('bound-transport.cpp'),'utf8');
 const generated=(nativeCore+cng+addon)
- .replace('#include <windows.h>','#include <winsock2.h>\n#include <windows.h>\n#include <initguid.h>\n#include <fwpmu.h>\n#include <rpc.h>\n#include <algorithm>')
+ .replace('#include <windows.h>','#include <winsock2.h>\n#include <windows.h>')
+ .replace('#include <cstdint>','#include <cstdint>\n#include <initguid.h>\n#include <fwpmu.h>\n#include <rpc.h>\n#include <algorithm>')
  .replace(/^static (?!constexpr)/gm,'[[maybe_unused]] static ');
 writeFileSync(join(slot,'managed.cpp'),generated,{flag:'wx'});
 const policy=get(egress,'scripts/research/windows-m70-local-egress/canary.cpp');
