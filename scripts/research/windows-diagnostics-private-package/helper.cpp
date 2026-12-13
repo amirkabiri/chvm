@@ -348,6 +348,24 @@ static std::optional<Record> parse(const Bytes& raw) {
 
 static constexpr std::array<const wchar_t*,2> leaves{L"slot-a", L"slot-b"};
 
+struct Owner {
+  OwnedLocal sid;
+  OwnedLocal sd;
+  Owner() {
+    Handle token;
+    checked(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value), "process token");
+    const auto literal = token_sid(token.value);
+    PSID copy = nullptr;
+    checked(ConvertStringSidToSidW(literal.c_str(), &copy), "exact account SID");
+    sid.value = copy;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    const auto rule = L"O:" + literal + L"D:P(A;;FA;;;SY)(A;;FA;;;" + literal + L")";
+    checked(ConvertStringSecurityDescriptorToSecurityDescriptorW(rule.c_str(),
+      SDDL_REVISION_1, &descriptor, nullptr), "fixture descriptor");
+    sd.value = descriptor;
+  }
+};
+
 static std::vector<Handle> admitted_chain(const std::wstring& path, PSID sid) {
   bool admitted = false;
   auto chain = open_path(path, sid, admitted);
