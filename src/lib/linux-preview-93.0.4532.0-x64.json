@@ -1,0 +1,704 @@
+{
+  "archiveSha256": "bb92dd89f02b7d9fcafadebf07994706555c96ccf9fe949572be04e4fa1ddaa2",
+  "fileBytes": 413360767,
+  "directories": [
+    "chrome-linux",
+    "chrome-linux/ClearKeyCdm",
+    "chrome-linux/ClearKeyCdm/_platform_specific",
+    "chrome-linux/ClearKeyCdm/_platform_specific/linux_x64",
+    "chrome-linux/MEIPreload",
+    "chrome-linux/locales",
+    "chrome-linux/resources",
+    "chrome-linux/resources/inspector_overlay",
+    "chrome-linux/swiftshader"
+  ],
+  "files": {
+    "chrome-linux/ClearKeyCdm/_platform_specific/linux_x64/libclearkeycdm.so": {
+      "size": 5920312,
+      "sha256": "685f15b4c69ca21eafd84e87d08d25728ea35d47ce9c4866c9edf8995d5e88cd",
+      "executable": true
+    },
+    "chrome-linux/MEIPreload/manifest.json": {
+      "size": 228,
+      "sha256": "eaea96b587eead61e5229da0311b421d3ca84e4ac38fe4eb863afd551f9f549b",
+      "executable": false
+    },
+    "chrome-linux/MEIPreload/preloaded_data.pb": {
+      "size": 7022,
+      "sha256": "70b61f40a52f41412832f0c2ff043cf0b894c1d0cce3b8aedff14bf3a9d76bb9",
+      "executable": false
+    },
+    "chrome-linux/chrome": {
+      "size": 295836368,
+      "sha256": "ad542ebc9ddb67c8cd1b5bf62bb1de216763835924cb19f15bb8b2cc379c5585",
+      "executable": true
+    },
+    "chrome-linux/chrome-wrapper": {
+      "size": 5087,
+      "sha256": "617f20b1a4ebd46d68617e22b0a5f203eeb70278ecf0bda9ca44747461719ded",
+      "executable": true
+    },
+    "chrome-linux/chrome_100_percent.pak": {
+      "size": 811500,
+      "sha256": "2f35550c7ae7dc5383f42a4fb9c7bc53a911029f4c85397235e2b1ef9548da37",
+      "executable": false
+    },
+    "chrome-linux/chrome_200_percent.pak": {
+      "size": 1409715,
+      "sha256": "8d78ff96432ca9feeb25d3c177b3b41f0c0e99bb94617e0b22d96f056d7f9db2",
+      "executable": false
+    },
+    "chrome-linux/chrome_sandbox": {
+      "size": 330928,
+      "sha256": "e578000042c93870b4383e276668b335284ddcaeedcc3271a2708b17e1cb8e40",
+      "executable": true
+    },
+    "chrome-linux/crashpad_handler": {
+      "size": 1692640,
+      "sha256": "c16ab3e656a5bdd4445087840a81b275f07da807fd7689271f56fb5d431516a9",
+      "executable": true
+    },
+    "chrome-linux/icudtl.dat": {
+      "size": 10144432,
+      "sha256": "61e97c20d3f01ed4e18ad2b38b66c0b8122b31f9fb8cd71bddcdb1d22f164193",
+      "executable": false
+    },
+    "chrome-linux/libEGL.so": {
+      "size": 360632,
+      "sha256": "002b1ab51a2bb826441bc0e14081225b17be581a8f209f4a5bd90c391882d384",
+      "executable": true
+    },
+    "chrome-linux/libGLESv2.so": {
+      "size": 10054432,
+      "sha256": "98ff99c3f7fd3e7d4d17baab58471637d5b924ee0df8528f26c77e09b5b7e936",
+      "executable": true
+    },
+    "chrome-linux/libvk_swiftshader.so": {
+      "size": 5849080,
+      "sha256": "9433128ca79c8b4206286c90205ddf53888ff48f50b357050a6b01c0e828d78d",
+      "executable": true
+    },
+    "chrome-linux/locales/am.pak": {
+      "size": 474129,
+      "sha256": "b39797d4915d6046650972cb71ec1ec1a2c798d935e48a7c0d340ec679fcf71b",
+      "executable": false
+    },
+    "chrome-linux/locales/am.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/ar-XB.pak": {
+      "size": 484046,
+      "sha256": "4e998176d019564a0171533e458ca2f1193c01d4bb14249d7ed4d104dbd875cd",
+      "executable": false
+    },
+    "chrome-linux/locales/ar-XB.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/ar.pak": {
+      "size": 502780,
+      "sha256": "2955fe363c5cf427bac4ee3060837c4a17e49b2214c2f4ba743aacec7444ffe7",
+      "executable": false
+    },
+    "chrome-linux/locales/ar.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/bg.pak": {
+      "size": 541680,
+      "sha256": "166a04f5565b6a906dab460592b1f797e6deb119920e1e9e61437b91bacc9919",
+      "executable": false
+    },
+    "chrome-linux/locales/bg.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/bn.pak": {
+      "size": 700739,
+      "sha256": "6d6c2fb90f70bf20bff39fdb989977935b04ef3f30caee33cf7cd82ca144b13a",
+      "executable": false
+    },
+    "chrome-linux/locales/bn.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/ca.pak": {
+      "size": 332110,
+      "sha256": "4965f1a3f5cdf335adf75b29dd4ae97282fdb1cde9ac3b861e90125fc34abc06",
+      "executable": false
+    },
+    "chrome-linux/locales/ca.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/cs.pak": {
+      "size": 339492,
+      "sha256": "fe06444e6a2a9780577e9c9a755bda5fb4a5ee10667d40732394dafd51d864ce",
+      "executable": false
+    },
+    "chrome-linux/locales/cs.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/da.pak": {
+      "size": 307012,
+      "sha256": "fb78a59fb38fc7c232a6ac7b64779166a739c7bfeaa57ba1732f6ddf4262a3f2",
+      "executable": false
+    },
+    "chrome-linux/locales/da.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/de.pak": {
+      "size": 331021,
+      "sha256": "7586bed8e4524e6b36856183b1c0d8ebf4d5f8003586dedcae58033d5eef6207",
+      "executable": false
+    },
+    "chrome-linux/locales/de.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/el.pak": {
+      "size": 589643,
+      "sha256": "df4cb11ea8ae3586bfb6937a5ff9d5330dbb2f2cab4d0b954fe5468590d0990e",
+      "executable": false
+    },
+    "chrome-linux/locales/el.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/en-GB.pak": {
+      "size": 271686,
+      "sha256": "fe7ad76701e3755b21226e3de261f07c4d7803eca6ca410f3a4934e7adfb043c",
+      "executable": false
+    },
+    "chrome-linux/locales/en-GB.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/en-US.pak": {
+      "size": 275006,
+      "sha256": "731fcaf974bc2197a3d89d6c861d7fca758a8a54ddf15e58473918cfcc19cc19",
+      "executable": false
+    },
+    "chrome-linux/locales/en-US.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/en-XA.pak": {
+      "size": 592229,
+      "sha256": "abc98af36a90dce44f6fc24355bbc0e05ddef17cf39d47145b5718f3fc418800",
+      "executable": false
+    },
+    "chrome-linux/locales/en-XA.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/es-419.pak": {
+      "size": 325811,
+      "sha256": "1649e2d143554298a94a42de327c11f2e6608eccab5f4e48006de066ea9d2381",
+      "executable": false
+    },
+    "chrome-linux/locales/es-419.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/es.pak": {
+      "size": 328507,
+      "sha256": "ca834765e2104adf8d72567c068120a791257499b022151f49204630f59183ad",
+      "executable": false
+    },
+    "chrome-linux/locales/es.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/et.pak": {
+      "size": 294679,
+      "sha256": "40937c7e93663c10f90973923a28fcb829da1ba6f01d083360bab4c171f19598",
+      "executable": false
+    },
+    "chrome-linux/locales/et.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/fa.pak": {
+      "size": 477357,
+      "sha256": "177ba073109cf9592b9de847a23e7ceaba0509291d43cee7c14eedb5241613ea",
+      "executable": false
+    },
+    "chrome-linux/locales/fa.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/fi.pak": {
+      "size": 303161,
+      "sha256": "c5bf7d79cad91d88d089ea39b19fee80eb87c9eca4673dd5709c82ee55991eee",
+      "executable": false
+    },
+    "chrome-linux/locales/fi.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/fil.pak": {
+      "size": 340139,
+      "sha256": "56a25527768183299f87a564630d70c748ae1163256ef94499f7b0a405e0e069",
+      "executable": false
+    },
+    "chrome-linux/locales/fil.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/fr.pak": {
+      "size": 357174,
+      "sha256": "7a5f389a5f29faf8f490d64d41019a35e7c77c49502871e898170683eff3a9df",
+      "executable": false
+    },
+    "chrome-linux/locales/fr.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/gu.pak": {
+      "size": 672978,
+      "sha256": "1018df3ea3bd9fa4ac74159e55761815add4b8b719ad6bd9650af73464ff5f2c",
+      "executable": false
+    },
+    "chrome-linux/locales/gu.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/he.pak": {
+      "size": 415159,
+      "sha256": "73417bd4ba07011ec590f83951ce289bf2412807f51e7d5f23af72a8d16f515f",
+      "executable": false
+    },
+    "chrome-linux/locales/he.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/hi.pak": {
+      "size": 698852,
+      "sha256": "20e355a5f1ee7387d7c432cc3877b972c5471bc50cde17da4db6c3a4a7aab544",
+      "executable": false
+    },
+    "chrome-linux/locales/hi.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/hr.pak": {
+      "size": 327507,
+      "sha256": "29693a0085ea07da15d7d48e19bce9449f877f5af01b59e38295143fefe62ca2",
+      "executable": false
+    },
+    "chrome-linux/locales/hr.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/hu.pak": {
+      "size": 349990,
+      "sha256": "1c2be83d769c95d7446bf28dca22136baf29bbebba3aa4acd3c9201cde1d6233",
+      "executable": false
+    },
+    "chrome-linux/locales/hu.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/id.pak": {
+      "size": 291948,
+      "sha256": "20cedc56ab89409c55f3cf2136637afb65e0999bda4cfb5ddee093ed0c7ea69e",
+      "executable": false
+    },
+    "chrome-linux/locales/id.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/it.pak": {
+      "size": 321655,
+      "sha256": "d2089b5e893e9bf4521ced3b51cb7fef151130f4c1bb577abc292740492ca048",
+      "executable": false
+    },
+    "chrome-linux/locales/it.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/ja.pak": {
+      "size": 395852,
+      "sha256": "aa0e5fde9f5d5b49bebaf92996ee148c12a4c99d82d33d898a7eb6852f1d7414",
+      "executable": false
+    },
+    "chrome-linux/locales/ja.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/kn.pak": {
+      "size": 781332,
+      "sha256": "8e4bcc25b36ebe77bb6255b7a0020e0686032a7c41159c7328d5e4ac08f41abf",
+      "executable": false
+    },
+    "chrome-linux/locales/kn.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/ko.pak": {
+      "size": 332475,
+      "sha256": "5db314c06033e44f92c86df3820b12d97b28046f3b8eea0fd045c65db8858839",
+      "executable": false
+    },
+    "chrome-linux/locales/ko.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/lt.pak": {
+      "size": 351538,
+      "sha256": "c978e5bd903007131a107e40270e3eed39a85d0075735e67476a210c250e8750",
+      "executable": false
+    },
+    "chrome-linux/locales/lt.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/lv.pak": {
+      "size": 350120,
+      "sha256": "1b9da4fd69e372917f7344471d2b85de0bade2ae8e3bf1a4190045536c4a1453",
+      "executable": false
+    },
+    "chrome-linux/locales/lv.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/ml.pak": {
+      "size": 818398,
+      "sha256": "ff5a4972cd95958c543853b2b428f160ef35ab77f2ebeacae59a63b915d1a486",
+      "executable": false
+    },
+    "chrome-linux/locales/ml.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/mr.pak": {
+      "size": 658842,
+      "sha256": "a557b2e960013d86dd494875d140a3a3d97b975a3d9fa9f2915e278aee9923cd",
+      "executable": false
+    },
+    "chrome-linux/locales/mr.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/ms.pak": {
+      "size": 305028,
+      "sha256": "6455139cbb82483fa0f535b8a1b949359b8c5fd2eeb803f83e06f18a133e1b11",
+      "executable": false
+    },
+    "chrome-linux/locales/ms.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/nb.pak": {
+      "size": 300265,
+      "sha256": "c17b7c198547fe216991976a01fc96427b6995f9fcb9cb358793c0c9957eeeeb",
+      "executable": false
+    },
+    "chrome-linux/locales/nb.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/nl.pak": {
+      "size": 309013,
+      "sha256": "a87f1f2613548fe4c69eccab2fb5f638eafb98d5ce497b2816ad9222dfb21f58",
+      "executable": false
+    },
+    "chrome-linux/locales/nl.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/pl.pak": {
+      "size": 339939,
+      "sha256": "fa778c00c274d326381993a19376503ef3eb31fbf9d86c672bb4522103b8e5b0",
+      "executable": false
+    },
+    "chrome-linux/locales/pl.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/pt-BR.pak": {
+      "size": 322583,
+      "sha256": "9076138f4ea3c6015893ba4b791494f64aed538411b2303cf1dccf5e4c65bcf6",
+      "executable": false
+    },
+    "chrome-linux/locales/pt-BR.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/pt-PT.pak": {
+      "size": 325911,
+      "sha256": "4479c59728fc40d06c1203a2af11dc872ebebc579113b4a7210002776a7cf88e",
+      "executable": false
+    },
+    "chrome-linux/locales/pt-PT.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/ro.pak": {
+      "size": 334077,
+      "sha256": "93378c6e9ae0ca6b6a58ada72f019114c131d40c94f2cb39cc33ab0b658ad618",
+      "executable": false
+    },
+    "chrome-linux/locales/ro.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/ru.pak": {
+      "size": 537608,
+      "sha256": "4bf51e7ca7294acadadd0b457ad0679655e78c5ddd7b38d4c65d7411a8e70195",
+      "executable": false
+    },
+    "chrome-linux/locales/ru.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/sk.pak": {
+      "size": 345301,
+      "sha256": "d9a2826cc0f7af9e32a9f698cf6a896ab810f5ef75cc800e8cb1bb3c803e407f",
+      "executable": false
+    },
+    "chrome-linux/locales/sk.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/sl.pak": {
+      "size": 329494,
+      "sha256": "117dc5cad55f48111b45beb60b7f007b8fd52de234c751919d63b108792fd9df",
+      "executable": false
+    },
+    "chrome-linux/locales/sl.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/sr.pak": {
+      "size": 510506,
+      "sha256": "46a1884073bea6a6422ec8070871ed0c2c588bb482a09e3aaf99a7a73b0ccd28",
+      "executable": false
+    },
+    "chrome-linux/locales/sr.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/sv.pak": {
+      "size": 300383,
+      "sha256": "fa4e523c56e711f3decc7e0286ecf5512deaa00abe20add38d04d93585710c84",
+      "executable": false
+    },
+    "chrome-linux/locales/sv.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/sw.pak": {
+      "size": 308784,
+      "sha256": "c1a3a649aa940120b623380c4c24696ab2a41bf392fb5d79263c9d8583e2951d",
+      "executable": false
+    },
+    "chrome-linux/locales/sw.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/ta.pak": {
+      "size": 793993,
+      "sha256": "84ec3abfffb50d808a09061d8b96c286621a7e9305e9a24c5a1386ab5e0e0cf9",
+      "executable": false
+    },
+    "chrome-linux/locales/ta.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/te.pak": {
+      "size": 740918,
+      "sha256": "2b72a2057deb1b1327033568c5f178cf53f8f8c8d8e69f9a9bb8ce2fa4a5023e",
+      "executable": false
+    },
+    "chrome-linux/locales/te.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/th.pak": {
+      "size": 624502,
+      "sha256": "9e02fcf7f177c8357184293a98798a77b66c30af2f0d570859ef20ea56c06f29",
+      "executable": false
+    },
+    "chrome-linux/locales/th.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/tr.pak": {
+      "size": 319266,
+      "sha256": "e0ec862e22bb0ea18c7417bf5eeb6702961bb741ade471fff7d81d7ac3e6b597",
+      "executable": false
+    },
+    "chrome-linux/locales/tr.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/uk.pak": {
+      "size": 536127,
+      "sha256": "922eeeef073a884989d90d12f9e5db45c4cc5096c84453e118bfb486eb7fe6b7",
+      "executable": false
+    },
+    "chrome-linux/locales/uk.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/vi.pak": {
+      "size": 376732,
+      "sha256": "455fe4b36374d36d8ad54a7d20861ad914c69a17d16115f30040b0425c73e4f8",
+      "executable": false
+    },
+    "chrome-linux/locales/vi.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/zh-CN.pak": {
+      "size": 277046,
+      "sha256": "cb3a82a59572cf107e001cc004487fe8b3ad9d70494536b4d1eb1f2df334f1ae",
+      "executable": false
+    },
+    "chrome-linux/locales/zh-CN.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/locales/zh-TW.pak": {
+      "size": 274600,
+      "sha256": "e736226ae73cf4cece54068e27ac034fa7b82ca5de0973d694e9eda7ed42d833",
+      "executable": false
+    },
+    "chrome-linux/locales/zh-TW.pak.info": {
+      "size": 610409,
+      "sha256": "fb96d8421d7a819f29d63bfb12e78732a264b9794692cf7ce6f61f1442ea2a9b",
+      "executable": false
+    },
+    "chrome-linux/nacl_helper": {
+      "size": 4223096,
+      "sha256": "020199d627a2bf5a0dcbd2059e769f591208bda0b5afb9a1ca4daf39b7623d0b",
+      "executable": true
+    },
+    "chrome-linux/nacl_helper_bootstrap": {
+      "size": 9848,
+      "sha256": "1a406d89d59423585127c236ae5621eca6871b11debae350ac9be8d1a9545d58",
+      "executable": true
+    },
+    "chrome-linux/nacl_helper_nonsfi": {
+      "size": 4893088,
+      "sha256": "1e6ea2734048a3877a11391397ad646435c61af98f3ebc1ee072ad4ed23d0e62",
+      "executable": true
+    },
+    "chrome-linux/nacl_irt_x86_64.nexe": {
+      "size": 3933744,
+      "sha256": "c8c0815c1f45635594786f15d30989c9669c3a00f418e866ef86415d000be2fc",
+      "executable": true
+    },
+    "chrome-linux/product_logo_48.png": {
+      "size": 2531,
+      "sha256": "21b2927bb47d305bbda718b9c08c6b51fbc0597454587978ea0046bc595393fb",
+      "executable": false
+    },
+    "chrome-linux/resources.pak": {
+      "size": 6484683,
+      "sha256": "0356be2949299afb05e4f8a5ba5322012bfdaf09f2102e90d7d8e2309012b4d3",
+      "executable": false
+    },
+    "chrome-linux/resources/inspector_overlay/inspector_overlay_resources.grd": {
+      "size": 532,
+      "sha256": "68760fc7002c3999d3b2ac6eb80febe28182134a0dd1d53829f660b3d96bc9ef",
+      "executable": false
+    },
+    "chrome-linux/resources/inspector_overlay/main.js": {
+      "size": 63268,
+      "sha256": "421a82d46211bf5901b4e333d31f102db764bef4d2df9917fd38cfbcaaa1f381",
+      "executable": false
+    },
+    "chrome-linux/swiftshader/libEGL.so": {
+      "size": 393520,
+      "sha256": "0312677a5eccb7b3f8d4e302d0f169cf8233d12e389e5e8e47afc488208d94aa",
+      "executable": true
+    },
+    "chrome-linux/swiftshader/libGLESv2.so": {
+      "size": 3679432,
+      "sha256": "0a22263aec26b16dd13333c2e9f973c96bed5572b367d0d6bc9d3ad250b4bf55",
+      "executable": true
+    },
+    "chrome-linux/v8_context_snapshot.bin": {
+      "size": 164257,
+      "sha256": "c56c82f844590ef89debe8d5bb31851a60d270b0d0b03546baa8073ee6b97975",
+      "executable": false
+    },
+    "chrome-linux/vk_swiftshader_icd.json": {
+      "size": 107,
+      "sha256": "c9eef28b6b984fec220ef0abfecc40b502d46946706e47bfe97707027cb818bd",
+      "executable": false
+    },
+    "chrome-linux/xdg-mime": {
+      "size": 37394,
+      "sha256": "ad2d5802bb3604daa849ce5ac86a81acf7548c8ffd10ab4ecae1d56a5f10d63b",
+      "executable": true
+    },
+    "chrome-linux/xdg-settings": {
+      "size": 33273,
+      "sha256": "442777b1f7d206c5ff661fea00dc1a8319df6256feccc54f186f6edacf235801",
+      "executable": true
+    }
+  },
+  "upstreamRevision": "888991",
+  "upstreamCommit": "a29d2ebc65c785e13bd3e24975f21d696670716d"
+}
