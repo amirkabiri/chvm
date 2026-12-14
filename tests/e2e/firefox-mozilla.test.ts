@@ -3,6 +3,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import lockfile from 'proper-lockfile';
 import { runBuiltCli } from '../helpers/run-built-cli.js';
 import { cleanupTestDir, createTestDir } from '../helpers/test-utils.js';
@@ -145,8 +146,9 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
     return { executablePath: realpathSync(join(payload, 'firefox')), receiptPath, receiptBytes, metadataPath };
   }
 
-  (supported ? it : it.skip)('leaves Firefox and Chromium state untouched while the real provider lock is held', async () => {
+  (supported ? it : it.skip)('blocks the bundled CLI and the read-only Firefox removal preflight on the same provider lock', async () => {
     const selected = createLocatorFixture(latest);
+    chmodSync(selected.receiptPath, 0o400);
     const sibling = createLocatorFixture(newer);
     const directory = realpathSync(join(home, 'providers', provider, 'linux64'));
     const profile = join(directory, 'launch-profiles', 'inert');
@@ -171,8 +173,65 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
     writeFileSync(requestsPath, "globalThis.fetch = async () => { throw new Error('Unexpected fetch'); };\n");
     const args = ['install', latest.version, '--provider', provider];
     const env = { ...process.env, CHVM_HOME: home, NO_COLOR: '1', CHVM_ERROR_REPORTING: '0' };
+    // Child entry point exists only in this test. Acquire the real provider
+    // resource before the experimental planner can observe any fixture file.
+    const preflightSource = String.raw`import lockfile from 'proper-lockfile';
+      import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+      import { join } from 'node:path';
+      const [home, plannerUrl] = process.argv.slice(1);
+      const { planFirefoxRemovalFixture } = await import(plannerUrl);
+      let observed = 0;
+      let release;
+      try {
+        release = await lockfile.lock(join(home, 'providers', 'firefox-mozilla', 'linux64'), { retries: 0 });
+      } catch (error) {
+        if (error.code !== 'ELOCKED') throw error;
+        console.log(JSON.stringify({ status: error.code, observed }));
+      }
+      if (release) {
+        try {
+          const plan = planFirefoxRemovalFixture({
+            platform: process.platform, arch: process.arch, uid: process.getuid(),
+            provider: 'firefox-mozilla', selector: '153.9.0esr',
+          }, relative => {
+            observed += 1;
+            const fd = openSync(join(home, relative), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+            try {
+              const info = fstatSync(fd);
+              const mount = Number(/^mnt_id:\s+(\d+)$/m.exec(readFileSync('/proc/self/fdinfo/' + fd, 'utf8'))?.[1]);
+              const kind = info.isDirectory() ? 'directory' : info.isFile() ? 'file' : 'unknown';
+              const identity = {
+                kind, uid: info.uid, device: info.dev, inode: info.ino, mount,
+                changeToken: Math.floor(info.ctimeMs), mode: info.mode & 0o777, links: info.nlink,
+              };
+              if (kind !== 'file') return identity;
+              const bytes = Buffer.alloc(513);
+              const size = readSync(fd, bytes, 0, bytes.length, 0);
+              if (size === bytes.length) throw new Error('Oversized inert receipt');
+              return { ...identity, bytes: bytes.toString('utf8', 0, size) };
+            } finally {
+              closeSync(fd);
+            }
+          });
+          console.log(JSON.stringify({ status: 'planned', observed, plan }));
+        } finally {
+          await release();
+        }
+      }`;
+    const planner = new URL('../../scripts/research/firefox-uninstall-plan/firefox-1539-removal-plan.mjs', import.meta.url);
+    const preflight = async () => {
+      const { stdout } = await promisify(execFile)(process.execPath, [
+        '--input-type=module', '--eval', preflightSource, '--', home, planner.href,
+      ], { cwd: fileURLToPath(new URL('../../', import.meta.url)), env, encoding: 'utf8', timeout: 5_000 });
+      return JSON.parse(stdout);
+    };
+    const lockPath = directory + '.lock';
     const release = await lockfile.lock(directory);
     try {
+      const lockIdentity = lstatSync(lockPath);
+      await expect(preflight()).resolves.toEqual({ status: 'ELOCKED', observed: 0 });
+      expect(lstatSync(lockPath).ino).toBe(lockIdentity.ino);
+      expect(snapshot()).toEqual(before);
       // Asynchronous so the lock owner can keep its real heartbeat while the
       // unmodified CLI uses its normal, bounded retry policy.
       const blocked = await new Promise<{ code: number | string; stderr: string; stdout: string }>(resolve => {
@@ -187,6 +246,16 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
     } finally {
       await release();
     }
+    await expect(preflight()).resolves.toEqual({
+      status: 'planned', observed: 14, plan: {
+        kind: 'read-only-synthetic-plan', selector: latest.version,
+        lockResource: 'providers/firefox-mozilla/linux64',
+        target: 'providers/firefox-mozilla/linux64/' + latest.version,
+        receipt: 'providers/firefox-mozilla/linux64/' + latest.version + '/verified-artifact.json',
+      },
+    });
+    expect(existsSync(lockPath)).toBe(false);
+    expect(snapshot()).toEqual(before);
     const available = spawnSync(process.execPath, ['--require', requestsPath, cli, ...args], {
       env, encoding: 'utf8', timeout: 10_000,
     });
