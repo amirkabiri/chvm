@@ -517,7 +517,7 @@ int wmain(int argc, wchar_t** argv) {
   Account account;
   DisposablePassword password;
   DWORD cleanup_logon = ERROR_SUCCESS;
-  std::wstring base, stage, sid;
+  std::wstring base, stage, standalone, sid;
   bool made_base = false, profile_attempted = false;
   int result = 0;
   try {
@@ -540,14 +540,21 @@ int wmain(int argc, wchar_t** argv) {
     copy_fixture(executable_path().c_str(), stage);
     if (full_m70_fixture::full_enabled()) {
       full_m70_fixture::stage_readonly_spool(temp, base);
+      auto source = executable_path();
+      source = source.substr(0, source.find_last_of(L'\\')) + L"\\chvm-m70-standalone.exe";
+      standalone = base + L"\\chvm-m70-standalone.exe";
+      copy_fixture(source.c_str(), standalone);
       profile_attempted = true;
+      // Recheck the actual standalone binary without any spool or directories.
+      full_m70_fixture::run_worker(L"open", account, password, base, standalone, sid, 64);
+      full_m70_fixture::run_worker(full_m70_fixture::cold_mode, account, password, base, standalone, sid, 65);
       const DWORD writer = full_m70_fixture::run_worker(full_m70_fixture::writer_mode,
                                                           account, password, base, stage, sid);
       const DWORD reader = full_m70_fixture::run_worker(full_m70_fixture::cold_mode,
-                                                          account, password, base, stage, sid);
+                                                          account, password, base, standalone, sid);
       password.clear();
       need(reader != writer, "the full M70 cold verifier is a distinct standard-user process");
-      std::cout << "M70_FULL_ARCHIVE: 74 exact members staged; stationary receipt committed; fresh standard-user process rehashed the same held tree. No browser launch.\n";
+      std::cout << "M70_FULL_ARCHIVE: 74 exact members staged; stationary receipt committed; fresh standard-user standalone PE rehashed the same held tree. Unknown verb and pre-install lookup refused. No browser launch.\n";
     } else {
       STARTUPINFOW startup{};
       startup.cb = sizeof(startup);
@@ -598,6 +605,8 @@ int wmain(int argc, wchar_t** argv) {
   }
   if (made_base) {
     if (!DeleteFileW((base + L"\\" + full_m70_fixture::spool_leaf).c_str()) &&
+        GetLastError() != ERROR_FILE_NOT_FOUND) result = 1;
+    if (!standalone.empty() && !DeleteFileW(standalone.c_str()) &&
         GetLastError() != ERROR_FILE_NOT_FOUND) result = 1;
     if (!DeleteFileW(stage.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) result = 1;
     if (!RemoveDirectoryW(base.c_str())) result = 1;

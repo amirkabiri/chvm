@@ -4,6 +4,7 @@ on:
     paths:
       - .github/workflows/windows-standard-user-home-fixture.yml
       - scripts/research/windows-standard-user-home/**
+      - scripts/windows-m70-native/**
   workflow_dispatch:
 
 permissions:

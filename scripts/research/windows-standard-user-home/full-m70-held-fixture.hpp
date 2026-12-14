@@ -4,10 +4,6 @@
 namespace full_m70_fixture {
 constexpr auto spool_leaf = L"m70-reviewed.spool";
 constexpr std::uint64_t spool_size = 314696613;
-constexpr auto scope_leaf = L"chvm-full-m70-disposable-fixture";
-constexpr auto ready_leaf = L"complete-wrapper";
-constexpr auto interrupted_leaf = L"incomplete-wrapper";
-constexpr auto payload_root = L"held-payload";
 constexpr auto cold_mode = L"locate-m70";
 constexpr auto writer_mode = L"install-m70";
 
@@ -88,105 +84,22 @@ static std::unique_ptr<Handle> open_readonly_spool() {
   return file;
 }
 
-static std::string record_for(const FILE_ID_INFO& wrapper, m70_held_write::Stage& tree) {
-  return "chvm-native-stationary-m70-v1:587811:" + stationary_receipt::id_text(wrapper) +
-         ":" + tree.held_identity_digest() + "\n";
-}
-
-static void worker(bool cold, const chvm::m70_host::HostLease& host) {
-  auto* user = host.owner();
-  LPWSTR encoded_owner = nullptr;
-  win(ConvertSidToStringSidW(user, &encoded_owner), "encode exact held owner for the inert ACL");
-  const std::wstring owner(encoded_owner);
-  LocalFree(encoded_owner);
-  const auto local = host.local_app_data();
-  const auto local_id = host.local_app_data_id();
-  Descriptor policy(L"O:" + owner + L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + owner + L")");
-  if (!cold) {
-    Handle created(open_relative(local, scope_leaf, nt_create, policy.value));
-    inert_tx::admitted(created.value, user, local_id, true, true);
-  }
-  Handle scope(inert_tx::opened(local, scope_leaf, nt_open, inert_tx::directory_data, true));
-  const auto scope_id = inert_tx::admitted(scope.value, user, local_id, true, true);
-  Handle ready(inert_tx::opened(scope.value, ready_leaf, cold ? nt_open : nt_create,
-                                  inert_tx::directory_data, true));
-  Handle incomplete(inert_tx::opened(scope.value, interrupted_leaf, cold ? nt_open : nt_create,
-                                       inert_tx::directory_data, true));
-  const auto ready_id = inert_tx::admitted(ready.value, user, scope_id, true);
-  const auto incomplete_id = inert_tx::admitted(incomplete.value, user, scope_id, true);
-  need(!identical(ready_id, incomplete_id), "incomplete M70 wrapper remains distinct");
-  constexpr auto control = L"inert-pending.txt";
-  constexpr auto control_data = "incomplete wrapper is not installed";
-  if (!cold) {
-    inert_tx::write_leaf(incomplete.value, control, control_data, user, incomplete_id);
-  } else {
-    Handle interrupted(inert_tx::opened(incomplete.value, control, nt_open, inert_tx::file_reader, false));
-    const auto control_id = inert_tx::admitted(interrupted.value, user, incomplete_id, false);
-    inert_tx::check_leaf(incomplete.value, control, control_data, user, incomplete_id, control_id);
-  }
-  inert_tx::absent(incomplete.value, inert_tx::final_receipt_leaf, false);
-
-  Handle payload(inert_tx::opened(ready.value, payload_root, cold ? nt_open : nt_create,
-                                    inert_tx::directory_data, true));
-  const auto payload_id = inert_tx::admitted(payload.value, user, ready_id, true);
-  if (!cold) {
-    constexpr std::array names{L"MEIPreload", L"locales", L"swiftshader"};
-    for (const auto* name : names) {
-      Handle created(inert_tx::opened(payload.value, name, nt_create, inert_tx::directory_data, true));
-      inert_tx::admitted(created.value, user, payload_id, true);
-    }
-  }
-  m70_held_write::Stage tree(payload.value, payload_id, user);
-  if (!cold) {
-    inert_tx::absent(ready.value, inert_tx::final_receipt_leaf, false);
-    auto spool = open_readonly_spool();
-    tree.consume_reviewed_spool([&](unsigned char* bytes, DWORD wanted) -> DWORD {
-      DWORD seen = 0;
-      win(ReadFile(spool->value, bytes, wanted, &seen, nullptr), "read private fixed positional spool");
-      return seen;
-    });
-    auto pending = stationary_receipt::create_pending(ready.value, ready_id, user, false,
-                                                       record_for(ready_id, tree));
-    const auto pending_id = inert_tx::admitted(pending->value, user, ready_id, false);
-    inert_tx::absent(ready.value, inert_tx::final_receipt_leaf, false);
-    const auto commit = inert_tx::promote(pending->value, ready.value, inert_tx::CommitDestination::stationary_receipt);
-    need(commit.committed, "publish only the exact M70 stationary receipt leaf", commit.code);
-    Handle record(inert_tx::opened(ready.value, inert_tx::final_receipt_leaf, nt_open,
-                                   inert_tx::file_reader, false, shared));
-    need(identical(pending_id, inert_tx::admitted(record.value, user, ready_id, false)),
-         "committed M70 receipt is the same pending object");
-  } else {
-    // Never read the input spool in this independently started process.
-    Handle receipt(inert_tx::opened(ready.value, inert_tx::final_receipt_leaf, nt_open,
-                                    inert_tx::file_reader, false));
-    const auto before = inert_tx::admitted(receipt.value, user, ready_id, false);
-    tree.rehash_existing();
-    tree.qualify_tree();
-    const auto expected = record_for(ready_id, tree);
-    need(stationary_receipt::read_exact(receipt.value, expected.size()) == expected &&
-         identical(before, inert_tx::admitted(receipt.value, user, ready_id, false)),
-         "fresh M70 receipt still binds every independently rehashed held identity");
-  }
-  inert_tx::absent(ready.value, stationary_receipt::pending_leaf, false);
-  inert_tx::absent(incomplete.value, inert_tx::final_receipt_leaf, false);
-  // No removal command or native recursive sweep. The existing harness
-  // tears down only its uniquely minted disposable Windows user profile.
-}
-
 struct FixtureWorker {
   int install_m70(const chvm::m70_host::HostLease& host) {
-    worker(false, host);
+    const auto spool = open_readonly_spool();
+    chvm::m70_native::install_transaction(host, [&](unsigned char* bytes, DWORD wanted) -> DWORD {
+      DWORD seen = 0;
+      win(ReadFile(spool->value, bytes, wanted, &seen, nullptr), "read protected reviewed fixture spool");
+      return seen;
+    });
     return 0;
   }
-  int locate_m70(const chvm::m70_host::HostLease& host) {
-    worker(true, host);
-    return 0;
-  }
+  int locate_m70(const chvm::m70_host::HostLease&) { return 64; }
 };
 
 static DWORD run_worker(const wchar_t* role, const Account& account, DisposablePassword& password,
                         const std::wstring& bootstrap, const std::wstring& helper,
-                        const std::wstring& expected_user) {
+                        const std::wstring& expected_user, DWORD expected_code = 0) {
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
   PROCESS_INFORMATION child{};
@@ -201,7 +114,7 @@ static DWORD run_worker(const wchar_t* role, const Account& account, DisposableP
     need(WaitForSingleObject(process.value, 135000) == WAIT_OBJECT_0, "full M70 native evidence deadline");
     DWORD code = 1;
     win(GetExitCodeProcess(process.value, &code), "read full M70 worker outcome");
-    need(code == 0, std::wstring_view(role) == writer_mode ? "full M70 writer worker failed" : "cold M70 rehash worker failed", code);
+    need(code == expected_code, std::wstring_view(role) == writer_mode ? "full M70 writer worker failed" : "cold M70 worker status mismatch", code);
   } catch (...) {
     if (WaitForSingleObject(process.value, 0) != WAIT_OBJECT_0) {
       TerminateProcess(process.value, 96);

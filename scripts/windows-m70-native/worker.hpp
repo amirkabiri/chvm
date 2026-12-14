@@ -4,7 +4,7 @@
 
 namespace chvm::m70_helper {
 
-// Add a binary entry point only in the reviewed packaging lane. Callbacks are
+// No package or CLI binding exists. Callbacks are
 // a statically built worker, not a PATH lookup, process name, or user handler.
 // Neither command obtains a pathname from argv or environment here.
 template<class Worker>
