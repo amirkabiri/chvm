@@ -98,6 +98,48 @@ static Measurement write_one(HANDLE parent, const FILE_ID_INFO& expected_parent,
   return out;
 }
 
+// Held NTFS enumeration only; input names never choose a destination.
+// Bound both the buffer and the number of kernel entries, and use a fresh
+// restart scan before admitting any tree snapshot.
+template<class Observe>
+static bool scan_held_directory(HANDLE descriptor, std::size_t max_entries, Observe&& observe) {
+  alignas(8) std::array<unsigned char, 4096> out{};
+  auto info = FileIdBothDirectoryRestartInfo;
+  std::size_t observed = 0;
+  for (unsigned call = 0; call < 32; ++call) {
+    if (!GetFileInformationByHandleEx(descriptor, info, out.data(), static_cast<DWORD>(out.size()))) {
+      return GetLastError() == ERROR_NO_MORE_FILES && observed == max_entries;
+    }
+    info = FileIdBothDirectoryInfo;
+    std::size_t offset = 0;
+    for (;;) {
+      constexpr auto fixed_bytes = offsetof(FILE_ID_BOTH_DIR_INFO, FileName);
+      if (offset > out.size() - fixed_bytes) return false;
+      const auto* entry = reinterpret_cast<const FILE_ID_BOTH_DIR_INFO*>(out.data() + offset);
+      const auto len = static_cast<std::size_t>(entry->FileNameLength);
+      const auto next = static_cast<std::size_t>(entry->NextEntryOffset);
+      if (len == 0 || len % sizeof(wchar_t) || len > 255 * sizeof(wchar_t) ||
+          len > out.size() - offset - fixed_bytes ||
+          (next != 0 && (next % 8 || next < fixed_bytes + len || next > out.size() - offset)))
+        return false;
+      const std::wstring_view name(entry->FileName, len / sizeof(wchar_t));
+      if (name != L"." && name != L"..") {
+        if (++observed > max_entries || (entry->FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+            !observe(name, (entry->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)) return false;
+      }
+      if (next == 0) break;
+      offset += next;
+    }
+  }
+  return false;
+}
+
+static bool exact_single_child(HANDLE directory, std::wstring_view expected_leaf, bool is_directory) {
+  return scan_held_directory(directory, 1, [&](std::wstring_view name, bool dir) {
+    return name == expected_leaf && dir == is_directory;
+  });
+}
+
 class Stage {
  public:
   Stage(HANDLE stage_root, const FILE_ID_INFO& stage_id, PSID user)
@@ -139,11 +181,70 @@ class Stage {
     failed_ = false;
   }
 
-  // Coverage is not a receipt or promotion authorization. Exact held-tree
-  // membership, post-exit recovery and same-package signer remain separate.
+  // Coverage alone is not admission. Verify the complete exact held tree
+  // before the stationary transaction is allowed to prepare its receipt.
+  void qualify_tree() {
+    need(complete(), "all native M70 writes passed same-handle measurements");
+    failed_ = true;  // A disputed tree cannot be reused for a later receipt.
+    need(identical(root_id_, inert_tx::admitted(root_, user_, root_id_, true)),
+         "M70 held root identity stayed exact");
+    qualify_children(root_, root_id_, inventory::Parent::root);
+    for (std::size_t i = 0; i < kParents.size(); ++i) {
+      qualify_children(parents_[i]->value, parent_ids_[i], kParents[i]);
+    }
+    failed_ = false;
+  }
+
   bool complete() const { return !failed_ && state_.complete(); }
 
  private:
+  void qualify_children(HANDLE directory, const FILE_ID_INFO& expected_directory,
+                        inventory::Parent group) const {
+    need(identical(expected_directory, inert_tx::admitted(directory, user_, root_id_, true)),
+         "M70 held directory identity stayed exact");
+    constexpr auto count = inventory::kFiles.size();
+    std::array<bool, count> seen_files{};
+    std::array<bool, kParents.size()> seen_directories{};
+    std::size_t expected_count = group == inventory::Parent::root ? kParents.size() : 0;
+    for (const auto& spec : inventory::kFiles)
+      if (spec.parent == group) ++expected_count;
+
+    const bool complete_listing = scan_held_directory(directory, expected_count,
+        [&](std::wstring_view kernel_name, bool is_directory) {
+      if (is_directory) {
+        if (group != inventory::Parent::root) return false;
+        for (std::size_t i = 0; i < kParents.size(); ++i) {
+          const auto expected_name = fixed_leaf(inventory::directory_name(kParents[i]));
+          if (kernel_name != expected_name) continue;
+          if (seen_directories[i]) return false;
+          seen_directories[i] = true;
+          Handle rebound(inert_tx::opened(directory, expected_name, nt_open, read_directory, true, shared));
+          return identical(parent_ids_[i], inert_tx::admitted(rebound.value, user_, root_id_, true));
+        }
+        return false;
+      }
+      for (std::size_t slot = 0; slot < count; ++slot) {
+        const auto& spec = inventory::kFiles[slot];
+        if (group != spec.parent) continue;
+        const auto expected_name = fixed_leaf(spec.leaf);
+        if (kernel_name != expected_name) continue;
+        if (seen_files[slot] || !held_members_[slot]) return false;
+        seen_files[slot] = true;
+        const auto original = inert_tx::admitted(held_members_[slot]->value, user_, root_id_, false);
+        Handle rebound(inert_tx::opened(directory, expected_name, nt_open,
+                                        inert_tx::file_reader, false, shared));
+        if (!identical(original, inert_tx::admitted(rebound.value, user_, root_id_, false)))
+          return false;
+        LARGE_INTEGER current_length{};
+        win(GetFileSizeEx(rebound.value, &current_length), "read qualified M70 length by handle");
+        return current_length.QuadPart >= 0 &&
+               static_cast<std::uint64_t>(current_length.QuadPart) == spec.bytes;
+      }
+      return false;
+    });
+    need(complete_listing, "M70 held directory has exactly the reviewed objects and identities");
+  }
+
   static constexpr std::array kParents{inventory::Parent::mei_preload,
       inventory::Parent::locales, inventory::Parent::swiftshader};
   HANDLE root_;
@@ -200,6 +301,14 @@ static void check_inert(HANDLE preview, const FILE_ID_INFO& preview_id, PSID use
       }
       need(refused && !consulted_reader && !actual.complete(),
            "unlisted fixed-slot write refused before requesting any bytes");
+      bool incomplete_refused = false;
+      try {
+        actual.qualify_tree();
+      } catch (const Failure& error) {
+        incomplete_refused = std::string_view(error.stage) ==
+                             "all native M70 writes passed same-handle measurements";
+      }
+      need(incomplete_refused, "missing complete measured archive cannot authorize a receipt");
       inert_tx::absent(child.value, L"unknown.txt", false);
     }
     {
@@ -250,40 +359,6 @@ static void check_inert(HANDLE preview, const FILE_ID_INFO& preview_id, PSID use
   }
   inert_tx::absent(preview, child_name, true);
   std::cout << "M70_STAGED_WRITER_PROOF: inert leaf written and measured by the same admitted handle.\n";
-}
-
-// Enumerate the same directory descriptor, not a path. Inert proof has
-// exactly one expected named child per directory; bound all returned data.
-static bool exact_single_child(HANDLE directory, std::wstring_view expected_leaf, bool is_directory) {
-  alignas(8) std::array<unsigned char, 4096> out{};
-  auto info = FileIdBothDirectoryRestartInfo;
-  bool seen = false;
-  for (unsigned call = 0; call < 4; ++call) {
-    if (!GetFileInformationByHandleEx(directory, info, out.data(), static_cast<DWORD>(out.size()))) {
-      return GetLastError() == ERROR_NO_MORE_FILES && seen;
-    }
-    info = FileIdBothDirectoryInfo;
-    std::size_t offset = 0;
-    for (;;) {
-      constexpr auto fixed_bytes = offsetof(FILE_ID_BOTH_DIR_INFO, FileName);
-      if (offset > out.size() - fixed_bytes) return false;
-      const auto* entry = reinterpret_cast<const FILE_ID_BOTH_DIR_INFO*>(out.data() + offset);
-      const auto len = static_cast<std::size_t>(entry->FileNameLength);
-      const auto next = static_cast<std::size_t>(entry->NextEntryOffset);
-      if (len == 0 || len % sizeof(wchar_t) || len > out.size() - offset - fixed_bytes ||
-          (next != 0 && (next % 8 || next < fixed_bytes + len || next > out.size() - offset)))
-        return false;
-      const std::wstring_view name(entry->FileName, len / sizeof(wchar_t));
-      if (name != L"." && name != L"..") {
-        if (seen || name != expected_leaf || (entry->FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
-            (((entry->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) != is_directory)) return false;
-        seen = true;
-      }
-      if (next == 0) break;
-      offset += next;
-    }
-  }
-  return false;
 }
 
 constexpr int commit_access_refused = 61;
