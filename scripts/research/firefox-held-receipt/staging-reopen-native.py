@@ -92,6 +92,7 @@ def check_refusals(stage, live, detached):
         ("active-intent.json", RuntimeError, "Wrong post-move identity"),
         ("foreign-mount-intent.json", RuntimeError, "Wrong post-move identity"),
         ("linked-intent.json", OSError, errno.ELOOP),
+        ("hardlinked-intent.json", RuntimeError, "Unexpected fixture type or owner"),
     )
     for name, expected_error, detail in cases:
         before = (identity(live), identity(detached), sorted(os.listdir(stage)))
@@ -108,11 +109,33 @@ def check_refusals(stage, live, detached):
               "Record observation changed a fixture")
 
 
+def hardlinked_record_snapshot(base, stage, expected):
+    """Observe the fixed outside scratch sentinel, not a recovery input."""
+    fd = os.open("outside-intent.json", FILE, dir_fd=base)
+    try:
+        outside = os.fstat(fd)
+        staged = os.stat("hardlinked-intent.json", dir_fd=stage, follow_symlinks=False)
+        check(stat.S_ISREG(outside.st_mode) and outside.st_uid == os.geteuid()
+              and stat.S_IMODE(outside.st_mode) == 0o400 and outside.st_nlink == staged.st_nlink == 2,
+              "Unexpected hard-link control type, owner, mode or count")
+        check((outside.st_dev, outside.st_ino) == (staged.st_dev, staged.st_ino),
+              "Hard-link control does not refer to its outside sentinel")
+        value = os.pread(fd, 513, 0)
+        check(value == expected, "Hard-linked intent control must have otherwise valid bytes")
+        return identity(fd), outside.st_nlink, value
+    finally:
+        os.close(fd)
+
+
 def verify(root):
     with held(root, DIR) as base, held("provider", DIR, base) as parent, held("stage", DIR, base) as stage:
         with held(VERSION, DIR, parent) as live, held("detached", DIR, stage) as detached:
             admit_fixture_record(stage, "intent.json", live, detached)
+            expected = read_at(stage, "intent.json")
+            before = hardlinked_record_snapshot(base, stage, expected)
             check_refusals(stage, live, detached)
+            check(hardlinked_record_snapshot(base, stage, expected) == before,
+                  "Refusal changed the outside hard-link sentinel")
             check(read_at(live, "verified-artifact.json") == read_at(detached, "verified-artifact.json") == RECEIPT,
                   "Receipts must be byte-identical across old and fresh install")
             check(sorted(os.listdir(detached)) == ["verified-artifact.json"],
@@ -149,7 +172,11 @@ def main():
                 check(move_noreplace(parent, stage, "occupied") == errno.EEXIST, "Occupied destination was not refused")
                 with held("occupied", DIR, stage) as still_occupied, held(VERSION, DIR, parent) as still_live:
                     check(identity(still_occupied) == preexisting and identity(still_live) == old, "Collision changed identity")
-                seed_at(stage, "intent.json", json.dumps(old).encode())
+                intent = json.dumps(old).encode()
+                seed_at(stage, "intent.json", intent)
+                seed_at(base, "outside-intent.json", intent)
+                os.link("outside-intent.json", "hardlinked-intent.json",
+                        src_dir_fd=base, dst_dir_fd=stage, follow_symlinks=False)
                 check(move_noreplace(parent, stage, "detached") == 0, "Cannot stage inert wrapper")
                 check(VERSION not in os.listdir(parent), "Original wrapper name remains active")
                 with held("detached", DIR, stage) as moved:
@@ -176,7 +203,7 @@ def main():
     # does not resume cleanup or simulate a power loss.
     subprocess.run([sys.executable, __file__, str(root)], check=True, timeout=5)
     print("Fresh reader observed partial detached content and preserved the identical active member.")
-    print("Fresh reader refused six missing, malformed, wrong-identity or linked transaction records.")
+    print("Fresh reader refused seven missing, malformed, wrong-identity or linked transaction records.")
     print("Native inert no-replace move passed: collision refused, old identity moved, separate reader preserved new pin and sentinels.")
 
 
