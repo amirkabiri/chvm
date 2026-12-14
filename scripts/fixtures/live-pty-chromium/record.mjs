@@ -139,7 +139,7 @@ try {
   await recordPhase('install',t=>t.includes('$ chvm install 138 --quiet')&&!t.includes('* installed'),8,6000);
   await recordPhase('installed',t=>t.includes('138.0.7204.185')&&t.includes('* installed')&&!t.includes('chvm open'),10,85000);
   await recordPhase('open',t=>t.includes('$ chvm open 138')&&t.includes('Opening Chromium 138.0.7204.185'),9,85000);
-  await poll(async()=>childExit===0,7000);
+  await poll(async()=>childExit===0,21000);
   assert.equal(served,1); assert.ok(streamBytes>100&&streamBytes<65536);
   console.log('Recorded live terminal frames of chvm ls, install 138 --quiet, ls with installed marker and open 138 with real CLI output.');
 } catch(error) {

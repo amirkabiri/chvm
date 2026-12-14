@@ -231,16 +231,7 @@ try {
   $browserPhase = $true
   & node (Join-Path $PSScriptRoot 'observe.mjs') $root $cli $image $control $capture $evidence
   if ($LASTEXITCODE -ne 0) { throw 'No qualified local browser capture.' }
-  if (-not $rec.WaitForExit(18000)) { throw 'No completed live terminal frame sequence.' }
-  Assert-ViewerSuccess
-  foreach ($group in @('ls','install','installed','open')) {
-    if (@(Get-ChildItem -LiteralPath $evidence -Filter "terminal-$group-*.jpg").Count -lt 8) {
-      throw 'A required actual terminal sequence was incomplete.'
-    }
-  }
-  if (@(Get-ChildItem -LiteralPath $evidence -Filter 'browser-*.png').Count -ne 18) {
-    throw 'The actual owned Chromium sequence was incomplete.'
-  }
+
 } finally {
   if ($browserPhase) {
     $live = @(Get-Process -ErrorAction Stop | Where-Object { $_.Path -and $images -icontains $_.Path })
@@ -256,4 +247,17 @@ try {
     $rule = Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
     if ($rule) { Remove-NetFirewallRule -Name $name -ErrorAction Stop }
   }
+}
+
+# Terminate only the verified owned Chromium images under active denies before
+# waiting for the terminal whose detached Chromium child can hold its console.
+if (-not $rec.WaitForExit(23000)) { throw 'No completed live terminal frame sequence.' }
+Assert-ViewerSuccess
+foreach ($group in @('ls','install','installed','open')) {
+  if (@(Get-ChildItem -LiteralPath $evidence -Filter "terminal-$group-*.jpg").Count -lt 8) {
+    throw 'A required actual terminal sequence was incomplete.'
+  }
+}
+if (@(Get-ChildItem -LiteralPath $evidence -Filter 'browser-*.png').Count -ne 18) {
+  throw 'The actual owned Chromium sequence was incomplete.'
 }
