@@ -9,6 +9,8 @@ constexpr std::uint64_t spool_size = 314696613;
 constexpr auto cold_mode = L"locate-m70";
 constexpr auto writer_mode = L"install-m70";
 constexpr auto transport_mode = L"--standalone-m70-pipe-fixture";
+constexpr auto interruption_mode = L"--standalone-m70-interrupted-pipe-fixture";
+constexpr std::uint64_t interrupted_bytes = 13;  // 8-byte header plus 5 bytes of first fixed member.
 constexpr auto standalone_leaf = L"chvm-m70-standalone.exe";
 
 static bool full_enabled() {
@@ -125,14 +127,15 @@ static bool inheritable(const Handle& handle) {
   return (flags & HANDLE_FLAG_INHERIT) != 0;
 }
 
-static DWORD pump_reviewed_spool(HANDLE input, Handle& output) noexcept {
+static DWORD pump_reviewed_spool(HANDLE input, Handle& output, bool interrupt) noexcept {
+  const auto limit = interrupt ? interrupted_bytes : spool_size;
   // Finish the exact positional stream (including the EOF) before the final
   // handle closes. No filesystem names are sent into the child.
   std::array<unsigned char, 65536> bytes{};
   std::uint64_t total = 0;
   DWORD result = ERROR_SUCCESS;
-  while (total < spool_size) {
-    const auto count = static_cast<DWORD>((std::min)(spool_size - total,
+  while (total < limit) {
+    const auto count = static_cast<DWORD>((std::min)(limit - total,
                                        static_cast<std::uint64_t>(bytes.size())));
     DWORD seen = 0, written = 0;
     if (!ReadFile(input, bytes.data(), count, &seen, nullptr)) { result = GetLastError(); break; }
@@ -144,7 +147,7 @@ static DWORD pump_reviewed_spool(HANDLE input, Handle& output) noexcept {
     if (written != seen) { result = ERROR_WRITE_FAULT; break; }
     total += written;
   }
-  if (result == ERROR_SUCCESS) {
+  if (result == ERROR_SUCCESS && !interrupt) {
     DWORD trailing = 0;
     if (!ReadFile(input, bytes.data(), 1, &trailing, nullptr)) result = GetLastError();
     else if (trailing != 0 || total != spool_size) result = ERROR_BAD_LENGTH;
@@ -153,11 +156,60 @@ static DWORD pump_reviewed_spool(HANDLE input, Handle& output) noexcept {
   return result;
 }
 
-static int run_standalone_writer() {
+struct UntouchedAttempt {
+  Handle store, attempt, payload, first;
+  FILE_ID_INFO attempt_id{}, payload_id{}, file_id{};
+  std::array<char, 5> bytes{};
+  PSID owner;
+
+  explicit UntouchedAttempt(const chvm::m70_host::HostLease& host) : owner(host.owner()) {
+    store.value = inert_tx::opened(host.local_app_data(), L"chvm-windows-x64-m70-v2", nt_open,
+                                  read_directory, true);
+    const auto store_id = inert_tx::admitted(store.value, owner, host.local_app_data_id(), true, true);
+    attempt.value = inert_tx::opened(store.value, L"attempt-a", nt_open, read_directory, true);
+    attempt_id = inert_tx::admitted(attempt.value, owner, store_id, true);
+    payload.value = inert_tx::opened(attempt.value, L"held-payload", nt_open, read_directory, true);
+    payload_id = inert_tx::admitted(payload.value, owner, attempt_id, true);
+    first.value = inert_tx::opened(payload.value, L"70.0.3538.0.manifest", nt_open, inert_tx::file_reader,
+                                    false, FILE_SHARE_READ);
+    file_id = inert_tx::admitted(first.value, owner, payload_id, false);
+    bytes = bounded_prefix(first.value);
+    inert_tx::absent(attempt.value, inert_tx::final_receipt_leaf, false);
+  }
+
+  static std::array<char, 5> bounded_prefix(HANDLE file) {
+    std::array<char, 6> input{};
+    DWORD got = 0;
+    win(ReadFile(file, input.data(), static_cast<DWORD>(input.size()), &got, nullptr),
+        "read held incomplete fixed file");
+    need(got == 5, "interrupted attempt contains only the five written data bytes");
+    std::array<char, 5> result{};
+    std::copy_n(input.data(), result.size(), result.data());
+    return result;
+  }
+
+  void verify() const {
+    Handle reopen(inert_tx::opened(store.value, L"attempt-a", nt_open, read_directory, true));
+    need(identical(attempt_id, inert_tx::admitted(reopen.value, owner, attempt_id, true)),
+         "recovery preserved the first attempt identity");
+    Handle rebound_payload(inert_tx::opened(reopen.value, L"held-payload", nt_open, read_directory, true));
+    need(identical(payload_id, inert_tx::admitted(rebound_payload.value, owner, attempt_id, true)),
+         "recovery preserved the incomplete payload root identity");
+    Handle rebound_file(inert_tx::opened(rebound_payload.value, L"70.0.3538.0.manifest", nt_open,
+                          inert_tx::file_reader, false, FILE_SHARE_READ));
+    need(identical(file_id, inert_tx::admitted(rebound_file.value, owner, payload_id, false)) &&
+         bounded_prefix(rebound_file.value) == bytes,
+         "cold retry preserved the exact first file identity and all incomplete bytes");
+    inert_tx::absent(reopen.value, inert_tx::final_receipt_leaf, false);
+  }
+};
+
+static int run_standalone_writer(bool interrupt) {
   // Validate the current standard token and real Known Folder independently
   // before it may become the pipe producer. Do not use an administrator to
   // produce a handle inheritable by another user's process.
-  [[maybe_unused]] const auto host = chvm::m70_host::HostLease::current_user();
+  const auto host = chvm::m70_host::HostLease::current_user();
+  const auto preserved = interrupt ? nullptr : std::make_unique<UntouchedAttempt>(host);
   const auto expected_user = own_user();
   auto spool = open_readonly_spool();
   const auto running_helper = executable_path();
@@ -214,7 +266,7 @@ static int run_standalone_writer() {
     check_primary_identity(process.value, expected_user);
     need(ResumeThread(thread.value) == 1, "resume only the same verified standard user", GetLastError());
     DWORD pipe_result = ERROR_GEN_FAILURE;
-    std::jthread pump([&] { pipe_result = pump_reviewed_spool(spool->value, send_bytes); });
+    std::jthread pump([&] { pipe_result = pump_reviewed_spool(spool->value, send_bytes, interrupt); });
     const auto done = WaitForSingleObject(process.value, 100000);
     if (done != WAIT_OBJECT_0) {
       TerminateJobObject(job.value, 96);
@@ -224,7 +276,7 @@ static int run_standalone_writer() {
     need(done == WAIT_OBJECT_0, "standalone installer pipe deadline", done);
     DWORD status = 1;
     win(GetExitCodeProcess(process.value, &status), "read standalone installer exit");
-    need(status == 0, "standalone installer refused exact stdin", status);
+    need(status == (interrupt ? 65u : 0u), "standalone installer interrupted/retry status mismatch", status);
     need(pipe_result == ERROR_SUCCESS, "send entire independently verified spool on allowed stdin", pipe_result);
   } catch (...) {
     if (WaitForSingleObject(process.value, 0) != WAIT_OBJECT_0) {
@@ -233,6 +285,7 @@ static int run_standalone_writer() {
     }
     throw;
   }
+  if (preserved) preserved->verify();
   return 0;
 }
 
@@ -253,7 +306,7 @@ static DWORD run_worker(const wchar_t* role, const Account& account, DisposableP
     need(WaitForSingleObject(process.value, 135000) == WAIT_OBJECT_0, "full M70 native evidence deadline");
     DWORD code = 1;
     win(GetExitCodeProcess(process.value, &code), "read full M70 worker outcome");
-    need(code == expected_code, std::wstring_view(role) == transport_mode ? "full M70 pipe worker failed" : "standalone lookup/status mismatch", code);
+    need(code == expected_code, (std::wstring_view(role) == transport_mode || std::wstring_view(role) == interruption_mode) ? "M70 pipe fixture failed" : "standalone lookup/status mismatch", code);
   } catch (...) {
     if (WaitForSingleObject(process.value, 0) != WAIT_OBJECT_0) {
       TerminateProcess(process.value, 96);

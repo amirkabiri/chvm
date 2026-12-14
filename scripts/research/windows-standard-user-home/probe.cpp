@@ -482,9 +482,10 @@ static int child_failure(const Failure& e) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-  if (argc == 2 && std::wstring_view(argv[1]) == full_m70_fixture::transport_mode) {
+  if (argc == 2 && (std::wstring_view(argv[1]) == full_m70_fixture::transport_mode ||
+                    std::wstring_view(argv[1]) == full_m70_fixture::interruption_mode)) {
     try {
-      return full_m70_fixture::run_standalone_writer();
+      return full_m70_fixture::run_standalone_writer(std::wstring_view(argv[1]) == full_m70_fixture::interruption_mode);
     } catch (const chvm::m70_host::Failure& e) {
       return child_failure(Failure{e.stage, e.code});
     } catch (const Failure& e) {
@@ -546,13 +547,15 @@ int wmain(int argc, wchar_t** argv) {
       // Recheck the actual standalone binary without any spool or directories.
       full_m70_fixture::run_worker(L"open", account, password, base, standalone, sid, 64);
       full_m70_fixture::run_worker(full_m70_fixture::cold_mode, account, password, base, standalone, sid, 65);
+      full_m70_fixture::run_worker(full_m70_fixture::interruption_mode, account, password, base, stage, sid);
+      full_m70_fixture::run_worker(full_m70_fixture::cold_mode, account, password, base, standalone, sid, 65);
       const DWORD writer = full_m70_fixture::run_worker(full_m70_fixture::transport_mode,
                                                           account, password, base, stage, sid);
       const DWORD reader = full_m70_fixture::run_worker(full_m70_fixture::cold_mode,
                                                           account, password, base, standalone, sid);
       password.clear();
       need(reader != writer, "the full M70 cold verifier is a distinct standard-user process");
-      std::cout << "M70_FULL_ARCHIVE: standalone standard-user PE took the exact verified stdin through a handle allowlist and committed 74 files; separate standard-user standalone PE cold-rehashed. Unknown verb and pre-install lookup refused. No browser launch.\n";
+      std::cout << "M70_RESTART: a short exact prefix left only an incomplete attempt; cold locate refused. Independent retry committed all 74 exact files in a fresh slot, preserving the prior file bytes and identities; separate standalone PE cold-rehashed. No browser launch.\n";
     } else {
       STARTUPINFOW startup{};
       startup.cb = sizeof(startup);
