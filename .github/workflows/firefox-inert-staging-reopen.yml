@@ -1,0 +1,22 @@
+name: Native inert Firefox staging reopen fixture
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/firefox-inert-staging-reopen.yml'
+      - 'scripts/research/firefox-held-receipt/staging-reopen-native.py'
+
+permissions:
+  contents: read
+
+jobs:
+  inert-staging:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Stage an inert wrapper and verify it from a fresh process
+        run: python3 -I scripts/research/firefox-held-receipt/staging-reopen-native.py
