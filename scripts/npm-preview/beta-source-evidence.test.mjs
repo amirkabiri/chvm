@@ -322,13 +322,14 @@ const byteIdentity = identity({ pr: expected.pr, head: expected.prHead, main: ex
 const byteDigest = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
 const byteIntegrity = bytes => 'sha512-' + createHash('sha512').update(bytes).digest('base64');
 
-function inertTar(cli = 'console.log("inert fixture")') {
+function inertTar(cli = 'console.log("inert fixture")', withExtraMember = false) {
   const members = {
     'package.json': JSON.stringify({
       name: byteIdentity.name, version: byteIdentity.version, bin: { chvm: 'dist/cli.cjs' },
       repository: { url: 'https://github.com/amirkabiri/chvm.git' },
     }),
     'dist/cli.cjs': cli, 'README.md': 'inert', 'CHANGELOG.md': 'inert', LICENSE: 'inert',
+    ...(withExtraMember ? { 'unexpected.txt': 'inert extra tar member' } : {}),
   };
   const parts = [];
   for (const [name, content] of Object.entries(members)) {
@@ -391,6 +392,13 @@ test('rejects a self-consistent ZIP with a wrong descriptor, tar SRI or npm layo
     integrity: good.reviewed.integrity, tarball: inertTar('different inert CLI'),
   })), /tarball bytes/);
   assert.throws(() => proveBytes(bytesFixture({ tarball: gzipSync(Buffer.alloc(1024)) })), /Missing preview package member/);
+});
+
+test('refuses an extra regular npm tar member despite matching ZIP digest and tar SRI', () => {
+  const tarball = inertTar(undefined, true);
+  const f = bytesFixture({ tarball });
+
+  assert.throws(() => proveBytes(f), /Unexpected or duplicate tar member/);
 });
 
 test('refuses extra members, links, compressed entries and oversized descriptors', () => {
