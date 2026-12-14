@@ -1,3 +1,13 @@
+## [1.20.5](https://github.com/amirkabiri/chvm/compare/v1.20.4...v1.20.5) (2026-12-14)
+
+### 🐛 Bug Fixes
+
+* explain pnpm release-age retry timing ([#507](https://github.com/amirkabiri/chvm/issues/507)) ([aee4643](https://github.com/amirkabiri/chvm/commit/aee464393090caeed6f25cd8d273e2c6d6aedbc8))
+
+### 📚 Documentation
+
+* define the first managed Linux Firefox uninstall slice ([#505](https://github.com/amirkabiri/chvm/issues/505)) ([4a6285a](https://github.com/amirkabiri/chvm/commit/4a6285aa5513e770970d3e14382349451a579a0e))
+
 ## [1.20.4](https://github.com/amirkabiri/chvm/compare/v1.20.3...v1.20.4) (2026-12-14)
 
 ### 🐛 Bug Fixes

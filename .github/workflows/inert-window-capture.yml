@@ -28,7 +28,8 @@ jobs:
           $compiler = Join-Path $env:SystemRoot 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
           $exe = Join-Path $env:RUNNER_TEMP 'chvm-inert-window-capture.exe'
           $png = Join-Path $env:RUNNER_TEMP 'chvm-inert-window-capture.png'
-          & $compiler /nologo /platform:x64 /target:exe /r:System.Drawing.dll /r:System.Windows.Forms.dll "/out:$exe" scripts/fixtures/inert-window-capture.cs
+          $source = (Get-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'scripts\fixtures\inert-window-capture.cs')).FullName
+          & $compiler /nologo /platform:x64 /target:exe /r:System.Drawing.dll /r:System.Windows.Forms.dll "/out:$exe" $source
           if ($LASTEXITCODE -ne 0) { throw 'Canary compile failed.' }
           & $exe $png
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $png -PathType Leaf)) {
