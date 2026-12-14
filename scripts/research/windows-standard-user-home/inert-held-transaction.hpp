@@ -146,7 +146,11 @@ static_assert(offsetof(NativeRenameInfo, destination_directory) == 8 &&
 using NativeSetInformation = NTSTATUS (NTAPI *)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, FILE_INFORMATION_CLASS);
 struct PromotionResult { bool committed; DWORD code; };
 
-static PromotionResult promote(HANDLE pending, HANDLE parent) {
+enum class CommitDestination { inert_directory, stationary_receipt };
+constexpr auto final_receipt_leaf = L"stationary-ready.receipt";
+
+static PromotionResult promote(HANDLE pending, HANDLE parent,
+                               CommitDestination destination = CommitDestination::inert_directory) {
   // Use the native relative rename contract directly. The initial Win32
   // SetFileInformationByHandle wrapper refused this root-relative shape on
   // the stock runner. There is no path fallback and no extended flags.
@@ -155,7 +159,8 @@ static PromotionResult promote(HANDLE pending, HANDLE parent) {
   NativeSetInformation set_info = nullptr;
   static_assert(sizeof(set_info) == sizeof(proc));
   std::memcpy(&set_info, &proc, sizeof(set_info));
-  const std::wstring name(installed_name);
+  const std::wstring name(destination == CommitDestination::inert_directory
+                              ? installed_name : final_receipt_leaf);
   need(single_leaf(name) && name.size() < 64, "fixed relative promotion destination");
   NativeRenameInfo info{};
   info.replace_if_exists = FALSE;
