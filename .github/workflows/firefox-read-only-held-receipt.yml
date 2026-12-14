@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/firefox-read-only-held-receipt.yml'
       - 'scripts/research/firefox-held-receipt/held-receipt-native.py'
+      - 'scripts/research/firefox-held-receipt/installed-tree-native.py'
+      - 'scripts/research/firefox-uninstall-plan/firefox_1539_inventory.py'
+      - 'scripts/research/firefox-uninstall-plan/firefox-153.9.0esr-linux64-en-US.inventory.jsonl'
 
 permissions:
   contents: read
@@ -20,3 +23,121 @@ jobs:
           persist-credentials: false
       - name: Read an inert receipt through held Linux descriptors (no cleanup operation)
         run: python3 -B scripts/research/firefox-held-receipt/held-receipt-native.py
+
+  installed-tree:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a3252b78c470c02df07e9d59298aecedc3ccdd6d # v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm exec tsup
+      - name: Install only the exact verified ESR archive with the packed CLI
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" -ne 0
+          . /etc/os-release
+          test "$ID/$VERSION_ID" = ubuntu/24.04
+          umask 077
+          lab=$(mktemp -d "$RUNNER_TEMP/chvm-installed-tree-XXXXXXXX")
+          printf 'FIREFOX_TREE_LAB=%s\n' "$lab" >> "$GITHUB_ENV"
+          mkdir -m 0700 "$lab/browser-home" "$lab/process-home" "$lab/consumer"
+          python3 -I - "$lab" <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          lab = Path(sys.argv[1])
+          sentinel = lab / "browser-home" / "installed.json"
+          body = b'{"fixture":"preserve"}\n'
+          flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+          fd = os.open(sentinel, flags, 0o400)
+          try:
+              if os.write(fd, body) != len(body):
+                  raise RuntimeError("Incomplete inert sentinel")
+              info = os.fstat(fd)
+          finally:
+              os.close(fd)
+          before = [info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_nlink,
+                    info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+          fd = os.open(lab / "sentinel.before", flags, 0o400)
+          with os.fdopen(fd, "wb") as witness:
+              witness.write(json.dumps(before).encode("ascii"))
+          PY
+          npm pack --offline --ignore-scripts --pack-destination "$lab"
+          packages=("$lab"/chvm-*.tgz)
+          test "${#packages[@]}" = 1
+          test -f "${packages[0]}"
+          npm install --offline --ignore-scripts --no-audit --no-fund --no-save \
+            --no-package-lock --prefix "$lab/consumer" "${packages[0]}"
+          cmp -s dist/cli.cjs "$lab/consumer/node_modules/chvm/dist/cli.cjs"
+          cli="$lab/consumer/node_modules/.bin/chvm"
+          run=(env -i HOME="$lab/process-home" CHVM_HOME="$lab/browser-home" \
+            PATH="$(dirname "$(command -v node)"):/usr/bin:/bin" LANG=C.UTF-8 \
+            CHVM_DISABLE_UPDATE_CHECK=1 CHVM_ERROR_REPORTING=0)
+          version=$("${run[@]}" "$cli" --version)
+          test "$version" = "$(node -p 'require("./package.json").version')"
+          printf 'Installer package %s, SHA-512 %s\n' "$version" "$(sha512sum "${packages[0]}" | cut -d' ' -f1)"
+          test ! -e "$lab/browser-home/providers"
+          "${run[@]}" "$cli" install 153.9.0esr --provider firefox-mozilla
+      - name: Compare the exact held installed wrapper offline without launching or removing it
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          sudo --non-interactive unshare --net -- /bin/bash -s -- "$(id -un)" \
+            "$(command -v node)" "$RUNNER_TEMP" "$FIREFOX_TREE_LAB" \
+            "$GITHUB_WORKSPACE/scripts/research/firefox-held-receipt/installed-tree-native.py" <<'BASH'
+          set -euo pipefail
+          user=$1
+          node_bin=$2
+          temp=$3
+          lab=$4
+          reader=$5
+          test "$(ip -o link show | cut -d: -f2 | xargs)" = lo
+          test -z "$(ip -4 route show default)"
+          test -z "$(ip -6 route show default)"
+          runuser -u "$user" -- env -i HOME="$lab/process-home" RUNNER_TEMP="$temp" \
+            PATH="$(dirname "$node_bin"):/usr/bin:/bin" LANG=C.UTF-8 "$node_bin" --input-type=module - "$lab" "$reader" <<'NODE'
+          import assert from 'node:assert/strict';
+          import { execFile } from 'node:child_process';
+          import { lstatSync, realpathSync } from 'node:fs';
+          import { join } from 'node:path';
+          import { promisify } from 'node:util';
+          import lockfile from 'proper-lockfile';
+          assert.ok(process.getuid() > 0);
+          const [lab, reader] = process.argv.slice(2);
+          let resource = lab;
+          for (const component of ['', 'browser-home', 'providers', 'firefox-mozilla', 'linux64']) {
+            if (component) resource = join(resource, component);
+            const item = lstatSync(resource);
+            assert.ok(item.isDirectory() && item.uid === process.getuid() && (item.mode & 0o777) === 0o700,
+              'Unsafe disposable provider ancestry before taking its lock');
+          }
+          assert.equal(realpathSync(resource), resource, 'The provider path is not canonical');
+          process.umask(0o077);
+          const release = await lockfile.lock(resource, { retries: 0 });
+          try {
+            assert.equal(await lockfile.check(resource), true);
+            const { stdout } = await promisify(execFile)('/usr/bin/python3', ['-I', reader, lab], { timeout: 60_000 });
+            const report = JSON.parse(stdout);
+            assert.equal(report.pin, '153.9.0esr');
+            assert.equal(report.artifactSha256, '59d3245692ab4522bac50a8fe06d55e5783f95fe0bae9416bc93b113d3d8bc99');
+            assert.equal(report.inventorySha256, 'e719268be2f5e817e7f59dcc16e97aa6efe9e7ad87f09387c19e6634c7d868e1');
+            assert.deepEqual([report.inventoryRows, report.fileRows, report.directoryRows, report.verifiedBytes],
+              [66, 54, 12, 323229155]);
+            assert.equal(report.receiptMatched && report.heldAndReboundIdentitiesStable && report.sentinelUnchanged, true);
+            assert.equal(report.browserStarted, false);
+            assert.equal(await lockfile.check(resource), true);
+            console.log(JSON.stringify(report));
+          } finally {
+            await release();
+          }
+          NODE
+          BASH
