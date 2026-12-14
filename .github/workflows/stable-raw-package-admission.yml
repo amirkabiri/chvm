@@ -1,0 +1,27 @@
+name: Stable raw package admission fixture
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/stable-raw-package-admission.yml'
+      - 'scripts/research/windows-lease/stable-raw-admission.test.mjs'
+      - 'scripts/release/accept-prepared-candidate.mjs'
+      - 'scripts/release/mac-diagnostics-artifact.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  ordinary-and-extra-inert-member:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - name: Verify exact stable acceptance against inert npm tarballs
+        run: node scripts/research/windows-lease/stable-raw-admission.test.mjs
