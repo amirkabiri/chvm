@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { macDiagnosticsMember } from './release/mac-diagnostics-artifact.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const repo = fileURLToPath(new URL('../', import.meta.url));
@@ -86,9 +87,11 @@ try {
     console.log('Rejected a correctly hashed package with an unlisted native member.');
     process.stdout.write(runVerifier(candidate.integrity));
   } else {
-    assert.equal(args.length, 3,
-      'Usage: npm run test:pack -- <tarball> <expected version> <sha512 integrity>');
-    const [path, expectedVersion, expectedIntegrity] = args;
+    const nativeOption = args.length === 5 && args[3] === '--mac-diagnostics-sha256'
+      && /^[a-f0-9]{64}$/.test(args[4]);
+    assert.ok(args.length === 3 || nativeOption,
+      'Usage: npm run test:pack -- <tarball> <expected version> <sha512 integrity> [--mac-diagnostics-sha256 <hex>]');
+    const [path, expectedVersion, expectedIntegrity, , nativeHash] = args;
     const tarballPath = resolve(path);
     const digest = createHash('sha512').update(readFileSync(tarballPath)).digest('base64');
     assert.equal(`sha512-${digest}`, expectedIntegrity,
@@ -103,10 +106,15 @@ try {
     assert.equal(tarball.version, expectedVersion);
     assert.equal(tarball.integrity, expectedIntegrity, 'npm inspected different tarball bytes');
     const required = ['package.json', 'dist/cli.cjs', 'README.md', 'CHANGELOG.md'];
+    if (nativeHash) required.push(macDiagnosticsMember);
     const allowed = new Set([...required, 'LICENSE', 'LICENSE.md', 'LICENSE.txt']);
     const members = tarball.files.map(file => file.path);
     for (const file of required) assert.ok(members.includes(file), `Missing package file: ${file}`);
     for (const file of members) assert.ok(allowed.has(file), `Unexpected package file: ${file}`);
+    if (nativeHash) {
+      assert.equal(members.filter(file => file === macDiagnosticsMember).length, 1,
+        'Native package member must appear exactly once');
+    }
 
     for (const label of ['consumer', 'consumer with spaces']) {
       const consumer = join(scratch, label);
@@ -124,6 +132,21 @@ try {
       assert.equal(manifest.version, expectedVersion);
       assert.ok(['dist/cli.cjs', './dist/cli.cjs'].includes(manifest.bin?.chvm), 'Unexpected chvm bin target');
       assert.ok(existsSync(join(installed, 'dist', 'cli.cjs')), 'Missing installed CLI');
+      if (nativeHash) {
+        assert.equal(manifest.private, true, 'Expected a private native rehearsal package');
+        assert.ok(Array.isArray(manifest.files));
+        assert.equal(manifest.files.filter(file => file === macDiagnosticsMember).length, 1,
+          'Package manifest did not authorize the native member');
+        const nativePath = join(installed, macDiagnosticsMember);
+        const st = lstatSync(nativePath);
+        assert.ok(st.isFile() && st.nlink === 1 && st.size >= 48 && st.size <= 128 * 1024,
+          'Unexpected installed native helper type or size');
+        if (process.platform !== 'win32') {
+          assert.equal(st.mode & 0o7777, 0o755, 'Unexpected installed native helper mode');
+        }
+        assert.equal(createHash('sha256').update(readFileSync(nativePath)).digest('hex'), nativeHash,
+          'Installed native helper disagrees with the expected SHA-256');
+      }
       const shim = process.platform === 'win32' ? 'chvm.cmd' : 'chvm';
       assert.ok(existsSync(join(consumer, 'node_modules', '.bin', shim)), 'Missing npm bin shim');
 

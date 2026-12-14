@@ -23,3 +23,26 @@ field in the downloaded artifact alone.
 - Keep Sentry source-map rebuild limited to the CLI bundle and matched to the
   same sealed bytes. In early dry runs, verify all archive readers still reject
   duplicates, unrecognized members, and an absent required helper.
+
+## Read-only prepack rehearsal
+
+The draft seam accepts the native helper only when explicitly called with an
+independent build-job source and SHA-256, and a private staging manifest that
+contains exactly the fixed helper member in addition to the ordinary file list.
+It reads bounded bytes and verifies the Mach-O envelope before the build, then
+places those same bytes at the fixed path **after** the build cleans dist.
+The regular no-helper build and package verifier still reject unexpected files.
+
+A separate read-only workflow builds an inert, ad-hoc-signed ARM64 executable
+from the exact test checkout. It proves the actual prepack/build/install entry
+point, versioned manifest, candidate integrity and signer check against the
+same immutable tarball. The rehearsal refuses missing artifacts, mismatched
+source or SHA-256, missing manifest admission and a substituted helper even if
+an attacker recomputes the tarball integrity. Ad-hoc signing here is a native
+execution check, not publisher identity. The executable cannot record history.
+
+No protected writer, attribution or distribution path accepts this package.
+The normal release artifact still contains no helper. A future reviewed product
+release must use the real helper from the candidate checkout and carry the
+same-run identity through the protected handoff and exact native runtime checks
+before considering any user-facing enablement.
