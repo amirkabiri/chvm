@@ -1,26 +1,37 @@
-# chvm: Chromium Version Manager
+# chvm
 
-Install exact browser builds side by side. Reproduce frontend bugs without replacing your everyday browser.
+**Launch the Chromium version your bug happens on.**
 
-[![Same CSS, different results: Chromium 108 needs the fallback; Chromium 138 renders both swatches.](https://raw.githubusercontent.com/amirkabiri/chvm/main/docs/assets/color-mix-comparison.svg)](https://github.com/amirkabiri/chvm/blob/main/docs/compatibility-color-mix.md)
+Testing a bug that only shows up in an older Chrome? Install and open that Chromium version without replacing your everyday browser.
 
-[Documentation and getting started](https://amirkabiri.github.io/chvm/)
+[![15-second demo: chvm opens Chromium 138 on Windows and renders a local CSS test.](https://raw.githubusercontent.com/amirkabiri/chvm/main/docs/assets/chvm-launch-chromium-138-15s.gif)](https://amirkabiri.github.io/chvm/assets/chvm-launch-chromium-138-15s.mp4)
 
-## Try it
+[Watch the 15-second video (MP4)](https://amirkabiri.github.io/chvm/assets/chvm-launch-chromium-138-15s.mp4) · Edited from a real Windows launch.
 
-**Apple Silicon macOS or Windows x64 · Node.js 20+**
+## Open Chromium 70
 
-On a Mac, `node -p process.arch` should print `arm64`.
+**Apple Silicon Mac · native arm64 Node.js 20+ · Rosetta · Python 3.11+**
 
 ```sh
-npx --yes chvm@1.16.1 update
-npx --yes chvm@1.16.1 install 1465706
-npx --yes chvm@1.16.1 which 1465706
+npm install -g chvm
+chvm eap
 ```
 
-**Ubuntu 22.04 x64?** [Compare Chrome 156 and 158 in Playwright or Cypress](https://amirkabiri.github.io/chvm/#ci-quick-start).
+Use Space to enable **Historical Chromium on Apple Silicon**, then Enter to save.
 
-[Supported builds](https://github.com/amirkabiri/chvm/blob/main/docs/verified-browser-coverage.md) · [Commands, browsers, and proxies](https://github.com/amirkabiri/chvm/blob/main/docs/cli-guide.md) · [Report a compatibility issue](https://github.com/amirkabiri/chvm/issues/new?template=browser-compatibility.yml)
+```sh
+chvm install 70
+```
+
+Disconnect from the internet before opening the historical build. Use trusted local test pages only.
+
+```sh
+chvm open 70
+```
+
+Use `chvm ls` to find other versions. This example uses an early-access Chromium snapshot, not branded Google Chrome. See [supported versions by OS](https://github.com/amirkabiri/chvm/blob/main/docs/verified-browser-coverage.md) before choosing a build.
+
+[Getting started and CI recipes](https://amirkabiri.github.io/chvm/) · [Try a CSS regression example](https://github.com/amirkabiri/chvm/blob/main/docs/compatibility-color-mix.md) · [Report a compatibility issue](https://github.com/amirkabiri/chvm/issues/new?template=browser-compatibility.yml)
 
 ## License
 
