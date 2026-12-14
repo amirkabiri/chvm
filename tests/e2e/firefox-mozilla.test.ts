@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFile, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import lockfile from 'proper-lockfile';
 import { runBuiltCli } from '../helpers/run-built-cli.js';
 import { cleanupTestDir, createTestDir } from '../helpers/test-utils.js';
 
@@ -143,6 +144,57 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
     writeFileSync(receiptPath, receiptBytes);
     return { executablePath: realpathSync(join(payload, 'firefox')), receiptPath, receiptBytes, metadataPath };
   }
+
+  (supported ? it : it.skip)('leaves Firefox and Chromium state untouched while the real provider lock is held', async () => {
+    const selected = createLocatorFixture(latest);
+    const sibling = createLocatorFixture(newer);
+    const directory = realpathSync(join(home, 'providers', provider, 'linux64'));
+    const profile = join(directory, 'launch-profiles', 'inert');
+    mkdirSync(profile, { recursive: true, mode: 0o700 });
+    const profileMarker = join(profile, 'marker');
+    const chromium = join(home, 'installed.json');
+    writeFileSync(profileMarker, 'keep profile');
+    writeFileSync(chromium, '{"legacyFixture":true}\n');
+    const paths = [
+      selected.receiptPath, selected.executablePath, sibling.receiptPath, sibling.executablePath,
+      profileMarker, chromium,
+    ];
+    const snapshot = () => ({
+      children: readdirSync(directory).sort(),
+      files: paths.map(path => {
+        const { dev, ino, mode, mtimeMs } = lstatSync(path);
+        return { dev, ino, mode, mtimeMs, bytes: readFileSync(path) };
+      }),
+    });
+    const before = snapshot();
+    const requestsPath = join(temp, 'unexpected-network.cjs');
+    writeFileSync(requestsPath, "globalThis.fetch = async () => { throw new Error('Unexpected fetch'); };\n");
+    const args = ['install', latest.version, '--provider', provider];
+    const env = { ...process.env, CHVM_HOME: home, NO_COLOR: '1', CHVM_ERROR_REPORTING: '0' };
+    const release = await lockfile.lock(directory);
+    try {
+      // Asynchronous so the lock owner can keep its real heartbeat while the
+      // unmodified CLI uses its normal, bounded retry policy.
+      const blocked = await new Promise<{ code: number | string; stderr: string; stdout: string }>(resolve => {
+        execFile(process.execPath, ['--require', requestsPath, cli, ...args], {
+          env, encoding: 'utf8', timeout: 35_000,
+        }, (error, stdout, stderr) => resolve({ code: error ? error.code ?? 'terminated' : 0, stdout, stderr }));
+      });
+      expect(blocked.code).toBe(1);
+      expect(blocked.stderr).toContain('Lock file is already being held');
+      expect(blocked.stdout).not.toContain('Installed Mozilla Firefox');
+      expect(snapshot()).toEqual(before);
+    } finally {
+      await release();
+    }
+    const available = spawnSync(process.execPath, ['--require', requestsPath, cli, ...args], {
+      env, encoding: 'utf8', timeout: 10_000,
+    });
+    if (available.error) throw available.error;
+    expect(available.status).toBe(0);
+    expect(available.stdout).toContain('Installed Mozilla Firefox ' + latest.version);
+    expect(snapshot()).toEqual(before);
+  }, 50_000);
 
   (supported ? it : it.skip)('locates a pinned Firefox install as a path or schema-versioned JSON', () => {
     const { executablePath, receiptPath, receiptBytes } = createLocatorFixture();
