@@ -37,20 +37,6 @@ struct Handle {
   ~Handle() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); }
 };
 
-static std::wstring user_sid(HANDLE token) {
-  DWORD bytes = 0;
-  GetTokenInformation(token, TokenUser, nullptr, 0, &bytes);
-  need(bytes > 0 && bytes <= 16384, "bounded token owner");
-  std::vector<BYTE> buffer(bytes);
-  win(GetTokenInformation(token, TokenUser, buffer.data(), bytes, &bytes), "token owner");
-  const auto sid = reinterpret_cast<const TOKEN_USER*>(buffer.data())->User.Sid;
-  LPWSTR string = nullptr;
-  win(ConvertSidToStringSidW(sid, &string), "token SID encoding");
-  const std::wstring result(string);
-  LocalFree(string);
-  return result;
-}
-
 static void require_standard(HANDLE token) {
   alignas(DWORD) BYTE administrators[SECURITY_MAX_SID_SIZE]{};
   DWORD bytes = static_cast<DWORD>(sizeof(administrators));
@@ -294,7 +280,7 @@ static void verify_registered_parent(const std::wstring& registered,
   Handle reference(CreateFileW(registered.c_str(), read_directory, hold_directory, nullptr, OPEN_EXISTING,
        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
   need(reference.value != INVALID_HANDLE_VALUE, "open exact registered-profile reference", GetLastError());
-  need(identical(identity(reference.value), identity(held[profile_depth]->value)),
+  need(chvm::m70_host::identical(identity(reference.value), identity(held[profile_depth]->value)),
        "registered profile reference matches its held ancestor");
 }
 
@@ -308,7 +294,7 @@ class HostLease final {
     Handle primary;
     win(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &primary.value),
         "read actual primary user token");
-    const auto type = token_info(primary.value, TokenType);
+    const auto type = chvm::m70_host::token_info(primary.value, TokenType);
     need(type.size() >= sizeof(TOKEN_TYPE) &&
          *reinterpret_cast<const TOKEN_TYPE*>(type.data()) == TokenPrimary,
          "storage admission uses the actual primary token");
@@ -316,7 +302,7 @@ class HostLease final {
     win(DuplicateToken(primary.value, SecurityImpersonation, &membership.value),
         "duplicate token only for membership query");
     require_standard(membership.value);
-    const auto groups = token_info(primary.value, TokenGroups);
+    const auto groups = chvm::m70_host::token_info(primary.value, TokenGroups);
     constexpr auto offset = offsetof(TOKEN_GROUPS, Groups);
     need(groups.size() >= offset, "bounded token groups header");
     const auto* list = reinterpret_cast<const TOKEN_GROUPS*>(groups.data());
@@ -328,12 +314,12 @@ class HostLease final {
       need(IsValidSid(sid) && !IsWellKnownSid(sid, WinBuiltinAdministratorsSid),
            "standard token has no Administrators group, including disabled groups");
     }
-    const auto elevation = token_info(primary.value, TokenElevation);
+    const auto elevation = chvm::m70_host::token_info(primary.value, TokenElevation);
     need(elevation.size() >= sizeof(TOKEN_ELEVATION) &&
          !reinterpret_cast<const TOKEN_ELEVATION*>(elevation.data())->TokenIsElevated,
          "storage admission refuses elevated tokens");
-    auto metadata = token_info(primary.value, TokenUser);
-    const auto expected = token_info(primary.value, TokenOwner);
+    auto metadata = chvm::m70_host::token_info(primary.value, TokenUser);
+    const auto expected = chvm::m70_host::token_info(primary.value, TokenOwner);
     need(metadata.size() >= sizeof(TOKEN_USER) && expected.size() >= sizeof(TOKEN_OWNER),
          "bounded SID-bearing primary identity");
     const auto actual_sid = reinterpret_cast<const TOKEN_USER*>(metadata.data())->User.Sid;
