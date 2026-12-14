@@ -5,6 +5,8 @@ import { findInstalledExecutable, snapshotProvider } from '../lib/installed-exec
 import { chromeForTestingProvider, findChromeForTesting } from '../lib/chrome-for-testing.js';
 import { firefoxMozillaProvider, findFirefoxMozilla } from '../lib/firefox-mozilla.js';
 import { getChvmHome, readInstalledRegistry } from '../lib/storage.js';
+import { isMacOSArm } from '../lib/platform-check.js';
+import { explicitAppleSiliconM80AlternateForHome, isAppleSiliconAlternateIdentity, assertExactAppleSiliconAlternateSelection } from '../lib/apple-silicon-host-catalog.js';
 
 interface WhichOptions {
   json?: boolean;
@@ -40,6 +42,10 @@ export function registerWhichCommand(program: Command): void {
           throw new Error('Could not read the installed Chromium registry.');
         });
         const result = await findInstalledExecutable(version, installed, home);
+        if (isMacOSArm() && isAppleSiliconAlternateIdentity(result.versionLabel, result.revision)) {
+          assertExactAppleSiliconAlternateSelection(version, result.versionLabel, result.revision,
+            await explicitAppleSiliconM80AlternateForHome(true, home, version));
+        }
         console.log(options.json ? JSON.stringify(result) : result.executablePath);
       } catch (error) {
         console.error('Error: ' + (error as Error).message);

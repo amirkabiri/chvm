@@ -1,5 +1,5 @@
 import packageJson from '../../package.json';
-import { listAppleSiliconTrialPins, findAppleSiliconTrialPin } from './apple-silicon-trial-pin.js';
+import { listAppleSiliconTrialPins, findAppleSiliconTrialPin, appleSiliconM80Alternate } from './apple-silicon-trial-pin.js';
 import type { CachedChromiumVersion } from './storage.js';
 import { readEapChoice } from './eap-preferences.js';
 
@@ -66,8 +66,43 @@ export function catalogRowsNewestFirst<T extends CachedChromiumVersion>(rows: re
   }).map(({ row }) => row);
 }
 
+export async function explicitAppleSiliconM80AlternateForHome(
+  native: boolean, home: string, query: string,
+): Promise<boolean> {
+  if (!native || query !== appleSiliconM80Alternate.version || process.env.CHVM_APPLE_SILICON_PREVIEW === '0') return false;
+  // An implicit beta EAP default does not opt a user into this alternate.
+  return (await savedAppleSiliconPreview(home)) === true;
+}
+
+/** Offer the alternate only for a literal, separately admitted full version. */
+export function withExactAppleSiliconAlternate(
+  catalog: HostPreviewEntry[], query: string, enabled: boolean,
+): HostPreviewEntry[] {
+  if (!enabled || query !== appleSiliconM80Alternate.version) return catalog;
+  return [{
+    version: appleSiliconM80Alternate.version,
+    chromium_main_branch_position: Number(appleSiliconM80Alternate.revision),
+    appleSiliconPreview: true,
+    channel: 'Preview',
+  }, ...catalog];
+}
+
+export function isAppleSiliconAlternateIdentity(version: string, revision: string): boolean {
+  return version === appleSiliconM80Alternate.version || revision === appleSiliconM80Alternate.revision;
+}
+
+export function assertExactAppleSiliconAlternateSelection(
+  query: string, version: string, revision: string, enabled: boolean,
+): void {
+  if (!isAppleSiliconAlternateIdentity(version, revision)) return;
+  if (!enabled || query !== appleSiliconM80Alternate.version ||
+      version !== appleSiliconM80Alternate.version || revision !== appleSiliconM80Alternate.revision) {
+    throw new Error('The alternate Chromium preview requires its exact version 80.0.3971.0 and explicit Early Access.');
+  }
+}
+
 /** Stored records only reference reviewed preview identities, never their path hints. */
 export function appleSiliconHostPin(version: string, revision: string) {
-  const pin = findAppleSiliconTrialPin(revision);
+  const pin = revision === appleSiliconM80Alternate.revision ? appleSiliconM80Alternate : findAppleSiliconTrialPin(revision);
   return pin?.version === version ? pin : undefined;
 }

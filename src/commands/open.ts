@@ -19,8 +19,9 @@ import { installChromium } from './install.js';
 import { firefoxMozillaProvider } from '../lib/firefox-mozilla.js';
 import { findSelectedSnapshotLaunch, snapshotProvider } from '../lib/installed-executable.js';
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
-import { appleSiliconPreviewForHome, withAppleSiliconPreview, appleSiliconHostPin } from '../lib/apple-silicon-host-catalog.js';
+import { appleSiliconPreviewForHome, withAppleSiliconPreview, appleSiliconHostPin, explicitAppleSiliconM80AlternateForHome, withExactAppleSiliconAlternate, isAppleSiliconAlternateIdentity, assertExactAppleSiliconAlternateSelection } from '../lib/apple-silicon-host-catalog.js';
 import { canRunIntelMacPreview } from '../lib/experimental-mac-launch.js';
+import { appleSiliconM80Alternate } from '../lib/apple-silicon-trial-pin.js';
 
 export interface OpenCommandOptions {
   disableCors?: boolean;
@@ -100,7 +101,8 @@ export async function openCommand(
 ): Promise<void> {
   try {
     const chvmHome = getChvmHome();
-    const hostPreview = await appleSiliconPreviewForHome(isMacOSArm(), chvmHome);
+    const nativeMac = isMacOSArm();
+    const hostPreview = await appleSiliconPreviewForHome(nativeMac, chvmHome);
     const provider = options.provider ?? snapshotProvider;
     if (provider === firefoxMozillaProvider) {
       const { openFirefoxMozilla } = await import('../lib/firefox-open.js');
@@ -113,15 +115,27 @@ export async function openCommand(
     const { decodeChromiumLocatorRegistry } = await import('../lib/chromium-locator-registry.js');
     const readSnapshots = () => readInstalledRegistry(chvmHome, decodeChromiumLocatorRegistry);
     const installed = await readSnapshots();
+    const alternateEnabled = await explicitAppleSiliconM80AlternateForHome(nativeMac, chvmHome, version);
     const versionToOpen = await prepareVersionToOpen(
       version,
       installed,
-      async () => withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview),
+      async () => withExactAppleSiliconAlternate(
+        withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview), version, alternateEnabled,
+      ),
       async (selector, installOptions) => {
         console.log(chalk.blue(`${selector} not installed. Installing...`));
+        if (alternateEnabled && selector === appleSiliconM80Alternate.revision) {
+          // The alternate is immutable but intentionally never installable by revision alone.
+          return installChromium(version, {});
+        }
         return installChromium(selector, installOptions ?? {});
       }
     );
+
+    if (nativeMac && isAppleSiliconAlternateIdentity(versionToOpen.version, versionToOpen.revision)) {
+      assertExactAppleSiliconAlternateSelection(version, versionToOpen.version, versionToOpen.revision,
+        await explicitAppleSiliconM80AlternateForHome(nativeMac, chvmHome, version));
+    }
 
     // A previously installed beta snapshot must keep preview protections even
     // when the overlay is disabled for listing and new installation.
@@ -162,6 +176,9 @@ export async function openCommand(
         console.warn('Known Apple Silicon issue: this Chromium build showed a blank window on a tested M1 (chvm issue #353).');
       } else if (label === '80.0.3987.0' && String(revision) === '722274') {
         console.warn('Known Apple Silicon issue: this Chromium build closed before showing its toolbar on a tested M1 (chvm issue #353).');
+      }
+      if (preview === appleSiliconM80Alternate) {
+        console.warn('Alternate Chromium preview: archive verified; Apple Silicon launch is not verified.');
       }
       args.push('about:blank');
     }

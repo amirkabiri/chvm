@@ -1,0 +1,31 @@
+{
+  "milestone": 80,
+  "pin": {
+    "name": "Mac/716094/chrome-mac.zip",
+    "generation": "1574070405848650",
+    "size": 122218247,
+    "crc32c": "+SLu3w=="
+  },
+  "inventory": {
+    "sha256": "9f8a184620a7bc81d5e7bf48db1b9a531fe09385a8e21656ff674cc130d72b72",
+    "entries": 294,
+    "expanded": 278534445,
+    "maxMember": 183509828,
+    "files": 147,
+    "version": "80.0.3971.0",
+    "architecture": "x86_64",
+    "framework": "chrome-mac/Chromium.app/Contents/Frameworks/Chromium Framework.framework/Versions/80.0.3971.0/Chromium Framework",
+    "links": {
+      "chrome-mac/Chromium.app/Contents/Frameworks/Chromium Framework.framework/Chromium Framework": "Versions/Current/Chromium Framework",
+      "chrome-mac/Chromium.app/Contents/Frameworks/Chromium Framework.framework/Helpers": "Versions/Current/Helpers",
+      "chrome-mac/Chromium.app/Contents/Frameworks/Chromium Framework.framework/Internet Plug-Ins": "Versions/Current/Internet Plug-Ins",
+      "chrome-mac/Chromium.app/Contents/Frameworks/Chromium Framework.framework/Libraries": "Versions/Current/Libraries",
+      "chrome-mac/Chromium.app/Contents/Frameworks/Chromium Framework.framework/Resources": "Versions/Current/Resources",
+      "chrome-mac/Chromium.app/Contents/Frameworks/Chromium Framework.framework/Versions/Current": "80.0.3971.0",
+      "chrome-mac/Chromium.app/Contents/Frameworks/Chromium Framework.framework/XPCServices": "Versions/Current/XPCServices"
+    },
+    "writableFiles": [],
+    "implicitDirectories": [],
+    "browserExecuted": false
+  }
+}

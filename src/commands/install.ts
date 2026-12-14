@@ -18,7 +18,7 @@ import {
 } from '../lib/storage.js';
 import { createLogger } from '../lib/logger.js';
 import { resolveVersion } from '../lib/chromium-selector.js';
-import { appleSiliconPreviewForHome, withAppleSiliconPreview, appleSiliconHostPin } from '../lib/apple-silicon-host-catalog.js';
+import { appleSiliconPreviewForHome, withAppleSiliconPreview, appleSiliconHostPin, explicitAppleSiliconM80AlternateForHome, withExactAppleSiliconAlternate, assertExactAppleSiliconAlternateSelection } from '../lib/apple-silicon-host-catalog.js';
 import { resolveManagedAppleSiliconPython, stageManagedAppleSiliconSnapshot } from '../lib/experimental-mac-staging.js';
 import {
   fetchRevisionArchive,
@@ -129,7 +129,10 @@ export async function installChromium(
   return withLock(
     chvmHome,
     async () => {
-      const available = withAppleSiliconPreview(await readAvailableVersions(chvmHome), await appleSiliconPreviewForHome(isMacOSArm(), chvmHome));
+      const nativeMac = isMacOSArm();
+      const alternateEnabled = await explicitAppleSiliconM80AlternateForHome(nativeMac, chvmHome, version);
+      const ordinary = withAppleSiliconPreview(await readAvailableVersions(chvmHome), await appleSiliconPreviewForHome(nativeMac, chvmHome));
+      const available = withExactAppleSiliconAlternate(ordinary, version, alternateEnabled);
 
       if (available.length === 0) {
         throw new Error(
@@ -152,6 +155,7 @@ export async function installChromium(
         throw new Error(`No Chromium snapshot revision is available for ${resolved.version}.`);
       }
       const revision = String(branchPosition);
+      if (nativeMac) assertExactAppleSiliconAlternateSelection(version, resolved.version, revision, alternateEnabled);
       const installKey = resolved.version || revision;
       if (typeof installKey !== 'string' || (!fullVersion.test(installKey) && installKey !== revision)) {
         throw new Error('The Chromium catalog does not name a valid snapshot installation.');

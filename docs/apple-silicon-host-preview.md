@@ -29,6 +29,12 @@ Preview launches use a new profile and open a blank page. Do not use historical 
 
 On one physical M1, Chromium 50 opened a blank window without a toolbar and Chromium 80 closed at startup before its toolbar appeared. Catalog and installation checks are not evidence of a usable launch. These versions are not marked as working.
 
+## Exact Chromium 80 alternate
+
+With Historical Chromium explicitly enabled in `chvm eap`, use `chvm install 80.0.3971.0` to install the reviewed Intel snapshot (revision `716094`). The archive and bundle inventory were checked, but this alternate has not been shown to fix the Apple Silicon launch failure. It does not replace `chvm install 80`, and the available catalog keeps its usual milestone entries.
+
+For a trusted offline test only, use `chvm open 80.0.3971.0`. Use the same full version for `chvm which` and `chvm uninstall`; the exact uninstall remains available with Early Access disabled.
+
 ## If a preview closes or stays blank
 
 `chvm open` asks macOS to launch Chromium. In chvm 1.20.1 and later, the historical preview reports whether macOS accepted the request or did not confirm it within 10 seconds. It can still open after a timeout. Neither response verifies that the browser drew a window or stayed open. chvm does not collect macOS crash reports or process samples.

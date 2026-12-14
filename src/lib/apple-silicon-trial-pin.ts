@@ -3,6 +3,7 @@ import {
   type SnapshotArchive,
 } from './snapshot-archive-metadata.js';
 import reviewed from './apple-silicon-trial-pins.json';
+import alternate from './apple-silicon-m80-alternate.json';
 
 type ReviewedRow = (typeof reviewed)[number];
 
@@ -37,7 +38,14 @@ export function findAppleSiliconTrialPin(
   const row = /^M[1-9][0-9]{1,2}(?![\s\S])/.test(selector)
     ? byMilestone.get(Number(selector.slice(1)))
     : byRevision.get(selector);
-  if (!row) return undefined;
+  return row ? decodeTrialPin(row) : undefined;
+}
+
+function decodeTrialPin(row: {
+  milestone: number;
+  pin: { name: string; generation: string; size: number; crc32c: string };
+  inventory: { version: string; architecture: string; sha256: string };
+}): AppleSiliconTrialPin {
   const [prefix, revision] = row.pin.name.split('/');
   const cpu = row.inventory.architecture;
   if (
@@ -66,6 +74,9 @@ export function findAppleSiliconTrialPin(
     stagingPayload: JSON.stringify(row),
   });
 }
+
+// Do not add the alternate to the milestone or research revision indexes.
+export const appleSiliconM80Alternate = decodeTrialPin(alternate);
 
 export function listAppleSiliconTrialPins(): readonly AppleSiliconTrialPin[] {
   return reviewed.map(row => {
