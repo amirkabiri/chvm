@@ -29,4 +29,6 @@ jobs:
           test "$(uname -m)" = x86_64
           node --test scripts/research/firefox-uninstall-plan/firefox-1539-removal-plan.test.mjs
       - name: Check the offline Firefox inventory reader with inert fixtures
-        run: python3 -I scripts/research/firefox-uninstall-plan/test_firefox_1539_inventory.py
+        run: |
+          test "$(id -u)" -ne 0
+          python3 -I scripts/research/firefox-uninstall-plan/test_firefox_1539_inventory.py
