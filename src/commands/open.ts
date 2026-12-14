@@ -16,6 +16,7 @@ import {
 } from '../lib/storage.js';
 import { prepareVersionToOpen } from '../lib/prepare-open.js';
 import { installChromium } from './install.js';
+import { linuxChromiumPreviewProvider, openLinuxChromiumPreview } from '../lib/linux-chromium-preview.js';
 import { firefoxMozillaProvider } from '../lib/firefox-mozilla.js';
 import { findSelectedSnapshotLaunch, snapshotProvider } from '../lib/installed-executable.js';
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
@@ -104,13 +105,17 @@ export async function openCommand(
     const nativeMac = isMacOSArm();
     const hostPreview = await appleSiliconPreviewForHome(nativeMac, chvmHome);
     const provider = options.provider ?? snapshotProvider;
+    if (provider === linuxChromiumPreviewProvider) {
+      await openLinuxChromiumPreview(version, chvmHome, options.disableCors);
+      return;
+    }
     if (provider === firefoxMozillaProvider) {
       const { openFirefoxMozilla } = await import('../lib/firefox-open.js');
       await openFirefoxMozilla(version, chvmHome, options.disableCors);
       return;
     }
     if (provider !== snapshotProvider) {
-      throw new Error('Unsupported launch provider. Use chromium-snapshot or firefox-mozilla.');
+      throw new Error('Unsupported launch provider. Use chromium-snapshot, firefox-mozilla, or chromium-linux-preview.');
     }
     const { decodeChromiumLocatorRegistry } = await import('../lib/chromium-locator-registry.js');
     const readSnapshots = () => readInstalledRegistry(chvmHome, decodeChromiumLocatorRegistry);
@@ -250,7 +255,7 @@ export function registerOpenCommand(program: Command): void {
   program
     .command('open <version>')
     .description('Open an exact managed browser version')
-    .option('--provider <name>', 'Browser provider (chromium-snapshot or firefox-mozilla)', snapshotProvider)
+    .option('--provider <name>', 'Browser provider (chromium-snapshot, firefox-mozilla, or chromium-linux-preview)', snapshotProvider)
     .option('--disable-cors', 'Disable CORS (useful for development)')
     .action(openCommand);
 }
