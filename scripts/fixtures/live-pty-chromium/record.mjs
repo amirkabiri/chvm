@@ -32,7 +32,7 @@ const css=member('package/css/xterm.css','ba8e6985669488981ccf40c0cefe3aba80722c
 const nonce=randomBytes(12).toString('hex');
 const viewer=Buffer.from('<!doctype html><meta charset="utf-8"><title>chvm terminal</title><link rel="stylesheet" href="xterm.css"><div id="term"></div><script src="xterm.js"></script><script src="viewer.js"></script>');
 const program=Buffer.from([
-  "const terminal = new Terminal({cols:82,rows:20,disableStdin:true,convertEol:false,fontFamily:'Consolas, monospace',fontSize:15});",
+  "const terminal = new Terminal({cols:82,rows:20,disableStdin:true,convertEol:true,fontFamily:'Consolas, monospace',fontSize:15});",
   "terminal.open(document.querySelector('#term'));",
   "window.terminalProbe=() => { const rows=document.querySelector('.xterm-rows'); let buffer=''; for(let i=0;i<terminal.buffer.active.length;i++)buffer+=terminal.buffer.active.getLine(i)?.translateToString(true)+'\\n'; const box=rows?.getBoundingClientRect(); return {buffer,painted:rows?.innerText||'',visible:!!box&&box.width>100&&box.height>100}; };",
   "(async()=>{const result=await fetch('stream',{cache:'no-store'});const reader=result.body.getReader();while(true){const next=await reader.read();if(next.done)break;await new Promise(resolve=>terminal.write(next.value,resolve));}window.streamEnded=true;})().catch(()=>{window.streamFailed=true});",
