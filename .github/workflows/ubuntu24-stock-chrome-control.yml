@@ -43,11 +43,20 @@ jobs:
           exact="${BASH_REMATCH[1]}"
           digest="$(sha256sum /opt/google/chrome/chrome | cut -d ' ' -f 1)"
           printf 'Stock package %s, executable SHA-256 %s\n' "$version" "$digest"
-          root="$(mktemp -d "${RUNNER_TEMP}/chvm-stock-control.XXXXXXXX")"
+          test -x /usr/bin/xvfb-run
           host_net="$(readlink /proc/self/ns/net)"
           node_bin="$(readlink -f "$(command -v node)")"
-          sudo --non-interactive unshare --net -- /bin/bash -ceu '
-            /usr/sbin/ip link set lo up
-            exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$2" \
-              "$3" "$4" "$2" "$5" "$6" "$7"
-          ' sh "$(id -un)" "$root" "$node_bin" "$GITHUB_WORKSPACE/scripts/research/linux-render-readiness/stock-control.mjs" "$host_net" "$exact" "$digest"
+          printf 'Paired lanes use kernel %s\n' "$(uname -r)"
+          for mode in headless gui; do
+            root="$(mktemp -d "${RUNNER_TEMP}/chvm-stock-control.XXXXXXXX")"
+            sudo --non-interactive unshare --net -- /bin/bash -ceu '
+              /usr/sbin/ip link set lo up
+              user="$1"; root="$2"; mode="$3"; shift 3
+              if [ "$mode" = gui ]; then
+                exec /usr/sbin/runuser -u "$user" -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$root" TMPDIR="$root" \
+                  /usr/bin/xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" "$@"
+              fi
+              exec /usr/sbin/runuser -u "$user" -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$root" "$@"
+            ' sh "$(id -un)" "$root" "$mode" "$node_bin" "$GITHUB_WORKSPACE/scripts/research/linux-render-readiness/stock-control.mjs" \
+              "$root" "$host_net" "$exact" "$digest" "$mode"
+          done
