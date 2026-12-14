@@ -119,7 +119,7 @@ export async function openCommand(
       async () => withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview),
       async (selector, installOptions) => {
         console.log(chalk.blue(`${selector} not installed. Installing...`));
-        return installChromium(selector, installOptions ?? {});
+        return installChromium(selector, installOptions ?? {}, chvmHome);
       }
     );
 
