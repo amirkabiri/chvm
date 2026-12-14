@@ -1,0 +1,25 @@
+name: Windows helper membership metadata fixture
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-lease-member-metadata-fixture.yml'
+      - 'scripts/research/windows-lease/package-membership.test.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  member-metadata:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - name: Compare inert member metadata without archives, binaries, or signing
+        run: node --test scripts/research/windows-lease/package-membership.test.mjs
