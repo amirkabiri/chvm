@@ -282,8 +282,9 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
       import { execFile } from 'node:child_process';
       import { promisify } from 'node:util';
       import { join } from 'node:path';
-      const [root, native] = process.argv.slice(1);
+      const [root, native, mode, ...witness] = process.argv.slice(1);
       const resource = join(root, 'providers', 'firefox-mozilla', 'linux64');
+      process.umask(0o077); // The cooperative lock directory is private to this fixture user.
       let release;
       try {
         // The installer retries this resource; the fixture checks its immediate contention result.
@@ -296,7 +297,7 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
         try {
           if (!(await lockfile.check(resource))) throw new Error('Provider lock missing before staged read');
           const { stdout, stderr } = await promisify(execFile)('/usr/bin/python3', [
-            '-I', native, root, '--locked-inventory',
+            '-I', native, root, mode, ...witness,
           ], { encoding: 'utf8', timeout: 5_000 });
           if (stderr || !(await lockfile.check(resource))) throw new Error('Locked staged read did not finish cleanly');
           console.log(JSON.stringify({ status: 'verified', readerDispatched: true, report: stdout.trim() }));
@@ -304,12 +305,13 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
           await release();
         }
       }`;
-    const reader = async () => {
-      const { stdout } = await run(process.execPath, ['--input-type=module', '--eval', childSource, '--', root, native], {
-        cwd: fileURLToPath(new URL('../../', import.meta.url)), env, encoding: 'utf8', timeout: 10_000,
-      });
+    const lockedProcess = async (fixture: string, action: string, witness: string[] = []) => {
+      const { stdout } = await run(process.execPath, [
+        '--input-type=module', '--eval', childSource, '--', fixture, native, action, ...witness,
+      ], { cwd: fileURLToPath(new URL('../../', import.meta.url)), env, encoding: 'utf8', timeout: 10_000 });
       return JSON.parse(stdout);
     };
+    const reader = () => lockedProcess(root, '--locked-inventory');
     const lockPath = directory + '.lock';
     const release = await lockfile.lock(directory);
     try {
@@ -326,7 +328,35 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
     });
     console.log('Locked read compared the reviewed receipt in both held wrappers.');
     expect(existsSync(lockPath)).toBe(false);
-  }, 30_000);
+
+    // This distinct writer exits normally with the exact empty staged member
+    // still present. Neither worker receives a filesystem target name.
+    const exact = await run('/usr/bin/python3', ['-I', native, '--seed-exact-boundary'], {
+      timeout: 5_000, env, encoding: 'utf8',
+    });
+    expect(exact.stderr).toBe('');
+    const witness = JSON.parse(exact.stdout);
+    expect(witness.root.startsWith(join(temp, 'chvm-firefox-exact-'))).toBe(true);
+    expect(witness.nonce).toMatch(/^[0-9a-f]{32}$/);
+    const exactDirectory = realpathSync(join(witness.root, 'providers', provider, 'linux64'));
+    const remove = () => lockedProcess(witness.root, '--locked-exact-remove', [witness.nonce]);
+    const exactRelease = await lockfile.lock(exactDirectory);
+    try {
+      await expect(remove()).resolves.toEqual({ status: 'ELOCKED', readerDispatched: false });
+    } finally {
+      await exactRelease();
+    }
+    await expect(remove()).resolves.toEqual({
+      status: 'verified', readerDispatched: true,
+      report: 'Exact staged zero-byte member unlinked after seven refusals; fresh pin and receipts preserved.',
+    });
+    await expect(lockedProcess(witness.root, '--locked-exact-reopen', [witness.nonce])).resolves.toEqual({
+      status: 'verified', readerDispatched: true,
+      report: 'Fresh locked reopen verified only the staged zero-byte member is gone.',
+    });
+    expect(existsSync(exactDirectory + '.lock')).toBe(false);
+    console.log('Locked exact fixture unlinked one staged zero-byte file; fresh-process reopen preserved the replacement.');
+  }, 45_000);
 
   (supported ? it : it.skip)('locates a pinned Firefox install as a path or schema-versioned JSON', () => {
     const { executablePath, receiptPath, receiptBytes } = createLocatorFixture();
