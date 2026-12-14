@@ -533,6 +533,7 @@ int wmain(int argc, wchar_t** argv) {
                   << "/" << (code & 0xffff) << "\n";
       }
       need(code == 0, "standard-user profile proof failed", code);
+      std::cout << "M70_STAGED_WRITER_PROOF: same-handle digest, unknown-member refusal, and sticky short-input refusal passed.\n";
       std::cout << "Held Windows inert write, relative commit, exact lookup, duplicate refusal and cleanup passed inside the unchanged sibling leases.\n";
       std::cout << "Fresh verified standard-user process found only the complete inert commit after its writer exited; control and record bytes survived, bounded cleanup passed.\n";
     } catch (...) {
