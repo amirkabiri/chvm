@@ -1,0 +1,124 @@
+"""Disposable stock Linux fixture. No browser, cleanup, or user paths."""
+import ctypes
+import errno
+import json
+import os
+import platform
+import stat
+import subprocess
+import sys
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+
+DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+VERSION = "153.9.0esr"
+RECEIPT = b"inert-identical-firefox-receipt"
+MOVE = ctypes.CDLL(None, use_errno=True).renameat2
+MOVE.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+MOVE.restype = ctypes.c_int
+
+
+def check(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+@contextmanager
+def held(name, flags, parent=None):
+    fd = os.open(name, flags, dir_fd=parent)
+    try:
+        info = os.fstat(fd)
+        expected = stat.S_ISDIR(info.st_mode) if flags == DIR else stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+        check(expected and info.st_uid == os.geteuid(), "Unexpected fixture type or owner")
+        check(stat.S_IMODE(info.st_mode) == (0o700 if flags == DIR else 0o400), "Unexpected fixture mode")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def identity(fd):
+    info = os.fstat(fd)
+    with open("/proc/self/fdinfo/" + str(fd), "rb") as source:
+        lines = [row for row in source.read(4097).splitlines() if row.startswith(b"mnt_id:")]
+    check(len(lines) == 1, "Missing descriptor mount ID")
+    return [info.st_dev, info.st_ino, int(lines[0].split()[1])]
+
+
+def read_at(parent, name):
+    with held(name, FILE, parent) as fd:
+        value = os.pread(fd, 513, 0)
+        check(len(value) <= 512, "Fixture value too large")
+        return value
+
+
+def seed_at(parent, name, value):
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                 0o400, dir_fd=parent)
+    try:
+        check(os.write(fd, value) == len(value), "Short fixture seed")
+    finally:
+        os.close(fd)
+
+
+def candidate(parent, name):
+    os.mkdir(name, 0o700, dir_fd=parent)
+    with held(name, DIR, parent) as fd:
+        seed_at(fd, "verified-artifact.json", RECEIPT)
+
+
+def move_noreplace(parent, destination, name):
+    return 0 if MOVE(parent, VERSION.encode(), destination, name.encode(), 1) == 0 else ctypes.get_errno()
+
+
+def verify(root):
+    with held(root, DIR) as base, held("provider", DIR, base) as parent, held("stage", DIR, base) as stage:
+        record = json.loads(read_at(stage, "intent.json"))
+        with held(VERSION, DIR, parent) as live, held("detached", DIR, stage) as detached:
+            check(identity(detached) == record and identity(live) != record, "Wrong post-move identity")
+            check(read_at(live, "verified-artifact.json") == read_at(detached, "verified-artifact.json") == RECEIPT,
+                  "Receipts must be byte-identical across old and fresh install")
+        check(read_at(parent, "profile") == b"keep profile" and read_at(parent, "sibling") == b"keep sibling"
+              and read_at(base, "installed.json") == b"keep Chromium", "Protected fixture bytes changed")
+
+
+def main():
+    check(os.getuid() == os.geteuid() > 0 and platform.machine() == "x86_64"
+          and platform.freedesktop_os_release().get("VERSION_ID") == "24.04", "Require unprivileged Ubuntu 24.04 x64")
+    os.umask(0o077)
+    if len(sys.argv) == 2:
+        root = Path(sys.argv[1])
+        check(root.parent == Path(os.environ["RUNNER_TEMP"]) and root.name.startswith("chvm-firefox-inert-"),
+              "Refuse input outside the disposable fixture")
+        verify(root)
+        return
+    check(len(sys.argv) == 1, "Unexpected fixture arguments")
+    root = tempfile.mkdtemp(prefix="chvm-firefox-inert-", dir=os.environ["RUNNER_TEMP"])
+    with held(root, DIR) as base:
+        for name in ("provider", "stage"):
+            os.mkdir(name, 0o700, dir_fd=base)
+        seed_at(base, "installed.json", b"keep Chromium")
+        with held("provider", DIR, base) as parent, held("stage", DIR, base) as stage:
+            seed_at(parent, "profile", b"keep profile")
+            seed_at(parent, "sibling", b"keep sibling")
+            candidate(parent, VERSION)
+            os.mkdir("occupied", 0o700, dir_fd=stage)
+            with held(VERSION, DIR, parent) as live, held("occupied", DIR, stage) as occupied:
+                old, preexisting = identity(live), identity(occupied)
+                check(len({identity(fd)[2] for fd in (base, parent, stage, live, occupied)}) == 1, "Cross-mount fixture")
+                check(move_noreplace(parent, stage, "occupied") == errno.EEXIST, "Occupied destination was not refused")
+                with held("occupied", DIR, stage) as still_occupied, held(VERSION, DIR, parent) as still_live:
+                    check(identity(still_occupied) == preexisting and identity(still_live) == old, "Collision changed identity")
+                seed_at(stage, "intent.json", json.dumps(old).encode())
+                check(move_noreplace(parent, stage, "detached") == 0, "Cannot stage inert wrapper")
+                check(VERSION not in os.listdir(parent), "Original wrapper name remains active")
+                with held("detached", DIR, stage) as moved:
+                    check(identity(moved) == old, "Staged wrapper changed identity")
+                candidate(parent, VERSION)
+    subprocess.run([sys.executable, __file__, str(root)], check=True, timeout=5)
+    print("Native inert no-replace move passed: collision refused, old identity moved, separate reader preserved new pin and sentinels.")
+
+
+if __name__ == "__main__":
+    main()
