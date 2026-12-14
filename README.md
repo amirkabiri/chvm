@@ -2,28 +2,32 @@
 
 **Launch the Chromium version your bug happens on.**
 
-Testing a bug that only shows up in an older Chrome? Install and open the exact Chromium build without replacing your everyday browser.
+Testing a bug that only shows up in an older Chrome? Install and open that Chromium version without replacing your everyday browser.
 
-## Open Chromium 138
+## Open Chromium 70
 
-**Apple Silicon macOS or Windows x64 · Node.js 20+**  
-On Apple Silicon, use native arm64 Node.
+**Apple Silicon Mac · native arm64 Node.js 20+ · Rosetta · Python 3.11+**
 
 ```sh
 npm install -g chvm
-chvm update
-chvm install 1465706
+chvm eap
 ```
 
-Disconnect from the internet before launching the historical build, and use trusted local test pages only.
+Use Space to enable **Historical Chromium on Apple Silicon**, then Enter to save.
 
 ```sh
-chvm open 1465706
+chvm install 70
 ```
 
-Revision `1465706` opens Chromium `138.0.7204.0`. Use `chvm ls` to find another build.
+Disconnect from the internet before opening the historical build. Use trusted local test pages only.
 
-[Supported builds and limitations](https://github.com/amirkabiri/chvm/blob/main/docs/verified-browser-coverage.md) · [Getting started and Linux CI recipes](https://amirkabiri.github.io/chvm/) · [See a real CSS regression example](https://github.com/amirkabiri/chvm/blob/main/docs/compatibility-color-mix.md) · [Report a compatibility issue](https://github.com/amirkabiri/chvm/issues/new?template=browser-compatibility.yml)
+```sh
+chvm open 70
+```
+
+Use `chvm ls` to find other versions. This example uses an early-access Chromium snapshot, not branded Google Chrome. See [supported versions by OS](https://github.com/amirkabiri/chvm/blob/main/docs/verified-browser-coverage.md) before choosing a build.
+
+[Getting started and CI recipes](https://amirkabiri.github.io/chvm/) · [Try a CSS regression example](https://github.com/amirkabiri/chvm/blob/main/docs/compatibility-color-mix.md) · [Report a compatibility issue](https://github.com/amirkabiri/chvm/issues/new?template=browser-compatibility.yml)
 
 ## License
 
