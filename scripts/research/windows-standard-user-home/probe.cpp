@@ -1,6 +1,9 @@
 // Disposable proof; only newly minted account and fixed synthetic leaves.
 #include "probe-common.hpp"
 #include <algorithm>
+#include <bcrypt.h>
+#include <utility>
+#include "m70-staging-inventory.hpp"
 #include <cstddef>
 #include <cstring>
 #include <shlobj.h>
@@ -340,6 +343,7 @@ static std::wstring upper_ascii(std::wstring text) {
 
 #include "inert-held-transaction.hpp"
 #include "inert-transaction-restart.hpp"
+#include "m70-held-write.hpp"
 
 static void check_siblings() {
   Handle token;
@@ -401,6 +405,10 @@ static void check_siblings() {
       need(identical(identity(verified.value), preview_id),
            "preview identity stays unchanged while the lease is held");
       inert_tx::run(home, ordinary_name.c_str(), preview_name.c_str(), ordinary_id, preview_id, user);
+      {
+        Handle writable(inert_tx::opened(home, preview_name, nt_open, inert_tx::directory_data, true));
+        m70_held_write::check_inert(writable.value, preview_id, user);
+      }
       inert_restart::run(nonce, owner, user, ordinary.value, preview.value, ordinary_id, preview_id);
     }
     win(RemoveDirectoryW(ordinary_path.c_str()), "remove ordinary synthetic child");
