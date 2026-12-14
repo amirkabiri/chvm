@@ -29,6 +29,66 @@ describe('chvm open (bundled CLI, offline)', () => {
     expect(existsSync(join(home, 'installed.json'))).toBe(false);
   });
 
+
+  it('does not let an alternate M80 receipt or catalog row affect ordinary selectors', () => {
+    const alt = '80.0.3971.0';
+    const primary = '80.0.3987.0';
+    const alternatePath = join(home, 'installs', alt + '.app');
+    const primaryPath = join(home, 'installs', primary + '.app');
+    const receipt = join(home, 'installed.json');
+    const preload = join(home, 'offline-m80-alternate.cjs');
+    writeFileSync(preload, [
+      "Object.defineProperty(process, 'platform', { value: 'darwin' });",
+      "Object.defineProperty(process, 'arch', { value: 'arm64' });",
+      "require('node:child_process').execFile = require('node:child_process').spawn = () => { throw new Error('unexpected process launch'); };",
+      "global.fetch = async () => { throw new Error('unexpected network'); };",
+    ].join('\n'));
+    const cli = fileURLToPath(new URL('../../dist/cli.cjs', import.meta.url));
+    const call = (command: string, selector: string) => spawnSync(process.execPath, ['--require', preload, cli, command, selector], {
+      encoding: 'utf8', timeout: 10_000,
+      env: { ...process.env, CI: 'true', CHVM_HOME: home, CHVM_TELEMETRY: 'off', CHVM_APPLE_SILICON_PREVIEW: '0' },
+    });
+    const original = JSON.stringify({ [alt]: { path: alternatePath, revision: '716094' } });
+    writeFileSync(receipt, original);
+    const catalog = join(home, 'available.json');
+    writeFileSync(catalog, JSON.stringify([
+      { version: alt, chromium_main_branch_position: 716094 },
+      { version: primary, chromium_main_branch_position: null },
+    ]));
+    for (const query of ['80', 'latest', 'oldest']) {
+      const ordinary = call('open', query);
+      expect(ordinary.status).toBe(1);
+      expect(ordinary.stderr).toContain('No Chromium snapshot revision is available for ' + primary);
+      expect(ordinary.stdout).not.toMatch(/Installing|Opening Chromium/);
+    }
+    for (const command of ['open', 'which']) {
+      for (const query of [alt, '716094']) {
+        const refused = call(command, query);
+        expect(refused.status).toBe(1);
+        expect(refused.stderr).toContain('requires its exact version 80.0.3971.0 and explicit Early Access');
+        expect(refused.stdout).not.toMatch(/Installing|Opening Chromium/);
+      }
+    }
+    expect(readFileSync(receipt, 'utf8')).toBe(original);
+
+    // No executable exists. Only the genuine ordinary receipt gets as far
+    // as executable lookup; the alternate is still present and unchanged.
+    mkdirSync(primaryPath, { recursive: true });
+    writeFileSync(receipt, JSON.stringify({
+      [alt]: { path: alternatePath, revision: '716094' },
+      [primary]: { path: primaryPath, revision: '722274' },
+    }));
+    writeFileSync(catalog, JSON.stringify([
+      { version: alt, chromium_main_branch_position: 716094 },
+      { version: primary, chromium_main_branch_position: 722274 },
+    ]));
+    const ordinary = call('open', '80');
+    expect(ordinary.status).toBe(1);
+    expect(ordinary.stderr).toContain('The installed Chromium executable is missing.');
+    expect(ordinary.stdout).not.toMatch(/Installing|Opening Chromium/);
+    expect(existsSync(join(home, 'profiles'))).toBe(false);
+  });
+
   const version = '92.0.4515.159';
   const oldRevision = 885287;
   const newRevision = 885288;

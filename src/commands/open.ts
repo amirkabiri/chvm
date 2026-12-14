@@ -19,7 +19,7 @@ import { installChromium } from './install.js';
 import { firefoxMozillaProvider } from '../lib/firefox-mozilla.js';
 import { findSelectedSnapshotLaunch, snapshotProvider } from '../lib/installed-executable.js';
 import { isMacOSArm, isWindows } from '../lib/platform-check.js';
-import { appleSiliconPreviewForHome, withAppleSiliconPreview, appleSiliconHostPin, explicitAppleSiliconM80AlternateForHome, withExactAppleSiliconAlternate, isAppleSiliconAlternateIdentity, assertExactAppleSiliconAlternateSelection } from '../lib/apple-silicon-host-catalog.js';
+import { appleSiliconPreviewForHome, withAppleSiliconPreview, appleSiliconHostPin, explicitAppleSiliconM80AlternateForHome, withExactAppleSiliconAlternate, isAppleSiliconAlternateIdentity, assertExactAppleSiliconAlternateSelection, withoutAppleSiliconAlternateReceipts } from '../lib/apple-silicon-host-catalog.js';
 import { canRunIntelMacPreview } from '../lib/experimental-mac-launch.js';
 import { appleSiliconM80Alternate } from '../lib/apple-silicon-trial-pin.js';
 
@@ -116,17 +116,21 @@ export async function openCommand(
     const readSnapshots = () => readInstalledRegistry(chvmHome, decodeChromiumLocatorRegistry);
     const installed = await readSnapshots();
     const alternateEnabled = await explicitAppleSiliconM80AlternateForHome(nativeMac, chvmHome, version);
+    if (nativeMac && isAppleSiliconAlternateIdentity(version, version)) {
+      assertExactAppleSiliconAlternateSelection(version, appleSiliconM80Alternate.version,
+        appleSiliconM80Alternate.revision, alternateEnabled);
+    }
     const versionToOpen = await prepareVersionToOpen(
       version,
-      installed,
+      withoutAppleSiliconAlternateReceipts(installed, nativeMac, version),
       async () => withExactAppleSiliconAlternate(
-        withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview), version, alternateEnabled,
+        withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview), nativeMac, version, alternateEnabled,
       ),
       async (selector, installOptions) => {
         console.log(chalk.blue(`${selector} not installed. Installing...`));
         if (alternateEnabled && selector === appleSiliconM80Alternate.revision) {
           // The alternate is immutable but intentionally never installable by revision alone.
-          return installChromium(version, {});
+          return installChromium(version, { ...installOptions, exactRevision: false });
         }
         return installChromium(selector, installOptions ?? {});
       }

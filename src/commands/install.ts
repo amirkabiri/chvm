@@ -132,7 +132,7 @@ export async function installChromium(
       const nativeMac = isMacOSArm();
       const alternateEnabled = await explicitAppleSiliconM80AlternateForHome(nativeMac, chvmHome, version);
       const ordinary = withAppleSiliconPreview(await readAvailableVersions(chvmHome), await appleSiliconPreviewForHome(nativeMac, chvmHome));
-      const available = withExactAppleSiliconAlternate(ordinary, version, alternateEnabled);
+      const available = withExactAppleSiliconAlternate(ordinary, nativeMac, version, alternateEnabled);
 
       if (available.length === 0) {
         throw new Error(

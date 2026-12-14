@@ -38,6 +38,7 @@ export async function uninstallCommand(
     await validateUninstallStateFile(join(home, 'chvm.lock'));
     await withLock(home, async () => {
       const plan = await planSnapshotUninstall(configuredHome, home, version);
+      if (isMacOSArm()) assertExactAppleSiliconAlternateSelection(version, plan.label, plan.revision, true);
       if (preview.label !== plan.label || preview.revision !== plan.revision ||
           preview.installName !== plan.installName) {
         throw new Error('Chromium installation selection changed. Retry with an exact selector.');

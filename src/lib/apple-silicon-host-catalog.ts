@@ -76,15 +76,33 @@ export async function explicitAppleSiliconM80AlternateForHome(
 
 /** Offer the alternate only for a literal, separately admitted full version. */
 export function withExactAppleSiliconAlternate(
-  catalog: HostPreviewEntry[], query: string, enabled: boolean,
+  catalog: HostPreviewEntry[], native: boolean, query: string, enabled: boolean,
 ): HostPreviewEntry[] {
-  if (!enabled || query !== appleSiliconM80Alternate.version) return catalog;
+  if (!native) return catalog;
+  const normal = catalog.some(row => isAppleSiliconAlternateIdentity(row.version, String(row.chromium_main_branch_position)))
+    ? catalog.filter(row => !isAppleSiliconAlternateIdentity(row.version, String(row.chromium_main_branch_position)))
+    : catalog;
+  if (!enabled || query !== appleSiliconM80Alternate.version) return normal;
   return [{
     version: appleSiliconM80Alternate.version,
     chromium_main_branch_position: Number(appleSiliconM80Alternate.revision),
     appleSiliconPreview: true,
     channel: 'Preview',
-  }, ...catalog];
+  }, ...normal];
+}
+
+export function withoutAppleSiliconAlternateReceipts(
+  installed: unknown, native: boolean, query: string,
+): unknown {
+  if (!native || query === appleSiliconM80Alternate.version ||
+      typeof installed !== 'object' || installed === null || Array.isArray(installed)) return installed;
+  const entries = Object.entries(installed);
+  const normal = entries.filter(([label, receipt]) => {
+    const revision = typeof receipt === 'object' && receipt !== null && Object.hasOwn(receipt, 'revision')
+      ? (receipt as { revision?: unknown }).revision : undefined;
+    return !isAppleSiliconAlternateIdentity(label, typeof revision === 'string' ? revision : '');
+  });
+  return normal.length === entries.length ? installed : Object.fromEntries(normal);
 }
 
 export function isAppleSiliconAlternateIdentity(version: string, revision: string): boolean {
