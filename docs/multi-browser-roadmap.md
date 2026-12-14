@@ -39,6 +39,22 @@ The [Linux x64 preview](firefox-linux-x64-preview.md) in chvm 1.12.0 can install
 - **Recovery.** Preflight without creating state. Before removing anything, move the validated version atomically into a private staging directory within the same provider. If removal fails after the move, report cleanup pending, not disk reclaimed. Recovery must keep the staged identity outside the partly removed tree; never sweep abandoned staging directories. The lock only coordinates chvm; require the tester to close anything using the install.
 - **Acceptance.** Use inert trees for missing and bad receipts, links, unsafe permissions, install/uninstall contention, interrupted cleanup and untouched sibling installs, legacy state and profiles. On a disposable Linux x64 runner, install two pins into one home, remove one, verify the sibling's receipt and executable stay unchanged, then reinstall the removed pin. Do not advertise cleanup or broader Firefox support until those checks pass.
 
+#### Recovery test sequence
+
+The [held-receipt fixture](https://github.com/amirkabiri/chvm/pull/486) and the [bundled install contention test](https://github.com/amirkabiri/chvm/pull/488) verify separate prerequisites. Neither qualifies a move, a deletion, a hostile same-user process, or an existing home with permissions outside the fixture.
+
+Model the following states under the same Firefox provider lock before wiring the CLI. Use an inert target, sibling, profile and Chromium state; test a fresh process reopening the scratch home after each interruption.
+
+| Observation after restart | Required behavior |
+| --- | --- |
+| Target is still active; private staging has no validated detached tree | Do not remove the active target or infer that a move completed. |
+| Old target is detached; a separate transaction record matches the staged object | Limit any explicit recovery to that one staged object. Never resolve the live version again as the removal target. |
+| A new install of the same version exists alongside the recorded detached object | Preserve the new install, including when its receipt has the same content. Only the recorded detached identity is eligible. |
+| Record is missing, incomplete, or mismatched; entry is redirected or crosses a mount | Refuse recovery without deleting either object. |
+| Cleanup stops after some staged members are gone | Keep the transaction record outside the subtree. Resume only after confirming the same staged identity and validating remaining entries, not by assuming that any partial contents are genuine. |
+
+The first native test should exercise only the reversible transition on a disposable same-filesystem fixture: validate both parent directories by descriptor, publish an operation record in private staging, then move the inert wrapper without replacing a destination. Check target and destination identities, protected siblings, and restart behavior. Do not claim power-loss durability from process-restart tests. Actual file removal, production data, and CLI integration are separate gates.
+
 ## Microsoft Edge: installed-browser discovery before historical installs
 
 1. **Read-only host provider (`edge-system`).** Discover Windows installed paths and known channel registrations without writing registry keys. On macOS use known app bundle identities and CFBundle version/architecture; on Linux use known executable/package registrations. Validate the vendor identity and returned exact version. `open` uses an explicit temporary user data directory only where version/platform testing demonstrates separation from normal browser data. Log the detected channel, version and OS; fail if an exact request differs from the installed browser. Vendor / organizational policies remain in force. Do not install/update/uninstall, change update policy, uninstall existing Edge, or use the user's ordinary profile. Stable, Beta, Dev and Canary are separate channels where actually offered; Extended Stable is a vendor update option, not a new package namespace. See [Microsoft's channels](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-channels).
