@@ -13,6 +13,10 @@ const provider = 'firefox-mozilla';
 const version = '140.0esr';
 const archive = 'https://archive.mozilla.org/pub/firefox/releases/140.0esr/linux-x86_64/en-US/firefox-140.0esr.tar.xz';
 const supported = process.platform === 'linux' && process.arch === 'x64' && process.getuid?.() !== 0;
+const osRelease = supported && existsSync('/etc/os-release') ? readFileSync('/etc/os-release', 'utf8') : '';
+// This extra qualification must not make Python a dependency of normal CLI tests.
+const supportsNativeStaging = /^ID="?ubuntu"?$/m.test(osRelease)
+  && /^VERSION_ID="?24\.04"?$/m.test(osRelease) && existsSync('/usr/bin/python3');
 
 describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
   let temp: string;
@@ -264,6 +268,64 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
     expect(available.stdout).toContain('Installed Mozilla Firefox ' + latest.version);
     expect(snapshot()).toEqual(before);
   }, 50_000);
+
+  (supportsNativeStaging ? it : it.skip)('validates staged inventory in a fresh reader behind the Firefox provider lock', async () => {
+    const native = fileURLToPath(new URL('../../scripts/research/firefox-held-receipt/staging-reopen-native.py', import.meta.url));
+    const run = promisify(execFile);
+    const env = { ...process.env, RUNNER_TEMP: temp };
+    const seeded = await run('/usr/bin/python3', ['-I', native, '--seed-only'], { timeout: 5_000, env, encoding: 'utf8' });
+    expect(seeded.stderr).toBe('');
+    const root = seeded.stdout.trim();
+    expect(root.startsWith(join(temp, 'chvm-firefox-inert-'))).toBe(true);
+    const directory = realpathSync(join(root, 'providers', provider, 'linux64'));
+    const childSource = String.raw`import lockfile from 'proper-lockfile';
+      import { execFile } from 'node:child_process';
+      import { promisify } from 'node:util';
+      import { join } from 'node:path';
+      const [root, native] = process.argv.slice(1);
+      const resource = join(root, 'providers', 'firefox-mozilla', 'linux64');
+      let release;
+      try {
+        // The installer retries this resource; the fixture checks its immediate contention result.
+        release = await lockfile.lock(resource, { retries: 0 });
+      } catch (error) {
+        if (error.code !== 'ELOCKED') throw error;
+        console.log(JSON.stringify({ status: error.code, readerDispatched: false }));
+      }
+      if (release) {
+        try {
+          if (!(await lockfile.check(resource))) throw new Error('Provider lock missing before staged read');
+          const { stdout, stderr } = await promisify(execFile)('/usr/bin/python3', [
+            '-I', native, root, '--locked-inventory',
+          ], { encoding: 'utf8', timeout: 5_000 });
+          if (stderr || !(await lockfile.check(resource))) throw new Error('Locked staged read did not finish cleanly');
+          console.log(JSON.stringify({ status: 'verified', readerDispatched: true, report: stdout.trim() }));
+        } finally {
+          await release();
+        }
+      }`;
+    const reader = async () => {
+      const { stdout } = await run(process.execPath, ['--input-type=module', '--eval', childSource, '--', root, native], {
+        cwd: fileURLToPath(new URL('../../', import.meta.url)), env, encoding: 'utf8', timeout: 10_000,
+      });
+      return JSON.parse(stdout);
+    };
+    const lockPath = directory + '.lock';
+    const release = await lockfile.lock(directory);
+    try {
+      const before = lstatSync(lockPath);
+      await expect(reader()).resolves.toEqual({ status: 'ELOCKED', readerDispatched: false });
+      expect(lstatSync(lockPath).ino).toBe(before.ino);
+    } finally {
+      await release();
+    }
+    await expect(reader()).resolves.toEqual({
+      status: 'verified',
+      readerDispatched: true,
+      report: 'Locked inventory reader refused extra, missing and same-size hash drift; fresh pin preserved.',
+    });
+    expect(existsSync(lockPath)).toBe(false);
+  }, 30_000);
 
   (supported ? it : it.skip)('locates a pinned Firefox install as a path or schema-versioned JSON', () => {
     const { executablePath, receiptPath, receiptBytes } = createLocatorFixture();

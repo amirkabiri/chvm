@@ -1,6 +1,7 @@
 """Disposable stock Linux fixture. No browser, cleanup, or user paths."""
 import ctypes
 import errno
+import hashlib
 import json
 import os
 import platform
@@ -17,6 +18,13 @@ VERSION = "153.9.0esr"
 RECEIPT = b"inert-identical-firefox-receipt"
 MEMBER = "inert-content.bin"
 MEMBER_BYTES = b"inert-browser-content-not-an-executable"
+RECEIPT_NAME = "verified-artifact.json"
+PROVIDER_PARTS = ("providers", "firefox-mozilla", "linux64")
+CONTROLS = (
+    ("inventory-extra", MEMBER_BYTES, True, "Unexpected inert inventory member"),
+    ("inventory-missing", None, False, "Missing inert inventory member"),
+    ("inventory-drift", b"X" + MEMBER_BYTES[1:], False, "Wrong inert inventory hash"),
+)
 MOVE = ctypes.CDLL(None, use_errno=True).renameat2
 MOVE.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
 MOVE.restype = ctypes.c_int
@@ -64,11 +72,22 @@ def seed_at(parent, name, value):
         os.close(fd)
 
 
-def candidate(parent, name):
+@contextmanager
+def provider_at(base):
+    with held(PROVIDER_PARTS[0], DIR, base) as providers:
+        with held(PROVIDER_PARTS[1], DIR, providers) as firefox:
+            with held(PROVIDER_PARTS[2], DIR, firefox) as directory:
+                yield directory
+
+
+def candidate(parent, name, content=MEMBER_BYTES, extra=False):
     os.mkdir(name, 0o700, dir_fd=parent)
     with held(name, DIR, parent) as fd:
-        seed_at(fd, "verified-artifact.json", RECEIPT)
-        seed_at(fd, MEMBER, MEMBER_BYTES)
+        seed_at(fd, RECEIPT_NAME, RECEIPT)
+        if content is not None:
+            seed_at(fd, MEMBER, content)
+        if extra:
+            seed_at(fd, "extra-inert.txt", b"extra inert member")
 
 
 def move_noreplace(parent, destination, name):
@@ -127,8 +146,68 @@ def hardlinked_record_snapshot(base, stage, expected):
         os.close(fd)
 
 
-def verify(root):
-    with held(root, DIR) as base, held("provider", DIR, base) as parent, held("stage", DIR, base) as stage:
+def compare_inventory(directory, same_mount, expected):
+    """Bounded descriptor-only comparison for the two literal inert members."""
+    seen = set()
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            name = entry.name
+            check(name in expected and name not in seen, "Unexpected inert inventory member")
+            expected_bytes = expected[name]
+            with held(name, FILE, directory) as fd:
+                check(identity(fd)[2] == same_mount, "Unexpected inert inventory mount")
+                value = os.pread(fd, len(expected_bytes) + 1, 0)
+                check(len(value) == len(expected_bytes)
+                      and hashlib.sha256(value).digest() == hashlib.sha256(expected_bytes).digest(),
+                      "Wrong inert inventory hash")
+            seen.add(name)
+    check(seen == set(expected), "Missing inert inventory member")
+
+
+def protected_identities(base, parent, live):
+    result = []
+    for directory, name in ((base, "installed.json"), (parent, "profile"), (parent, "sibling"),
+                            (live, RECEIPT_NAME), (live, MEMBER)):
+        with held(name, FILE, directory) as fd:
+            result.append(identity(fd))
+    return result
+
+
+def verify_inventory_controls(base, parent, stage, live, detached):
+    active = json.loads(read_at(stage, "active-intent.json"))
+    check(identity(live) == active, "Fresh reader did not hold the writer's replacement")
+    writer_identities = json.loads(read_at(stage, "protected-identities.json"))
+    check(protected_identities(base, parent, live) == writer_identities,
+          "Fresh reader did not hold the writer's protected files")
+    complete = {RECEIPT_NAME: RECEIPT, MEMBER: MEMBER_BYTES}
+    compare_inventory(live, active[2], complete)
+    compare_inventory(detached, active[2], {RECEIPT_NAME: RECEIPT})
+    for name, _, _, error in CONTROLS:
+        with held(name, DIR, stage) as control:
+            record = admit_fixture_record(stage, name + ".json", live, control)
+            check(record[2] == active[2], "Cross-mount inventory control")
+            def snapshot():
+                return identity(control), {entry: read_at(control, entry) for entry in os.listdir(control)}
+            before = snapshot()
+            try:
+                compare_inventory(control, record[2], complete)
+            except RuntimeError as failure:
+                check(str(failure) == error, "Wrong inventory refusal")
+            else:
+                raise RuntimeError("Invalid inventory was admitted")
+            check(snapshot() == before, "Inventory refusal changed its staged control")
+    admit_fixture_record(stage, "intent.json", live, detached)
+    compare_inventory(detached, active[2], {RECEIPT_NAME: RECEIPT})
+    compare_inventory(live, active[2], complete)
+    with held(VERSION, DIR, parent) as still_live:
+        check(identity(live) == identity(still_live) == active, "Fresh install identity changed")
+        check(protected_identities(base, parent, still_live) == writer_identities,
+              "Inventory check changed a protected file identity")
+    print("Locked inventory reader refused extra, missing and same-size hash drift; fresh pin preserved.")
+
+
+def verify(root, inventory=False):
+    with held(root, DIR) as base, provider_at(base) as parent, held("stage", DIR, parent) as stage:
         with held(VERSION, DIR, parent) as live, held("detached", DIR, stage) as detached:
             admit_fixture_record(stage, "intent.json", live, detached)
             expected = read_at(stage, "intent.json")
@@ -141,6 +220,10 @@ def verify(root):
             check(sorted(os.listdir(detached)) == ["verified-artifact.json"],
                   "Partial staged tree has an unexpected member")
             check(read_at(live, MEMBER) == MEMBER_BYTES, "Fresh install lost its identical content marker")
+            if inventory:
+                verify_inventory_controls(base, parent, stage, live, detached)
+                check(hardlinked_record_snapshot(base, stage, expected) == before,
+                      "Inventory check changed the outside hard-link sentinel")
         check(read_at(parent, "profile") == b"keep profile" and read_at(parent, "sibling") == b"keep sibling"
               and read_at(base, "installed.json") == b"keep Chromium", "Protected fixture bytes changed")
 
@@ -149,19 +232,23 @@ def main():
     check(os.getuid() == os.geteuid() > 0 and platform.machine() == "x86_64"
           and platform.freedesktop_os_release().get("VERSION_ID") == "24.04", "Require unprivileged Ubuntu 24.04 x64")
     os.umask(0o077)
-    if len(sys.argv) == 2:
+    seed_only = sys.argv[1:] == ["--seed-only"]
+    if not seed_only and (len(sys.argv) == 2 or len(sys.argv) == 3):
+        inventory = sys.argv[2:] == ["--locked-inventory"]
+        check(len(sys.argv) == 2 or inventory, "Unexpected reader arguments")
         root = Path(sys.argv[1])
         check(root.parent == Path(os.environ["RUNNER_TEMP"]) and root.name.startswith("chvm-firefox-inert-"),
               "Refuse input outside the disposable fixture")
-        verify(root)
+        verify(root, inventory)
         return
-    check(len(sys.argv) == 1, "Unexpected fixture arguments")
+    check(seed_only or len(sys.argv) == 1, "Unexpected fixture arguments")
     root = tempfile.mkdtemp(prefix="chvm-firefox-inert-", dir=os.environ["RUNNER_TEMP"])
     with held(root, DIR) as base:
-        for name in ("provider", "stage"):
-            os.mkdir(name, 0o700, dir_fd=base)
+        (Path(root).joinpath(*PROVIDER_PARTS)).mkdir(mode=0o700, parents=True)
+        with provider_at(base) as parent:
+            os.mkdir("stage", 0o700, dir_fd=parent)
         seed_at(base, "installed.json", b"keep Chromium")
-        with held("provider", DIR, base) as parent, held("stage", DIR, base) as stage:
+        with provider_at(base) as parent, held("stage", DIR, parent) as stage:
             seed_at(parent, "profile", b"keep profile")
             seed_at(parent, "sibling", b"keep sibling")
             candidate(parent, VERSION)
@@ -199,6 +286,17 @@ def main():
                         os.unlink(MEMBER, dir_fd=detached)
                     check(identity(detached) == record, "Detached identity changed")
                     check(read_at(active_fd, MEMBER) == MEMBER_BYTES, "Fresh active marker changed")
+            if seed_only:
+                with held(VERSION, DIR, parent) as live:
+                    seed_at(stage, "protected-identities.json",
+                            json.dumps(protected_identities(base, parent, live)).encode())
+                for name, content, extra, _ in CONTROLS:
+                    candidate(stage, name, content, extra)
+                    with held(name, DIR, stage) as staged:
+                        seed_at(stage, name + ".json", json.dumps(identity(staged)).encode())
+    if seed_only:
+        print(root)
+        return
     # The writer stops at the partial boundary, closes descriptors, and
     # does not resume cleanup or simulate a power loss.
     subprocess.run([sys.executable, __file__, str(root)], check=True, timeout=5)

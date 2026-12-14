@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/firefox-inert-staging-reopen.yml'
       - 'scripts/research/firefox-held-receipt/staging-reopen-native.py'
+      - 'tests/e2e/firefox-mozilla.test.ts'
 
 permissions:
   contents: read
@@ -20,3 +21,52 @@ jobs:
           persist-credentials: false
       - name: Stage an inert wrapper and verify it from a fresh process
         run: python3 -I scripts/research/firefox-held-receipt/staging-reopen-native.py
+
+  locked-inert-inventory:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a3252b78c470c02df07e9d59298aecedc3ccdd6d # v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run just the unprivileged offline inventory case
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          work=$(mktemp -d "$RUNNER_TEMP/chvm-firefox-locked.XXXXXX")
+          report="$work/jest.json"
+          sudo --non-interactive unshare --net -- /bin/bash -s -- \
+            "$(id -un)" "$(command -v node)" "$(command -v pnpm)" "$work" "$report" <<'BASH'
+          set -euo pipefail
+          user=$1
+          node_bin=$2
+          pnpm_bin=$3
+          work=$4
+          report=$5
+          test "$(ip -o link show | cut -d: -f2 | xargs)" = lo
+          test -z "$(ip -4 route show default)"
+          test -z "$(ip -6 route show default)"
+          runuser -u "$user" -- env -i HOME="$work" \
+            PATH="$(dirname "$node_bin"):$(dirname "$pnpm_bin"):/usr/local/bin:/usr/bin:/bin" \
+            LANG=C.UTF-8 CI=true "$pnpm_bin" test --runInBand --runTestsByPath tests/e2e/firefox-mozilla.test.ts \
+            --testNamePattern 'validates staged inventory in a fresh reader behind the Firefox provider lock' \
+            --json --outputFile "$report"
+          BASH
+          node - "$report" <<'NODE'
+          const { readFileSync } = require('node:fs');
+          const report = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          const passes = report.testResults.flatMap(suite => suite.assertionResults).filter(test => test.status === 'passed');
+          if (report.numPassedTests !== 1 || report.numFailedTests !== 0 || report.testResults.length !== 1 ||
+              passes.length !== 1 || passes[0].title !== 'validates staged inventory in a fresh reader behind the Firefox provider lock') {
+            throw new Error('The exact locked Firefox inventory case did not run and pass by itself.');
+          }
+          console.log('Verified exactly one passed locked Firefox inventory case on stock Ubuntu 24.04.');
+          NODE
