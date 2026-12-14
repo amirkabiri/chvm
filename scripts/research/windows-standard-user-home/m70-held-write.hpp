@@ -198,6 +198,42 @@ static void check_inert(HANDLE preview, const FILE_ID_INFO& preview_id, PSID use
            "unlisted fixed-slot write refused before requesting any bytes");
       inert_tx::absent(child.value, L"unknown.txt", false);
     }
+    {
+      Stage actual(child.value, child_id, user);
+      unsigned reads = 0;
+      bool short_input_refused = false;
+      try {
+        actual.write("First Run", 8, [&](unsigned char* target, DWORD capacity) -> DWORD {
+          ++reads;
+          if (reads != 1 || capacity == 0) return 0;
+          *target = static_cast<unsigned char>('x');
+          return 1;
+        });
+      } catch (const Failure& error) {
+        short_input_refused = std::string_view(error.stage) == "read only the remaining staged member bytes";
+      }
+      bool retry_refused = false, consulted_retry_reader = false;
+      try {
+        actual.write("MEIPreload/manifest.json", 228, [&](unsigned char*, DWORD) -> DWORD {
+          consulted_retry_reader = true;
+          return 0;
+        });
+      } catch (const Failure& error) {
+        retry_refused = std::string_view(error.stage) == "stage already refused";
+      }
+      need(short_input_refused && reads == 2 && retry_refused && !consulted_retry_reader &&
+           !actual.complete(), "short fixed-slot input leaves a sticky incomplete stage");
+      FILE_ID_INFO partial_id{};
+      {
+        Handle partial(inert_tx::opened(child.value, L"First Run", nt_open, inert_tx::file_reader, false));
+        partial_id = inert_tx::admitted(partial.value, user, child_id, false);
+      }
+      inert_tx::check_leaf(child.value, L"First Run", "x", user, child_id, partial_id, true);
+      Handle retry_parent(inert_tx::opened(child.value, L"MEIPreload", nt_open, read_directory, true));
+      need(identical(ids[0], inert_tx::admitted(retry_parent.value, user, child_id, true)),
+           "retry still targets the original inert parent");
+      inert_tx::absent(retry_parent.value, L"manifest.json", false);
+    }
     for (std::size_t i = 0; i < names.size(); ++i) {
       Handle direct(inert_tx::opened(child.value, names[i], nt_open, inert_tx::stage_writer, true));
       need(identical(ids[i], inert_tx::admitted(direct.value, user, child_id, true)),
