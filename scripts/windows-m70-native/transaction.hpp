@@ -109,7 +109,7 @@ static HANDLE take_lease(HANDLE store, PSID user, const FILE_ID_INFO& store_id, 
 }
 
 struct Slot {
-  Handle wrapper;
+  Handle wrapper{INVALID_HANDLE_VALUE};
   FILE_ID_INFO id{};
   bool committed = false;
 };
@@ -216,7 +216,7 @@ void install_transaction(const m70_host::HostLease& host, Read&& read) {
   Stage tree(payload.value, payload_id, user, false);
   tree.rehash_existing();
   tree.qualify_tree();
-  const auto expected = make_record(wrapper_id, tree);
+  const auto expected = make_record(store_id, wrapper_id, tree);
   need(read_exact(receipt.value, expected.size()) == expected &&
        m70_host::identical(before, m70_io::admitted(receipt.value, user, wrapper_id, false)),
        "cold receipt binds exact wrapper and independently rehashed M70 identities");
