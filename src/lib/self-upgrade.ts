@@ -55,6 +55,9 @@ const managers: readonly Manager[] = ['npm', 'pnpm', 'yarn'];
 const stableVersion =
   /^(?:0|[1-9]\d{0,14})\.(?:0|[1-9]\d{0,14})\.(?:0|[1-9]\d{0,14})$/;
 const basicRange = /^([~^]?)((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/;
+const zonedPolicyDate =
+  /^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const isoPolicyDateOnly = /^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}$/;
 const pnpmAgeBlock = 'pnpm’s minimum release-age policy blocks the latest chvm.';
 const pnpmAgeRefusal = pnpmAgeBlock + ' Try again when the release is eligible.';
 const refusal =
@@ -680,7 +683,14 @@ function checkPnpmReleaseAge(target: Target, expected: string): void {
     // and representable. The comparison above remains the source of truth.
     const eligibleAt = stamp + requiredAge;
     const date = new Date(eligibleAt);
+    // ISO date-only configuration is UTC; a date-time without a zone can
+    // depend on the host and must not be presented as a verified UTC answer.
     if (
+      typeof published !== 'string' ||
+      !zonedPolicyDate.test(published) ||
+      (rawReference !== undefined &&
+        !zonedPolicyDate.test(rawReference) &&
+        !isoPolicyDateOnly.test(rawReference)) ||
       !Number.isSafeInteger(requiredAge) ||
       !Number.isSafeInteger(eligibleAt) ||
       !Number.isFinite(date.getTime())

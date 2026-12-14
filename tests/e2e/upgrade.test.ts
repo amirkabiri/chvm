@@ -377,7 +377,7 @@ cp.spawnSync = (command, args, opts) => {
     }
   );
 
-  it.each(['2026-04-01T07:45:00Z', '2026-04-01T08:15:00Z'])(
+  it.each(['2026-04-01', '2026-04-01T07:45:00Z', '2026-04-01T08:15:00Z'])(
     'explains that waiting cannot overcome pnpm’s early fixed reference %s',
     reference => {
       const stderr = expectPnpmAgeRefusal(
@@ -415,6 +415,15 @@ cp.spawnSync = (command, args, opts) => {
   ])('keeps neutral pnpm wording if the retry date is out of range: %j', env => {
     const stderr = expectPnpmAgeRefusal(env, 'Try again when the release is eligible.');
     expect(stderr).not.toContain('Earliest retry');
+  });
+
+  it.each<[Record<string, string>]>([
+    [{ TEST_PNPM_PUBLISHED: '2026-04-01T08:00:00' }],
+    [{ TEST_PNPM_REFERENCE: '2026-04-01T08:00:00' }],
+  ])('keeps neutral pnpm wording for timezone-ambiguous inputs: %j', env => {
+    const stderr = expectPnpmAgeRefusal(env, 'Try again when the release is eligible.');
+    expect(stderr).not.toContain('Earliest retry');
+    expect(stderr).not.toContain('Waiting alone');
   });
 
   it.each<[Record<string, string>]>([
