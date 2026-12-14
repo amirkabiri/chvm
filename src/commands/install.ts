@@ -31,6 +31,7 @@ import {
   resolveWindowsAppPath,
 } from '../lib/installer.js';
 import { withLock } from '../lib/lock.js';
+import { linuxChromiumPreviewProvider, installLinuxChromiumPreview } from '../lib/linux-chromium-preview.js';
 import { chromeForTestingProvider, installChromeForTesting } from '../lib/chrome-for-testing.js';
 import { firefoxMozillaProvider, installFirefoxMozilla } from '../lib/firefox-mozilla.js';
 import { findSelectedSnapshotLaunch, snapshotProvider } from '../lib/installed-executable.js';
@@ -291,6 +292,12 @@ export async function installCommand(
       if (!options.quiet) console.log('Installed Chrome for Testing ' + result.versionLabel + ' at ' + result.executablePath);
       return;
     }
+    if (provider === linuxChromiumPreviewProvider) {
+      if (options.cache === false) throw new Error('Use a fresh private CHVM_HOME with the Chromium Linux preview.');
+      const result = await installLinuxChromiumPreview(version, getChvmHome());
+      if (!options.quiet) console.log('Installed Chromium ' + result.versionLabel + ' (Linux preview).');
+      return;
+    }
     if (provider === firefoxMozillaProvider) {
       if (options.cache === false) {
         throw new Error('The Mozilla Firefox preview does not support --no-cache. Use a fresh CHVM_HOME.');
@@ -300,7 +307,7 @@ export async function installCommand(
       return;
     }
     if (provider !== snapshotProvider) {
-      throw new Error('Unsupported provider. Use chromium-snapshot, chrome-for-testing, or firefox-mozilla.');
+      throw new Error('Unsupported provider. Use chromium-snapshot, chrome-for-testing, firefox-mozilla, or chromium-linux-preview.');
     }
     await installChromium(version, options);
   } catch (error) {
@@ -316,7 +323,7 @@ export function registerInstallCommand(program: Command): void {
     .command('install <version>')
     .alias('i')
     .description('Install an exact browser build (Chromium snapshots by default)')
-    .option('--provider <name>', 'Browser provider (chromium-snapshot, chrome-for-testing, or firefox-mozilla)', snapshotProvider)
+    .option('--provider <name>', 'Browser provider (chromium-snapshot, chrome-for-testing, firefox-mozilla, or chromium-linux-preview)', snapshotProvider)
     .option('--no-cache', 'Require a fresh Chromium snapshot install; will not replace an existing install (unsupported for preview providers)')
     .option('--quiet', 'Minimal output')
     .action(installCommand);
