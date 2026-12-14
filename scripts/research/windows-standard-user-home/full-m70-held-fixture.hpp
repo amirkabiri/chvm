@@ -8,8 +8,8 @@ constexpr auto scope_leaf = L"chvm-full-m70-disposable-fixture";
 constexpr auto ready_leaf = L"complete-wrapper";
 constexpr auto interrupted_leaf = L"incomplete-wrapper";
 constexpr auto payload_root = L"held-payload";
-constexpr auto cold_mode = L"--m70-archive-cold";
-constexpr auto writer_mode = L"--m70-archive-write";
+constexpr auto cold_mode = L"locate-m70";
+constexpr auto writer_mode = L"install-m70";
 
 static bool full_enabled() {
   std::array<wchar_t, 2> mode{};
@@ -93,20 +93,14 @@ static std::string record_for(const FILE_ID_INFO& wrapper, m70_held_write::Stage
          ":" + tree.held_identity_digest() + "\n";
 }
 
-static void worker(bool cold) {
-  Handle token;
-  win(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value), "read full M70 worker token");
-  const auto owner = user_sid(token.value);
-  check_primary_identity(GetCurrentProcess(), owner);
-  const auto meta = token_info(token.value, TokenUser);
-  auto* user = reinterpret_cast<const TOKEN_USER*>(meta.data())->User.Sid;
-  const auto registered = registered_profile(token.value);
-  const auto known_folder = known_local_data();
-  require_registered_path(registered, known_folder);
-  auto held = admit_profile_path(known_folder, user);
-  verify_registered_parent(registered, held);
-  const auto local = held.back()->value;
-  const auto local_id = identity(local);
+static void worker(bool cold, const chvm::m70_host::HostLease& host) {
+  auto* user = host.owner();
+  LPWSTR encoded_owner = nullptr;
+  win(ConvertSidToStringSidW(user, &encoded_owner), "encode exact held owner for the inert ACL");
+  const std::wstring owner(encoded_owner);
+  LocalFree(encoded_owner);
+  const auto local = host.local_app_data();
+  const auto local_id = host.local_app_data_id();
   Descriptor policy(L"O:" + owner + L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + owner + L")");
   if (!cold) {
     Handle created(open_relative(local, scope_leaf, nt_create, policy.value));
@@ -178,6 +172,17 @@ static void worker(bool cold) {
   // No removal command or native recursive sweep. The existing harness
   // tears down only its uniquely minted disposable Windows user profile.
 }
+
+struct FixtureWorker {
+  int install_m70(const chvm::m70_host::HostLease& host) {
+    worker(false, host);
+    return 0;
+  }
+  int locate_m70(const chvm::m70_host::HostLease& host) {
+    worker(true, host);
+    return 0;
+  }
+};
 
 static DWORD run_worker(const wchar_t* role, const Account& account, DisposablePassword& password,
                         const std::wstring& bootstrap, const std::wstring& helper,

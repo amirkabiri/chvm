@@ -345,7 +345,20 @@ static std::wstring upper_ascii(std::wstring text) {
 #include "inert-transaction-restart.hpp"
 #include "m70-held-write.hpp"
 #include "stationary-held-receipt.hpp"
+#include "../../windows-m70-native/worker.hpp"
 #include "full-m70-held-fixture.hpp"
+
+static_assert(chvm::m70_helper::parse(L"install-m70") == chvm::m70_helper::Intent::install);
+static_assert(chvm::m70_helper::parse(L"locate-m70") == chvm::m70_helper::Intent::locate);
+static_assert(!chvm::m70_helper::parse(L"open"));
+static_assert(!chvm::m70_helper::parse(L"install-m70 extra"));
+static_assert(!chvm::m70_helper::parse(L"INSTALL-M70"));
+static_assert([] {
+  constexpr const wchar_t* args[]{L"fixture", L"install-m70", L"C:\\extra"};
+  return !chvm::m70_helper::parse_process_args(3, args) &&
+         chvm::m70_helper::parse_process_args(2, args) == chvm::m70_helper::Intent::install &&
+         !chvm::m70_helper::parse_process_args(0, nullptr);
+}());
 
 static int check_siblings() {
   int custody_outcome = 0;
@@ -472,8 +485,10 @@ int wmain(int argc, wchar_t** argv) {
   if (argc == 2 && (std::wstring_view(argv[1]) == full_m70_fixture::writer_mode ||
                    std::wstring_view(argv[1]) == full_m70_fixture::cold_mode)) {
     try {
-      full_m70_fixture::worker(std::wstring_view(argv[1]) == full_m70_fixture::cold_mode);
-      return 0;
+      full_m70_fixture::FixtureWorker verified_worker;
+      return chvm::m70_helper::dispatch(argc, argv, verified_worker);
+    } catch (const chvm::m70_host::Failure& e) {
+      return child_failure(Failure{e.stage, e.code});
     } catch (const Failure& e) {
       return child_failure(e);
     }
