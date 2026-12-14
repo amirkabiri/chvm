@@ -181,6 +181,47 @@ class Stage {
     failed_ = false;
   }
 
+  // A transport selects bytes only. Position determines the fixed native slot.
+  // No source member names, declared sizes, destination paths or executable
+  // instructions are represented in the stream.
+  template<class Read>
+  void consume_reviewed_spool(Read&& read) {
+    constexpr std::array<unsigned char, 8> magic{'C', 'H', 'V', 'M', '7', '0', 'S', '1'};
+    try {
+      std::array<unsigned char, 8> observed{};
+      DWORD count = 0;
+      while (count < static_cast<DWORD>(observed.size())) {
+        const auto wanted = static_cast<DWORD>(observed.size()) - count;
+        const DWORD received = read(observed.data() + count, wanted);
+        need(received > 0 && received <= wanted, "read exact M70 spool framing");
+        count += received;
+      }
+      need(observed == magic, "approve only the exact M70 spool protocol");
+      for (const auto& spec : inventory::kFiles) {
+        const auto parent = inventory::directory_name(spec.parent);
+        std::string compiled_name(parent);
+        if (!parent.empty()) compiled_name += '/';
+        compiled_name += spec.leaf;
+        auto remaining = spec.bytes;
+        write(compiled_name, spec.bytes, [&](unsigned char* bytes, DWORD capacity) -> DWORD {
+          if (remaining == 0) return 0;  // EOF of this slot, not end of spool.
+          const auto limit = static_cast<DWORD>((std::min)(remaining, static_cast<std::uint64_t>(capacity)));
+          const DWORD received = read(bytes, limit);
+          need(received <= limit, "fixed spool slot cannot exceed its compiled length");
+          remaining -= received;
+          return received;
+        });
+        need(remaining == 0, "fixed spool slot was read to its exact boundary");
+      }
+      unsigned char trailing = 0;
+      need(read(&trailing, 1) == 0, "M70 spool contains no extra bytes");
+      qualify_tree();
+    } catch (...) {
+      failed_ = true;  // Never authorize a receipt with a rejected spool.
+      throw;
+    }
+  }
+
   // Coverage alone is not admission. Verify the complete exact held tree
   // before the stationary transaction is allowed to prepare its receipt.
   void qualify_tree() {
@@ -309,6 +350,22 @@ static void check_inert(HANDLE preview, const FILE_ID_INFO& preview_id, PSID use
                              "all native M70 writes passed same-handle measurements";
       }
       need(incomplete_refused, "missing complete measured archive cannot authorize a receipt");
+      Stage bad_spool(child.value, child_id, user);
+      constexpr std::array<unsigned char, 8> wrong{'X', 'H', 'V', 'M', '7', '0', 'S', '1'};
+      std::size_t cursor = 0;
+      bool framing_refused = false;
+      try {
+        bad_spool.consume_reviewed_spool([&](unsigned char* output, DWORD wanted) -> DWORD {
+          if (cursor == wrong.size() || wanted == 0) return 0;
+          *output = wrong[cursor++];
+          return 1;
+        });
+      } catch (const Failure& error) {
+        framing_refused = std::string_view(error.stage) == "approve only the exact M70 spool protocol";
+      }
+      need(framing_refused && cursor == wrong.size() && !bad_spool.complete(),
+           "wrong positional spool protocol refuses before native file creation");
+      inert_tx::absent(child.value, L"chrome.exe", false);
       inert_tx::absent(child.value, L"unknown.txt", false);
     }
     {
