@@ -232,7 +232,7 @@ export async function installChromium(
             if (spinner) spinner.text = 'Extracting zip...';
             let stagedPath: string;
             if (previewPython) {
-              stagedPath = (await stageManagedAppleSiliconSnapshot(revision, archive, stagingDir, previewPython)).bundle;
+              stagedPath = (await stageManagedAppleSiliconSnapshot(installKey, revision, archive, stagingDir, previewPython)).bundle;
             } else {
               await extractZip(archive, extractPath, progress => {
                 if (spinner) spinner.text = `Extracting: ${progress.extractedFiles} files...`;
