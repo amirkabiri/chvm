@@ -18,8 +18,52 @@ $env:npm_config_registry = 'https://registry.npmjs.org/'
 $env:npm_config_ignore_scripts = 'true'
 $env:npm_config_cache = Join-Path $root 'npm-cache'
 $null = New-Item -ItemType Directory -Path $root,$consumer,$evidence
+$env:CHVM_DEMO_EVIDENCE = $evidence
+$programFiles = [Environment]::GetFolderPath('ProgramFiles')
+$mintty = Join-Path $programFiles 'Git\usr\bin\mintty.exe'
+$bash = Join-Path $programFiles 'Git\usr\bin\bash.exe'
+foreach ($program in @($mintty,$bash)) {
+  $item = Get-Item -LiteralPath $program -Force
+  if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Stock Git PTY program did not qualify.'
+  }
+}
+$env:USERPROFILE = $root
+$env:HOME = $root
+$env:MSYS = 'enable_pcon'
+$terminalPath = (Join-Path $PSScriptRoot 'terminal.sh').Replace('\','/')
+$terminalConfig = Join-Path $root 'mintty-config'
+[IO.File]::WriteAllText($terminalConfig, '')
+$recorder = Join-Path $root 'terminal-capture.exe'
+$dotnet = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+& $dotnet /nologo /platform:x64 /target:exe /r:System.Drawing.dll "/out:$recorder" (Join-Path $PSScriptRoot 'terminal-capture.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Terminal capture compiler refused.' }
+function Start-TestTerminal([string[]]$mode) {
+  $env:CHVM_DEMO_TITLE = 'chvm demo ' + [Guid]::NewGuid().ToString('N')
+  $options = [Diagnostics.ProcessStartInfo]::new($mintty)
+  $options.UseShellExecute = $false
+  $options.WorkingDirectory = $root
+  foreach ($arg in @('--nodaemon','--class','CHVMLivePTY','--Title',$env:CHVM_DEMO_TITLE,
+                     '--size','82,24','--window','normal','-c',$terminalConfig,
+                     '--exec',$bash,'--noprofile','--norc',$terminalPath) + $mode) {
+    $options.ArgumentList.Add($arg)
+  }
+  $process = [Diagnostics.Process]::Start($options)
+  if ($null -eq $process -or $process.Id -le 0) { throw 'No owned PTY GUI process.' }
+  $env:CHVM_DEMO_TERMINAL_PID = [string]$process.Id
+  return $process
+}
+$probe = Start-TestTerminal @('--probe')
+try {
+  & $recorder --probe
+  if ($LASTEXITCODE -ne 0) { throw "Stock owned MinTTY did not visibly render the live PTY marker (exit $LASTEXITCODE)." }
+} finally {
+  # Only the exact process launched above; teardown must precede real capture.
+  if (-not $probe.HasExited) { $probe.Kill(); $probe.WaitForExit() }
+  $probe.Dispose()
+}
+
 $env:CHVM_DEMO_STAGE = $root
-$env:CHVM_DEMO_TERMINAL = Join-Path $PSScriptRoot 'terminal.ps1'
 
 $version = '1.20.5'
 $revision = '1465706'
@@ -71,25 +115,16 @@ $excerpt = @($catalog | Where-Object { $_.version -match '^(137|138|139)\.' })
 if ($excerpt.Count -lt 2 -or $excerpt.Count -gt 9) { throw 'Unexpected catalog excerpt.' }
 [IO.File]::WriteAllText($catalogPath, (ConvertTo-Json -InputObject $excerpt -Depth 16))
 $env:CHVM_DEMO_CLI = $cli
-$env:CHVM_DEMO_EVIDENCE = $evidence
-$env:CHVM_DEMO_TITLE = 'chvm demo ' + [Guid]::NewGuid().ToString('N')
-$recorder = Join-Path $root 'terminal-capture.exe'
-$dotnet = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $dotnet /nologo /platform:x64 /target:exe /r:System.Drawing.dll "/out:$recorder" (Join-Path $PSScriptRoot 'terminal-capture.cs')
-if ($LASTEXITCODE -ne 0) { throw 'Terminal capture compiler refused.' }
-$hostExe = Join-Path $env:SystemRoot 'System32\conhost.exe'
-$psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$quotedScript = '"' + $env:CHVM_DEMO_TERMINAL + '"'
-$conhost = Start-Process -FilePath $hostExe -ArgumentList @($psExe,'-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File',$quotedScript) -PassThru
+$terminal = Start-TestTerminal @()
 $rec = Start-Process -FilePath $recorder -NoNewWindow -PassThru
 $ready = Join-Path $root 'install.ready'
 $until = [DateTime]::UtcNow.AddMinutes(4)
 while (-not (Test-Path -LiteralPath $ready)) {
   if ($rec.HasExited -or [DateTime]::UtcNow -gt $until) {
     $code = if ($rec.HasExited) { $rec.ExitCode } else { -1 }
-    $flags = @('console.hwnd','shot-ls','done-ls','shot-install','done-install','shot-installed','done-installed') |
+    $flags = @('shot-ls','done-ls','shot-install','done-install','shot-installed','done-installed') |
       ForEach-Object { Test-Path -LiteralPath (Join-Path $root $_) }
-    throw "Owned terminal readiness did not qualify: recorderCode=$code; launcherExited=$($conhost.HasExited); stageFlags=$($flags -join ',')"
+    throw "Owned terminal readiness did not qualify: recorderCode=$code; launcherExited=$($terminal.HasExited); stageFlags=$($flags -join ',')"
   }
   Start-Sleep -Milliseconds 200
 }
