@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { readFile, realpath } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { createServer } from 'node:http';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+assert.equal(process.platform + '/' + process.arch, 'win32/x64');
+assert.equal(process.env.GITHUB_ACTIONS, 'true');
+assert.equal(process.env.GITHUB_HEAD_REF, 'test/readme-conpty-inert');
+const [scratch, portableTar, browser, fixture] = process.argv.slice(2);
+const temp = resolve(process.env.RUNNER_TEMP);
+assert.ok(resolve(scratch).toLowerCase().startsWith(temp.toLowerCase()+'\\chvm-conpty-inert-'));
+assert.equal((await realpath(scratch)).toLowerCase(),resolve(scratch).toLowerCase());
+assert.equal(resolve(portableTar),join(scratch,'xterm-xterm-5.5.0.tgz'));
+assert.equal(resolve(fixture),join(scratch,'inert-pty.exe'));
+assert.equal(browser,join(process.env.ProgramFiles,'Google','Chrome','Application','chrome.exe'));
+const hash = (algorithm,b) => createHash(algorithm).update(b).digest('hex');
+assert.equal(hash('sha512',await readFile(portableTar)),
+  '86a24761a41be4ea6d36e9e7c809e41f233c6828d9d4c1080d342ed6221b6d30ffc68a6cf75341e72ab564afdd0b62436d55ad176df352d97d244d8dab04fcec');
+const tar = join(process.env.SystemRoot,'System32','tar.exe');
+const archivePaths = execFileSync(tar,['-tzf',portableTar],{encoding:'utf8',maxBuffer:160000,windowsHide:true}).trim().split(/\r?\n/);
+function member(name,hex) {
+  assert.equal(archivePaths.filter(p=>p===name).length,1);
+  const bytes=execFileSync(tar,['-xOf',portableTar,name],{maxBuffer:350000,windowsHide:true});
+  assert.equal(hash('sha256',bytes),hex);
+  return bytes;
+}
+const xterm=member('package/lib/xterm.js','1f991ac3b4b283ebf96e60ae23a00a52765dd3a2e46fa6fdda9f1aab032f7495');
+const css=member('package/css/xterm.css','ba8e6985669488981ccf40c0cefe3aba80722cb6c92de7ad628b0bd717faf2b6');
+const nonce=randomBytes(12).toString('hex');
+const viewer=Buffer.from('<!doctype html><meta charset="utf-8"><title>CHVM inert live terminal proof</title><link rel="stylesheet" href="xterm.css"><div id="term"></div><script src="xterm.js"></script><script src="viewer.js"></script>');
+const program=Buffer.from([
+  "const terminal = new Terminal({cols:82,rows:20,disableStdin:true,convertEol:false,fontFamily:'Consolas, monospace',fontSize:15});",
+  "terminal.open(document.querySelector('#term'));",
+  "window.terminalProbe=() => { const rows=document.querySelector('.xterm-rows'); let buffer=''; for(let i=0;i<terminal.buffer.active.length;i++)buffer+=terminal.buffer.active.getLine(i)?.translateToString(true)+'\\n'; const box=rows?.getBoundingClientRect(); return {buffer,painted:rows?.innerText||'',visible:!!box&&box.width>100&&box.height>100}; };",
+  "(async()=>{const result=await fetch('stream',{cache:'no-store'});const reader=result.body.getReader();while(true){const next=await reader.read();if(next.done)break;await new Promise(resolve=>terminal.write(next.value,resolve));}window.streamEnded=true;})().catch(()=>{window.streamFailed=true});",
+].join('\n'));
+let live,br,ws,base,childExit=null,served=0,streamBytes=0;
+const server=createServer((req,res)=>{
+  if(req.method!=='GET'||req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==new URL(base).host) {
+    res.writeHead(404).end();return;
+  }
+  const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
+      'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'"};
+  const f={'':['text/html; charset=utf-8',viewer],'xterm.js':['text/javascript',xterm],
+      'xterm.css':['text/css',css],'viewer.js':['text/javascript',program]};
+  if(!req.url.startsWith('/'+nonce+'/')){res.writeHead(404).end();return;}
+  const route=req.url.slice(nonce.length+2);
+  if(Object.hasOwn(f,route)) {const [mime,value]=f[route];res.writeHead(200,{...headers,'Content-Type':mime}).end(value);return;}
+  if(route!=='stream'||served++!==0){res.writeHead(404).end();return;}
+  res.writeHead(200,{...headers,'Content-Type':'application/octet-stream'}); res.flushHeaders();
+  live=spawn(fixture,[],{shell:false,stdio:['ignore','pipe','pipe'],windowsHide:true});
+  live.stdout.on('data',chunk=>{
+    streamBytes+=chunk.length;
+    if(streamBytes>8192){live.kill();res.destroy();return;}
+    res.write(chunk);
+  });
+  live.stderr.on('data',()=>{live.kill();res.destroy();});
+  live.on('error',()=>{res.destroy();});
+  live.on('close',code=>{childExit=code;res.end();});
+  res.on('close',()=>{if(!res.writableEnded&&live.exitCode===null)live.kill();});
+});
+const deny=createServer((req,res)=>res.writeHead(403).end());
+const listen=s=>new Promise((ok,bad)=>{s.once('error',bad);s.listen(0,'127.0.0.1',()=>ok(s.address().port));});
+const profile=join(scratch,'viewer-profile');
+const begin='CHVM_LIVE_CONPTY_BEGIN',end='CHVM_LIVE_CONPTY_END';
+async function poll(method) {
+  const stop=Date.now()+12000;
+  let underlying;
+  while(Date.now()<stop) {try{const value=await method();if(value)return value;}catch(e){underlying=e;} await sleep(100);}
+  throw underlying||new Error('Timeout waiting for isolated viewer evidence.');
+}
+try {
+  const viewerPort=await listen(server);base='http://127.0.0.1:'+viewerPort+'/'+nonce+'/';
+  const blocked=await listen(deny);
+  br=spawn(browser,[
+    '--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking',
+    '--disable-quic','--disable-component-update','--remote-debugging-port=0','--remote-debugging-address=127.0.0.1',
+    '--user-data-dir='+profile,'--window-size=940,610',
+    '--proxy-server=http://127.0.0.1:'+blocked,'--proxy-bypass-list=127.0.0.1',
+    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',base,
+  ],{shell:false,stdio:'ignore',windowsHide:true});
+  const target=await poll(async()=>{
+    assert.equal(br.exitCode,null);
+    const [port]=String(await readFile(join(profile,'DevToolsActivePort'),'utf8')).split(/\r?\n/);
+    assert.match(port,/^\d{1,5}$/);
+    const reply=await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(1500)});
+    const pages=(await reply.json()).filter(x=>x.type==='page'&&x.url===base);
+    if(pages.length!==1)return false;
+    const endpoint=new URL(pages[0].webSocketDebuggerUrl);
+    assert.equal(endpoint.protocol,'ws:'); assert.equal(endpoint.host,'127.0.0.1:'+port);
+    return endpoint;
+  });
+  ws=new WebSocket(target);
+  await new Promise((ok,bad)=>{const timeout=setTimeout(()=>bad(new Error('No private CDP handshake.')),2500);
+    ws.addEventListener('open',()=>{clearTimeout(timeout);ok();},{once:true});
+    ws.addEventListener('error',()=>{clearTimeout(timeout);bad(new Error('Private CDP handshake failed.'));},{once:true});
+  });
+  let id=0;
+  async function cdp(method,params={}) {
+    const expected=++id;
+    return new Promise((ok,bad)=>{
+      const timeout=setTimeout(()=>{ws.removeEventListener('message',onMessage);bad(new Error('CDP response missing.'));},2000);
+      function onMessage(e) {
+        const message=JSON.parse(e.data);if(message.id!==expected)return;
+        clearTimeout(timeout);ws.removeEventListener('message',onMessage);
+        if(message.error)bad(new Error('Private CDP operation failed.'));else ok(message.result);
+      }
+      ws.addEventListener('message',onMessage);
+      ws.send(JSON.stringify({id:expected,method,params}));
+    });
+  }
+  async function probe() {
+    const v=await cdp('Runtime.evaluate',{expression:'window.terminalProbe?.()',returnByValue:true});
+    return v.result.value;
+  }
+  await poll(async()=>{
+    const p=await probe();
+    return p?.visible&&p.buffer.includes(begin)&&p.painted.includes(begin)&&!p.painted.includes(end)&&live?.exitCode===null;
+  });
+  const png=Buffer.from((await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})).data,'base64');
+  assert.ok(png.length>1000&&png.length<1000000);
+  assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  await poll(async()=>{const p=await probe();return p?.painted.includes(end)&&childExit===0&&p.buffer.includes(begin);});
+  assert.equal(served,1); assert.ok(streamBytes>40&&streamBytes<8192);
+  console.log('Inert live ConPTY proof: first marker rendered in xterm.js while shell remained active; later marker rendered and exit 0 matched.');
+  console.log('Actual viewer PNG SHA256 '+hash('sha256',png)+' ('+png.length+' bytes); no media uploaded.');
+} finally {
+  ws?.close();
+  if(live?.exitCode===null)live.kill();
+  if(br?.exitCode===null)br.kill();
+  server.closeAllConnections();server.close();
+  deny.closeAllConnections();deny.close();
+}
