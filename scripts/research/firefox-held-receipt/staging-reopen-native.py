@@ -15,6 +15,8 @@ DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 VERSION = "153.9.0esr"
 RECEIPT = b"inert-identical-firefox-receipt"
+MEMBER = "inert-content.bin"
+MEMBER_BYTES = b"inert-browser-content-not-an-executable"
 MOVE = ctypes.CDLL(None, use_errno=True).renameat2
 MOVE.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
 MOVE.restype = ctypes.c_int
@@ -66,6 +68,7 @@ def candidate(parent, name):
     os.mkdir(name, 0o700, dir_fd=parent)
     with held(name, DIR, parent) as fd:
         seed_at(fd, "verified-artifact.json", RECEIPT)
+        seed_at(fd, MEMBER, MEMBER_BYTES)
 
 
 def move_noreplace(parent, destination, name):
@@ -112,6 +115,9 @@ def verify(root):
             check_refusals(stage, live, detached)
             check(read_at(live, "verified-artifact.json") == read_at(detached, "verified-artifact.json") == RECEIPT,
                   "Receipts must be byte-identical across old and fresh install")
+            check(sorted(os.listdir(detached)) == ["verified-artifact.json"],
+                  "Partial staged tree has an unexpected member")
+            check(read_at(live, MEMBER) == MEMBER_BYTES, "Fresh install lost its identical content marker")
         check(read_at(parent, "profile") == b"keep profile" and read_at(parent, "sibling") == b"keep sibling"
               and read_at(base, "installed.json") == b"keep Chromium", "Protected fixture bytes changed")
 
@@ -156,7 +162,20 @@ def main():
                 seed_at(stage, "active-intent.json", json.dumps(active).encode())
                 seed_at(stage, "foreign-mount-intent.json", json.dumps([old[0], old[1], old[2] + 1]).encode())
                 os.symlink("intent.json", "linked-intent.json", dir_fd=stage)
+                # Only the writer-created literal in the verified detached
+                # scratch directory. The reader process never mutates files.
+                with held(VERSION, DIR, parent) as active_fd, held("detached", DIR, stage) as detached:
+                    record = admit_fixture_record(stage, "intent.json", active_fd, detached)
+                    with held(MEMBER, FILE, detached) as member:
+                        check(os.pread(member, len(MEMBER_BYTES) + 1, 0) == MEMBER_BYTES, "Unexpected inert member")
+                        check(identity(member)[2] == record[2], "Unexpected inert member mount")
+                        os.unlink(MEMBER, dir_fd=detached)
+                    check(identity(detached) == record, "Detached identity changed")
+                    check(read_at(active_fd, MEMBER) == MEMBER_BYTES, "Fresh active marker changed")
+    # The writer stops at the partial boundary, closes descriptors, and
+    # does not resume cleanup or simulate a power loss.
     subprocess.run([sys.executable, __file__, str(root)], check=True, timeout=5)
+    print("Fresh reader observed partial detached content and preserved the identical active member.")
     print("Fresh reader refused six missing, malformed, wrong-identity or linked transaction records.")
     print("Native inert no-replace move passed: collision refused, old identity moved, separate reader preserved new pin and sentinels.")
 
