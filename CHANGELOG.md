@@ -1,3 +1,29 @@
+## [1.20.3](https://github.com/amirkabiri/chvm/compare/v1.20.2...v1.20.3) (2026-12-14)
+
+### 🐛 Bug Fixes
+
+* surface known M50 and M80 Apple Silicon preview launch symptoms ([#497](https://github.com/amirkabiri/chvm/issues/497)) ([e853495](https://github.com/amirkabiri/chvm/commit/e8534959a3ccd7f0442ca5b11a2763e3c8bf229c))
+
+### 📚 Documentation
+
+* clarify Apple Silicon historical preview quickstart ([#487](https://github.com/amirkabiri/chvm/issues/487)) ([98e153a](https://github.com/amirkabiri/chvm/commit/98e153a9c6dba88695e57d48b21b01fb1dd73c27))
+* define Firefox cleanup recovery test cases ([#489](https://github.com/amirkabiri/chvm/issues/489)) ([35dc27b](https://github.com/amirkabiri/chvm/commit/35dc27bf53466637dabc4c3ec2571ae6bd26e235))
+* define the Windows helper same-tar admission checklist ([#482](https://github.com/amirkabiri/chvm/issues/482)) ([8a57035](https://github.com/amirkabiri/chvm/commit/8a57035b99abff2dad2c87e376a4450f809785cc))
+* separate stock Ubuntu rendering from historical Chromium support ([#494](https://github.com/amirkabiri/chvm/issues/494)) ([1c95878](https://github.com/amirkabiri/chvm/commit/1c95878e65965d6d36622cf449f8a408b9a62d09))
+
+### ✅ Tests
+
+* exercise bundled Firefox install against a held provider lock ([#488](https://github.com/amirkabiri/chvm/issues/488)) ([302b23f](https://github.com/amirkabiri/chvm/commit/302b23fcd2ee5ee0018323607b8a54fe06f9503e))
+* qualify an inert Firefox cleanup plan ([#485](https://github.com/amirkabiri/chvm/issues/485)) ([8d16f6b](https://github.com/amirkabiri/chvm/commit/8d16f6b3afe06ee2b6afa4608acc3b6c543107c3))
+* qualify an inert Firefox no-replace staging move ([#490](https://github.com/amirkabiri/chvm/issues/490)) ([b04aa2e](https://github.com/amirkabiri/chvm/commit/b04aa2ed5177b0474d2c069e51f154200e6e7947))
+* qualify the stock Chrome renderer on Ubuntu 24.04 ([#491](https://github.com/amirkabiri/chvm/issues/491)) ([8534dff](https://github.com/amirkabiri/chvm/commit/8534dff86e35f9116a4bb7a55b5c2b7bffed6b36))
+* refuse uncertain Firefox staging records before cleanup ([#495](https://github.com/amirkabiri/chvm/issues/495)) ([d67780c](https://github.com/amirkabiri/chvm/commit/d67780cebb8ff227f39846ab1d9ca4cbc7589947))
+* reject an extra inert helper at raw stable package admission ([#498](https://github.com/amirkabiri/chvm/issues/498)) ([1a70eed](https://github.com/amirkabiri/chvm/commit/1a70eedb4ff0924a34b46ee81f51deacf54b5ecc)), references [#295](https://github.com/amirkabiri/chvm/issues/295)
+* reopen a partially removed inert Firefox staging tree ([#496](https://github.com/amirkabiri/chvm/issues/496)) ([f8d48e5](https://github.com/amirkabiri/chvm/commit/f8d48e50d644c7b96ca316e19cbd1c8742bf03c2))
+* trace the stock Chrome GUI renderer on the same Ubuntu runner ([#493](https://github.com/amirkabiri/chvm/issues/493)) ([6441757](https://github.com/amirkabiri/chvm/commit/6441757876ea0ccc92d18d43af893a79e0b7fb39))
+* verify an inert Firefox receipt through Linux descriptors ([#486](https://github.com/amirkabiri/chvm/issues/486)) ([9361520](https://github.com/amirkabiri/chvm/commit/9361520db125507fbecbf13f01a5bbf0d6137a6e))
+* verify inert Windows helper package membership ([#483](https://github.com/amirkabiri/chvm/issues/483)) ([b9eef16](https://github.com/amirkabiri/chvm/commit/b9eef1685772b5aa85130cdbd442d6389ba872e3))
+
 ## [1.20.2](https://github.com/amirkabiri/chvm/compare/v1.20.1...v1.20.2) (2026-12-14)
 
 ### 🐛 Bug Fixes
