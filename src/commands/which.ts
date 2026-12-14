@@ -2,6 +2,7 @@ import { reportCliError } from '../lib/sentry-telemetry.js';
 import { Command } from 'commander';
 import { ChromiumRegistryTooLarge } from '../lib/installed-registry-encoding.js';
 import { findInstalledExecutable, snapshotProvider } from '../lib/installed-executable.js';
+import { linuxChromiumPreviewProvider, findLinuxChromiumPreview } from '../lib/linux-chromium-preview.js';
 import { chromeForTestingProvider, findChromeForTesting } from '../lib/chrome-for-testing.js';
 import { firefoxMozillaProvider, findFirefoxMozilla } from '../lib/firefox-mozilla.js';
 import { getChvmHome, readInstalledRegistry } from '../lib/storage.js';
@@ -16,12 +17,17 @@ export function registerWhichCommand(program: Command): void {
     .command('which <version>')
     .description('Print the executable path of an exact installed browser')
     .option('--json', 'Print a schemaVersion 1 JSON object')
-    .option('--provider <name>', 'Browser provider (chromium-snapshot, chrome-for-testing, or firefox-mozilla)', snapshotProvider)
+    .option('--provider <name>', 'Browser provider (chromium-snapshot, chrome-for-testing, firefox-mozilla, or chromium-linux-preview)', snapshotProvider)
     .action(async (version: string, options: WhichOptions) => {
       try {
         const home = getChvmHome();
         if (options.provider === chromeForTestingProvider) {
           const result = await findChromeForTesting(version, home);
+          console.log(options.json ? JSON.stringify(result) : result.executablePath);
+          return;
+        }
+        if (options.provider === linuxChromiumPreviewProvider) {
+          const result = await findLinuxChromiumPreview(version, home);
           console.log(options.json ? JSON.stringify(result) : result.executablePath);
           return;
         }
@@ -31,7 +37,7 @@ export function registerWhichCommand(program: Command): void {
           return;
         }
         if (options.provider !== snapshotProvider) {
-          throw new Error('Unsupported provider. Use chromium-snapshot, chrome-for-testing, or firefox-mozilla.');
+          throw new Error('Unsupported provider. Use chromium-snapshot, chrome-for-testing, firefox-mozilla, or chromium-linux-preview.');
         }
         const { AmbiguousChromiumRegistryError, decodeChromiumLocatorRegistry } =
           await import('../lib/chromium-locator-registry.js');
