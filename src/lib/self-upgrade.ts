@@ -55,6 +55,8 @@ const managers: readonly Manager[] = ['npm', 'pnpm', 'yarn'];
 const stableVersion =
   /^(?:0|[1-9]\d{0,14})\.(?:0|[1-9]\d{0,14})\.(?:0|[1-9]\d{0,14})$/;
 const basicRange = /^([~^]?)((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/;
+const pnpmAgeBlock = 'pnpm’s minimum release-age policy blocks the latest chvm.';
+const pnpmAgeRefusal = pnpmAgeBlock + ' Try again when the release is eligible.';
 const refusal =
   'Cannot prove which package manager and install owns this chvm. Use the original package manager to upgrade it in the original scope.';
 
@@ -440,9 +442,7 @@ function managerRunner(
         (result.stderr ?? '') + '\n' + (result.stdout ?? '')
       )
     ) {
-      throw new Error(
-        'pnpm’s minimum release-age policy blocks the latest chvm. Try again when the release is eligible.'
-      );
+      throw new Error(pnpmAgeRefusal);
     }
     if (
       name === 'pnpm' &&
@@ -665,18 +665,34 @@ function checkPnpmReleaseAge(target: Target, expected: string): void {
   const stamp = typeof published === 'string' ? Date.parse(published) : NaN;
   const wallTime = Date.now();
   const rawReference = modern ? readSetting('referenceTime') : undefined;
+  const cutoff =
+    rawReference === undefined ? undefined : Date.parse(rawReference);
   const reference =
-    rawReference === undefined
-      ? wallTime
-      : Math.min(wallTime, Date.parse(rawReference));
+    cutoff === undefined ? wallTime : Math.min(wallTime, cutoff);
   if (!Number.isFinite(stamp) || !Number.isFinite(reference)) {
     throw new Error(
       'Could not verify that the latest chvm meets pnpm’s release-age policy. The installation was not changed.'
     );
   }
-  if (stamp > reference - minimum * 60_000) {
+  const requiredAge = minimum * 60_000;
+  if (stamp > reference - requiredAge) {
+    // Explain the existing refusal only when the eligibility instant is exact
+    // and representable. The comparison above remains the source of truth.
+    const eligibleAt = stamp + requiredAge;
+    const date = new Date(eligibleAt);
+    if (
+      !Number.isSafeInteger(requiredAge) ||
+      !Number.isSafeInteger(eligibleAt) ||
+      !Number.isFinite(date.getTime())
+    )
+      throw new Error(pnpmAgeRefusal);
+    if (cutoff !== undefined && cutoff < eligibleAt)
+      throw new Error(
+        pnpmAgeBlock +
+          ' Waiting alone won’t make this version eligible: pnpm’s configured reference time is earlier than the eligibility time.'
+      );
     throw new Error(
-      'pnpm’s minimum release-age policy blocks the latest chvm. Try again when the release is eligible.'
+      pnpmAgeBlock + ' Earliest retry (UTC): ' + date.toISOString() + '.'
     );
   }
 }

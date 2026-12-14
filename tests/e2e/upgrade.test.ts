@@ -135,6 +135,11 @@ describe('chvm upgrade (bundled CLI, no actual package-manager process or networ
 const cp = require('node:child_process');
 const fs = require('node:fs');
 const { EventEmitter } = require('node:events');
+if (process.env.TEST_PNPM_NOW !== undefined) {
+  const clock = Date.parse(process.env.TEST_PNPM_NOW);
+  if (!Number.isFinite(clock)) throw new Error('invalid fixture clock');
+  Date.now = () => clock;
+}
 require('node:https').request = (address, _options, done) => {
   const url = new URL(String(address));
   if (url.origin !== 'https://o4504731452833792.ingest.us.sentry.io' ||
@@ -178,10 +183,13 @@ cp.spawnSync = (command, args, opts) => {
     if (opts.env.FAIL_GLOBAL_PROBE) return { status: 1, stdout: '', stderr: 'unavailable' };
     return ok(spec.sandboxGlobal);
   }
-  if (args[0] === 'config') return ok(args[2] === 'minimumReleaseAge'
-    ? opts.env.TEST_PNPM_MINIMUM_AGE || 'undefined' : 'undefined');
+  if (args[0] === 'config') return ok({
+    minimumReleaseAge: opts.env.TEST_PNPM_MINIMUM_AGE,
+    'minimum-release-age': opts.env.TEST_PNPM_MINIMUM_AGE,
+    referenceTime: opts.env.TEST_PNPM_REFERENCE,
+  }[args[2]] ?? 'undefined');
   if (args[0] === 'view' && args[2] === 'time') return result({
-    [spec.registryLatest]: opts.env.TEST_PNPM_FRESH === '1' ? new Date().toISOString() : '2025-01-01T00:00:00Z',
+    [spec.registryLatest]: opts.env.TEST_PNPM_PUBLISHED ?? '2025-01-01T00:00:00Z',
   });
   if (args[0] === 'view') return result(spec.registryLatest);
   if (args[0] === 'info') return result({ type: 'inspect', data: spec.registryLatest });
@@ -191,6 +199,9 @@ cp.spawnSync = (command, args, opts) => {
   }
   if (['add','install'].includes(args[0]) || (args[0]==='global' && args[1]==='add')) {
     if (opts.env.FAIL_TEST_UPGRADE) return { status: 2, stdout: '', stderr: 'secret auth header' };
+    if (opts.env.FAIL_TEST_PNPM_AGE) return {
+      status: 1, stdout: 'ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION fixture-private details', stderr: '',
+    };
     if (opts.env.FAIL_TEST_PNPM_STORE) return {
       status: 1, stdout: 'ERR_PNPM_UNEXPECTED_VIRTUAL_STORE fixture-private store path', stderr: '',
     };
@@ -337,22 +348,102 @@ cp.spawnSync = (command, args, opts) => {
     expect(readFileSync(manifest, 'utf8')).toBe(original);
   });
 
+  const policyClock = {
+    TEST_PNPM_NOW: '2026-04-01T08:00:00.000Z',
+    TEST_PNPM_PUBLISHED: '2026-04-01T11:00:00.123+03:30',
+  };
+
+  function expectPnpmAgeRefusal(
+    env: Record<string, string>,
+    message: string
+  ): string {
+    const f = fixture('pnpm', 'global', '12.21.0');
+    const response = f.run({ ...policyClock, ...env });
+    expect(response.status).toBe(1);
+    expect(response.stderr).toContain(message);
+    expect(f.calls().some(call => call.args[0] === 'add')).toBe(false);
+    expect(JSON.parse(readFileSync(f.receipt, 'utf8')).version).toBe(original);
+    expect(readFileSync(f.registry, 'utf8')).toBe('keep');
+    return response.stderr;
+  }
+
   it.each(['1440', 'undefined'])(
-    'does not make a pnpm exception for release-age %s',
+    'refuses pnpm release-age %s and reports the verified UTC retry time',
     minimumAge => {
-      const f = fixture('pnpm', 'global', '12.21.0');
-      const response = f.run({
-        TEST_PNPM_MINIMUM_AGE: minimumAge,
-        TEST_PNPM_FRESH: '1',
-      });
-      expect(response.status).toBe(1);
-      expect(response.stderr).toContain('minimum release-age policy blocks');
-      expect(f.calls().flatMap(c => c.args)).not.toContain('add');
-      expect(JSON.parse(readFileSync(f.receipt, 'utf8')).version).toBe(
-        original
+      expectPnpmAgeRefusal(
+        { TEST_PNPM_MINIMUM_AGE: minimumAge },
+        'Earliest retry (UTC): 2026-04-02T07:30:00.123Z.'
       );
     }
   );
+
+  it.each(['2026-04-01T07:45:00Z', '2026-04-01T08:15:00Z'])(
+    'explains that waiting cannot overcome pnpm’s early fixed reference %s',
+    reference => {
+      const stderr = expectPnpmAgeRefusal(
+        { TEST_PNPM_MINIMUM_AGE: '60', TEST_PNPM_REFERENCE: reference },
+        'Waiting alone won’t make this version eligible'
+      );
+      expect(stderr).not.toContain('Earliest retry');
+    }
+  );
+
+  it('reports the earliest UTC retry when a future reference permits waiting', () => {
+    expectPnpmAgeRefusal(
+      { TEST_PNPM_MINIMUM_AGE: '60', TEST_PNPM_REFERENCE: '2026-04-01T09:00:00Z' },
+      'Earliest retry (UTC): 2026-04-01T08:30:00.123Z.'
+    );
+  });
+
+  it('accepts pnpm’s exact eligibility boundary without a timing margin', () => {
+    const f = fixture('pnpm', 'global', '12.21.0');
+    const boundary = '2026-04-01T08:30:00.123Z';
+    const response = f.run({
+      ...policyClock,
+      TEST_PNPM_MINIMUM_AGE: '60',
+      TEST_PNPM_REFERENCE: boundary,
+      TEST_PNPM_NOW: boundary,
+    });
+    expect(response.status).toBe(0);
+    expect(f.calls().filter(call => call.args[0] === 'add')).toHaveLength(1);
+    expect(JSON.parse(readFileSync(f.receipt, 'utf8')).version).toBe(upgraded);
+  });
+
+  it.each<[Record<string, string>]>([
+    [{ TEST_PNPM_PUBLISHED: '+275760-09-12T23:59:30.000Z', TEST_PNPM_MINIMUM_AGE: '1' }],
+    [{ TEST_PNPM_MINIMUM_AGE: String(Number.MAX_SAFE_INTEGER) }],
+  ])('keeps neutral pnpm wording if the retry date is out of range: %j', env => {
+    const stderr = expectPnpmAgeRefusal(env, 'Try again when the release is eligible.');
+    expect(stderr).not.toContain('Earliest retry');
+  });
+
+  it.each<[Record<string, string>]>([
+    [{ TEST_PNPM_PUBLISHED: 'not a verified date' }],
+    [{ TEST_PNPM_REFERENCE: 'not a verified date' }],
+  ])('preserves the pnpm verification refusal on invalid dates: %j', env => {
+    const stderr = expectPnpmAgeRefusal(
+      env, 'Could not verify that the latest chvm meets pnpm’s release-age policy.'
+    );
+    expect(stderr).not.toContain('Earliest retry');
+  });
+
+  it('preserves the pnpm settings refusal on unsafe minimum ages', () => {
+    expectPnpmAgeRefusal(
+      { TEST_PNPM_MINIMUM_AGE: String(Number.MAX_SAFE_INTEGER + 1) },
+      'Could not verify pnpm release-age settings.'
+    );
+  });
+
+  it('keeps the pnpm native refusal neutral without verified retry evidence', () => {
+    const f = fixture('pnpm', 'global', '12.21.0');
+    const response = f.run({ FAIL_TEST_PNPM_AGE: '1' });
+    expect(response.status).toBe(1);
+    expect(response.stderr).toContain('Try again when the release is eligible.');
+    expect(response.stderr).not.toContain('Earliest retry');
+    expect(response.stderr).not.toContain('fixture-private details');
+    expect(f.calls().filter(call => call.args[0] === 'add')).toHaveLength(1);
+    expect(JSON.parse(readFileSync(f.receipt, 'utf8')).version).toBe(original);
+  });
 
   it('refuses conflicting lockfiles without querying or updating a registry', () => {
     const f = fixture('npm', 'local', '11.21.3');
