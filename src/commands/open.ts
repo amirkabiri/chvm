@@ -157,6 +157,12 @@ export async function openCommand(
     const args: string[] = [`--user-data-dir=${profileDir}`];
     if (preview) {
       console.warn('Historical Chromium preview: use trusted local test pages, not everyday browsing.');
+      const { version: label, revision } = versionToOpen;
+      if (label === '50.0.2661.0' && String(revision) === '378085') {
+        console.warn('Known Apple Silicon issue: this Chromium build showed a blank window on a tested M1 (chvm issue #353).');
+      } else if (label === '80.0.3987.0' && String(revision) === '722274') {
+        console.warn('Known Apple Silicon issue: this Chromium build closed before showing its toolbar on a tested M1 (chvm issue #353).');
+      }
       args.push('about:blank');
     }
     if (options.disableCors) {
