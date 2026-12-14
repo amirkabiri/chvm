@@ -118,17 +118,22 @@ try {
     return v.result.value;
   }
   async function recordPhase(label, isReady, count, deadline) {
-    await poll(async()=>{ const p=await probe(); return p?.visible&&isReady(p.painted)&&live?.exitCode===null; },deadline);
+    console.log('Awaiting live terminal phase: '+label);
+    await poll(async()=>{ const p=await probe(); return p?.visible&&isReady(p.buffer)&&isReady(p.painted)&&live?.exitCode===null; },deadline);
     for(let n=0;n<count;n++) {
       const p=await probe();
-      assert.ok(p?.visible&&isReady(p.painted),'Expected terminal phase ceased before enough live frames.');
+      assert.ok(p?.visible&&isReady(p.buffer)&&isReady(p.painted),'Expected terminal phase ceased before enough live frames.');
       const bytes=Buffer.from((await cdp('Page.captureScreenshot',{format:'jpeg',quality:85,captureBeyondViewport:false})).data,'base64');
       assert.ok(bytes.length>1000&&bytes.length<845000);
       assert.equal(bytes.subarray(0,3).toString('hex'),'ffd8ff');
       await writeFile(join(output,'terminal-'+label+'-'+String(n).padStart(3,'0')+'.jpg'),bytes,{flag:'wx'});
       await sleep(100);
     }
+    await writeFile(join(scratch,'gate-'+label+'-end'),'ok',{flag:'wx'});
+    console.log('Verified real rendered terminal phase: '+label);
   }
+  await poll(async()=>{const p=await probe();return p?.visible&&served===1&&live?.exitCode===null;});
+  await writeFile(join(scratch,'gate-ls-start'),'ok',{flag:'wx'});
   await recordPhase('ls',t=>t.includes('$ chvm ls')&&t.includes('138.0.7204.185')&&!t.includes('chvm install'),9,16000);
   await recordPhase('install',t=>t.includes('$ chvm install 138 --quiet')&&!t.includes('* installed'),8,6000);
   await recordPhase('installed',t=>t.includes('138.0.7204.185')&&t.includes('* installed')&&!t.includes('chvm open'),10,85000);
@@ -136,6 +141,11 @@ try {
   await poll(async()=>childExit===0,7000);
   assert.equal(served,1); assert.ok(streamBytes>100&&streamBytes<65536);
   console.log('Recorded live terminal frames of chvm ls, install 138 --quiet, ls with installed marker and open 138 with real CLI output.');
+} catch(error) {
+  const p=await readFile(join(scratch,'shell-preflight.txt'),'utf8').catch(()=>null);
+  const safePreflight=p && /^inputRedirected=(?:True|False);outputRedirected=(?:True|False)$/.test(p) ? p : 'missing or invalid';
+  console.error('Viewer refusal facts: '+JSON.stringify({served,childExit,streamBytes,safePreflight}));
+  throw error;
 } finally {
   ws?.close();
   if(live?.exitCode===null)live.kill();

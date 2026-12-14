@@ -1,5 +1,10 @@
 $ErrorActionPreference = 'Stop'
 $root = $env:CHVM_DEMO_STAGE
+$summary = "inputRedirected=$([Console]::IsInputRedirected);outputRedirected=$([Console]::IsOutputRedirected)"
+if ($root -and $env:GITHUB_ACTIONS -ceq 'true' -and $env:GITHUB_REPOSITORY -ceq 'amirkabiri/chvm' -and
+    $env:GITHUB_HEAD_REF -ceq 'test/readme-live-pty-chromium') {
+  [IO.File]::WriteAllText((Join-Path $root 'shell-preflight.txt'), $summary)
+}
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne 'amirkabiri/chvm' -or
     $env:GITHUB_HEAD_REF -cne 'test/readme-live-pty-chromium' -or -not $root -or
     [Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { throw 'Expected owned live Windows ConPTY.' }
@@ -11,18 +16,26 @@ function chvm {
   }
   if ($LASTEXITCODE -ne 0) { throw 'Published chvm command failed.' }
 }
+function Await-CaptureGate([string]$name) {
+  $until = [DateTime]::UtcNow.AddSeconds(25)
+  while (-not (Test-Path -LiteralPath (Join-Path $root ('gate-' + $name)))) {
+    if ([DateTime]::UtcNow -gt $until) { throw 'Viewer did not acknowledge the expected phase.' }
+    Start-Sleep -Milliseconds 80
+  }
+}
+Await-CaptureGate 'ls-start'
 Write-Host '$ chvm ls' -ForegroundColor Cyan
 chvm ls
-Start-Sleep -Milliseconds 2600
+Await-CaptureGate 'ls-end'
 
 Write-Host '$ chvm install 138 --quiet' -ForegroundColor Cyan
 # Quiet mode leaves the disposable native installation path off the screen.
-Start-Sleep -Milliseconds 1800
+Await-CaptureGate 'install-end'
 chvm install 138 --quiet
 
 Write-Host '$ chvm ls' -ForegroundColor Cyan
 chvm ls
-Start-Sleep -Milliseconds 2700
+Await-CaptureGate 'installed-end'
 [IO.File]::WriteAllText((Join-Path $root 'install.ready'), 'done')
 
 $until = [DateTime]::UtcNow.AddSeconds(110)
@@ -33,4 +46,4 @@ while (-not (Test-Path -LiteralPath (Join-Path $root 'open.ready'))) {
 Write-Host '$ chvm open 138' -ForegroundColor Cyan
 chvm open 138
 [IO.File]::WriteAllText((Join-Path $root 'open.done'), 'done')
-Start-Sleep -Milliseconds 2600
+Await-CaptureGate 'open-end'
