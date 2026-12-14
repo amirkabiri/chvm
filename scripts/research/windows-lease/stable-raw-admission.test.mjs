@@ -15,6 +15,7 @@ const gitEnv = {
 const root = mkdtempSync(join(process.env.RUNNER_TEMP || tmpdir(), 'chvm-raw-admission-'));
 const cwd = join(root, 'package');
 mkdirSync(cwd);
+writeFileSync(join(root, 'empty-global-npmrc'), '');
 mkdirSync(join(cwd, 'dist'));
 const write = (name, value) => writeFileSync(join(cwd, name), value, { flag: 'wx' });
 write('package.json', JSON.stringify({ name: 'chvm', version: '0.0.1', files: ['dist/*', 'CHANGELOG.md'] }) + '\n');
@@ -38,7 +39,7 @@ function pack(label) {
   execFileSync('npm', ['pack', '--offline', '--ignore-scripts', '--pack-destination', destination], {
     cwd, env: {
       PATH: process.env.PATH, HOME: root, LANG: 'C.UTF-8', LC_ALL: 'C',
-      npm_config_userconfig: '/dev/null', npm_config_globalconfig: '/dev/null',
+      npm_config_userconfig: '/dev/null', npm_config_globalconfig: join(root, 'empty-global-npmrc'),
       npm_config_cache: join(root, 'cache'), npm_config_audit: 'false', npm_config_update_notifier: 'false',
     }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000,
   });
