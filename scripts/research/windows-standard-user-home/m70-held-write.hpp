@@ -40,10 +40,10 @@ static Measurement write_one(HANDLE parent, const FILE_ID_INFO& expected_parent,
                              PSID user, const inventory::File& spec, Read&& read) {
   need(identical(expected_parent, inert_tx::admitted(parent, user, expected_parent, true)),
        "recheck held staged member parent");
-  const auto leaf = fixed_leaf(spec.leaf);
+  const auto member_leaf = fixed_leaf(spec.leaf);
   // Share only read: an existing leaf refuses, and no second writer or rename
   // is admitted during this member's write/verification.
-  Handle file(inert_tx::opened(parent, leaf, nt_create,
+  Handle file(inert_tx::opened(parent, member_leaf, nt_create,
       inert_tx::file_reader | FILE_WRITE_DATA, false, FILE_SHARE_READ));
   const auto before = inert_tx::admitted(file.value, user, expected_parent, false);
   std::array<unsigned char, 65536> bytes{};
@@ -104,9 +104,9 @@ class Stage {
     need(identical(root_id_, inert_tx::admitted(root_, user_, root_id_, true)),
          "stage is the exact admitted held root");
     for (std::size_t i = 0; i < parents_.size(); ++i) {
-      const auto leaf = fixed_leaf(inventory::directory_name(kParents[i]));
+      const auto directory_leaf = fixed_leaf(inventory::directory_name(kParents[i]));
       parents_[i] = std::make_unique<Handle>(inert_tx::opened(
-          root_, leaf, nt_open, inert_tx::directory_data, true));
+          root_, directory_leaf, nt_open, inert_tx::directory_data, true));
       parent_ids_[i] = inert_tx::admitted(parents_[i]->value, user_, root_id_, true);
       need(!identical(parent_ids_[i], root_id_), "held staged child is not the stage root");
       for (std::size_t j = 0; j < i; ++j)
