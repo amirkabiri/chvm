@@ -14,7 +14,9 @@ const version = '140.0esr';
 const archive = 'https://archive.mozilla.org/pub/firefox/releases/140.0esr/linux-x86_64/en-US/firefox-140.0esr.tar.xz';
 const supported = process.platform === 'linux' && process.arch === 'x64' && process.getuid?.() !== 0;
 const osRelease = supported && existsSync('/etc/os-release') ? readFileSync('/etc/os-release', 'utf8') : '';
-const supportsNativeStaging = /^ID="?ubuntu"?$/m.test(osRelease) && /^VERSION_ID="?24\.04"?$/m.test(osRelease);
+// This extra qualification must not make Python a dependency of normal CLI tests.
+const supportsNativeStaging = /^ID="?ubuntu"?$/m.test(osRelease)
+  && /^VERSION_ID="?24\.04"?$/m.test(osRelease) && existsSync('/usr/bin/python3');
 
 describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
   let temp: string;
@@ -284,6 +286,7 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
       const resource = join(root, 'providers', 'firefox-mozilla', 'linux64');
       let release;
       try {
+        // The installer retries this resource; the fixture checks its immediate contention result.
         release = await lockfile.lock(resource, { retries: 0 });
       } catch (error) {
         if (error.code !== 'ELOCKED') throw error;
