@@ -16,6 +16,7 @@ import {
   resolve,
   sep,
 } from 'node:path';
+import { isTemporaryPackageRunnerPath } from './package-runner-path.js';
 
 type Manager = 'npm' | 'pnpm' | 'yarn';
 type Group = 'dependencies' | 'devDependencies';
@@ -169,7 +170,7 @@ function readRunningCopy(argv: string | undefined): RunningCopy {
     !version ||
     basename(packagePath) !== 'chvm' ||
     !segments.includes('node_modules') ||
-    segments.some(segment => /^(_npx|dlx|dlx-.*|xfs-.*)$/i.test(segment))
+    isTemporaryPackageRunnerPath(packagePath, invoked, lexical)
   ) {
     throw new Error(refusal);
   }
