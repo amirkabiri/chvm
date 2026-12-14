@@ -1,26 +1,29 @@
-# chvm: Chromium Version Manager
+# chvm
 
-Install exact browser builds side by side. Reproduce frontend bugs without replacing your everyday browser.
+**Launch the Chromium version your bug happens on.**
 
-[![Same CSS, different results: Chromium 108 needs the fallback; Chromium 138 renders both swatches.](https://raw.githubusercontent.com/amirkabiri/chvm/main/docs/assets/color-mix-comparison.svg)](https://github.com/amirkabiri/chvm/blob/main/docs/compatibility-color-mix.md)
+Testing a bug that only shows up in an older Chrome? Install and open the exact Chromium build without replacing your everyday browser.
 
-[Documentation and getting started](https://amirkabiri.github.io/chvm/)
+## Open Chromium 138
 
-## Try it
-
-**Apple Silicon macOS or Windows x64 · Node.js 20+**
-
-On a Mac, `node -p process.arch` should print `arm64`.
+**Apple Silicon macOS or Windows x64 · Node.js 20+**  
+On Apple Silicon, use native arm64 Node.
 
 ```sh
-npx --yes chvm@1.16.1 update
-npx --yes chvm@1.16.1 install 1465706
-npx --yes chvm@1.16.1 which 1465706
+npm install -g chvm
+chvm update
+chvm install 1465706
 ```
 
-**Ubuntu 22.04 x64?** [Compare Chrome 156 and 158 in Playwright or Cypress](https://amirkabiri.github.io/chvm/#ci-quick-start).
+Disconnect from the internet before launching the historical build, and use trusted local test pages only.
 
-[Supported builds](https://github.com/amirkabiri/chvm/blob/main/docs/verified-browser-coverage.md) · [Commands, browsers, and proxies](https://github.com/amirkabiri/chvm/blob/main/docs/cli-guide.md) · [Report a compatibility issue](https://github.com/amirkabiri/chvm/issues/new?template=browser-compatibility.yml)
+```sh
+chvm open 1465706
+```
+
+Revision `1465706` opens Chromium `138.0.7204.0`. Use `chvm ls` to find another build.
+
+[Supported builds and limitations](https://github.com/amirkabiri/chvm/blob/main/docs/verified-browser-coverage.md) · [Getting started and Linux CI recipes](https://amirkabiri.github.io/chvm/) · [See a real CSS regression example](https://github.com/amirkabiri/chvm/blob/main/docs/compatibility-color-mix.md) · [Report a compatibility issue](https://github.com/amirkabiri/chvm/issues/new?template=browser-compatibility.yml)
 
 ## License
 
