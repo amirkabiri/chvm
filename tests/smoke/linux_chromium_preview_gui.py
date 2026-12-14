@@ -97,6 +97,20 @@ def owned_exe(pid, path, identity):
     return p.stat().st_uid == os.getuid() and os.readlink(link) == str(path) and (st.st_dev, st.st_ino) == identity
 
 
+def proc_lineage(pid, broker):
+    lineage = []
+    seen = set()
+    while pid > 1 and pid not in seen and len(lineage) < 20:
+        seen.add(pid)
+        data = (Path("/proc") / str(pid) / "stat").read_text()
+        fields = data[data.rfind(") ") + 2:].split()
+        lineage.append((pid, fields[19]))
+        if pid == broker:
+            return lineage
+        pid = int(fields[1])
+    return None
+
+
 def sandboxed_renderer(broker, path, identity, observed):
     broker_filters = int(process_stats(broker)["Seccomp_filters"])
     for entry in Path("/proc").iterdir():
@@ -104,24 +118,26 @@ def sandboxed_renderer(broker, path, identity, observed):
             continue
         try:
             pid = int(entry.name)
-            if pid == broker or os.getpgid(pid) != broker:
+            if pid == broker:
                 continue
-            start = proc_start(pid)
+            lineage = proc_lineage(pid, broker)
+            if not lineage:
+                continue
+            observed["sawBrowserDescendant"] = True
             args = commandline(pid)
             if b"--type=renderer" not in args:
                 continue
-            observed["sawRendererInBrowserGroup"] = True
+            observed["sawRendererDescendant"] = True
             s = process_stats(pid)
             if (s["NoNewPrivs"] != "1" or s["Seccomp"] != "2"
-                    or int(s["Seccomp_filters"]) <= broker_filters or proc_start(pid) != start):
+                    or int(s["Seccomp_filters"]) <= broker_filters or proc_lineage(pid, broker) != lineage):
                 continue
             observed["sawExpectedSandboxOnRenderer"] = True
-            if owned_exe(pid, path, identity):
+            if owned_exe(pid, path, identity) and proc_lineage(pid, broker) == lineage:
                 return True
-        except (OSError, KeyError, IndexError):
+        except (OSError, KeyError, IndexError, ValueError):
             continue
     return False
-
 
 def windows(pid):
     result = subprocess.run(["xdotool", "search", "--onlyvisible", "--pid", str(pid)],
@@ -175,7 +191,7 @@ def main():
     rendered = threading.Event()
     observed = {name: False for name in (
         'ownedVisibleWindow', 'pageGet', 'getExactVersion', 'getOwnedSocket', 'pagePost',
-        'postExactVersion', 'postOwnedSocket', 'postLayout137', 'sawRendererInBrowserGroup',
+        'postExactVersion', 'postOwnedSocket', 'postLayout137', 'sawBrowserDescendant', 'sawRendererDescendant',
         'sawExpectedSandboxOnRenderer', 'sawExactRendererImage', 'sawLocalPageTitle',
     )}
 
@@ -280,7 +296,7 @@ def main():
             wait_for(lambda: title in run("xdotool", "getwindowname", window), "Local title not in owned window")
             assert run("xdotool", "getwindowpid", window) == str(broker)
             print(json.dumps({"ownedVisibleWindow": True, "browserVersion": PIN, "trustedNonceLayout": 137,
-                              "exactOwnedLoopbackPeer": True, "liveRestrictedRendererInBrowserGroup": True}), flush=True)
+                              "exactOwnedLoopbackPeer": True, "liveRestrictedRendererDescendant": True}), flush=True)
         finally:
             print(json.dumps({"packedGuiObservations": observed}), flush=True)
             server.shutdown()
