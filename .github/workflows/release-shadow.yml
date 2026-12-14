@@ -113,7 +113,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-2025]
+        # Keep latest-macOS runtime coverage in cli-checks; use a distinct stock ARM image for this sealed-package test.
+        os: [ubuntu-latest, macos-15, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
@@ -123,6 +124,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.24.0'
+      - name: Require the stock Apple Silicon package-test target
+        if: matrix.os == 'macos-15'
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          [[ "$(sw_vers -productVersion)" == 15.* ]]
       - run: npm install --global npm@11.6.2
       - name: Require one immutable artifact ID
         shell: bash
