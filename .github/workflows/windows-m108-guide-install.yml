@@ -1,0 +1,29 @@
+name: Windows Chromium 108 guide install-only qualification
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-m108-guide-install.yml'
+      - 'scripts/fixtures/windows-m108-guide-install.ps1'
+
+permissions:
+  contents: read
+
+jobs:
+  install-only:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'test/windows-m108-guide-install'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '20.20.2'
+      - name: Verify the published CLI and compare its Windows install with the official ZIP
+        shell: pwsh
+        run: ./scripts/fixtures/windows-m108-guide-install.ps1
