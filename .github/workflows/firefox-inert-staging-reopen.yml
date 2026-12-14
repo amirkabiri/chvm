@@ -6,6 +6,8 @@ on:
       - '.github/workflows/firefox-inert-staging-reopen.yml'
       - 'scripts/research/firefox-held-receipt/staging-reopen-native.py'
       - 'tests/e2e/firefox-mozilla.test.ts'
+      - 'scripts/research/firefox-uninstall-plan/firefox_1539_inventory.py'
+      - 'scripts/research/firefox-uninstall-plan/firefox-153.9.0esr-linux64-en-US.inventory.jsonl'
 
 permissions:
   contents: read
