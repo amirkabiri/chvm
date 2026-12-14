@@ -486,12 +486,22 @@ try {
     });
     const temporaryCache = join(noticeDir, 'state.json');
     await writeFile(temporaryCache, seed, { mode: 0o600 });
+    const temporaryEntry = join(root, 'dist', 'cli.cjs');
     const temporary = await terminal(
-      [], temporaryHome, {}, process.execPath, [join(root, 'dist', 'cli.cjs')]
+      [], temporaryHome, {}, process.execPath, [temporaryEntry]
     );
     assert.equal(temporary.status, 0, label);
     assert.equal(temporary.stdout, initial.stdout, label);
     assert.equal(temporary.stderr, '', label);
+    assert.equal(await readFile(temporaryCache, 'utf8'), seed, label);
+    const catalog = 'available.' + platformCatalog + '.json';
+    await cp(join(updateHome, catalog), join(temporaryHome, catalog));
+    const temporaryUpdate = await terminal(
+      ['update'], temporaryHome, {}, process.execPath, [temporaryEntry]
+    );
+    assert.equal(temporaryUpdate.status, 0, label);
+    assert.match(temporaryUpdate.stdout, /Using cached list/, label);
+    assert.equal(temporaryUpdate.stderr, '', label);
     assert.equal(await readFile(temporaryCache, 'utf8'), seed, label);
   }
   assert.equal(originRequests.length, beforeTemporary);
