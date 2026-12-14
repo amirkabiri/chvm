@@ -1,3 +1,20 @@
+## [1.20.2](https://github.com/amirkabiri/chvm/compare/v1.20.1...v1.20.2) (2026-12-14)
+
+### 🐛 Bug Fixes
+
+* explain why detect does not show Google Chrome ([#481](https://github.com/amirkabiri/chvm/issues/481)) ([d9f3137](https://github.com/amirkabiri/chvm/commit/d9f31375aaf8b7cc21fab3e46da5f065ea264881))
+
+### 📚 Documentation
+
+* distinguish Apple Silicon preview installs from launches ([#476](https://github.com/amirkabiri/chvm/issues/476)) ([9e65db8](https://github.com/amirkabiri/chvm/commit/9e65db813c2e1cd9c333197fb0f937edd970aae1)), references [#142](https://github.com/amirkabiri/chvm/issues/142)
+* distinguish shipped Firefox features from roadmap proposals ([#478](https://github.com/amirkabiri/chvm/issues/478)) ([1532f90](https://github.com/amirkabiri/chvm/commit/1532f90c2dae14f3510ec7b751fede4959655050))
+* record stock Windows and Linux historical qualification scope ([#480](https://github.com/amirkabiri/chvm/issues/480)) ([8545002](https://github.com/amirkabiri/chvm/commit/85450023609c54643fd1eb9993d6abb0e4404f2e))
+
+### ✅ Tests
+
+* reject unlisted native members before package install ([#477](https://github.com/amirkabiri/chvm/issues/477)) ([55efd8b](https://github.com/amirkabiri/chvm/commit/55efd8b01b6b8763e21c1821f9a828172ff2f472)), references [#375](https://github.com/amirkabiri/chvm/issues/375)
+* verify Chromium 92 direct Linux dependencies on Ubuntu 24.04 ([#479](https://github.com/amirkabiri/chvm/issues/479)) ([cec3f60](https://github.com/amirkabiri/chvm/commit/cec3f602cf27e5bbabac3e30f6b344a54194914b))
+
 ## [1.20.1](https://github.com/amirkabiri/chvm/compare/v1.20.0...v1.20.1) (2026-12-13)
 
 ### 🐛 Bug Fixes
