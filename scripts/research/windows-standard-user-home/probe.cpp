@@ -345,7 +345,8 @@ static std::wstring upper_ascii(std::wstring text) {
 #include "inert-transaction-restart.hpp"
 #include "m70-held-write.hpp"
 
-static void check_siblings() {
+static int check_siblings() {
+  int custody_outcome = 0;
   Handle token;
   win(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value), "open standard profile token");
   const auto owner = user_sid(token.value);
@@ -408,6 +409,7 @@ static void check_siblings() {
       {
         Handle writable(inert_tx::opened(home, preview_name, nt_open, inert_tx::directory_data, true));
         m70_held_write::check_inert(writable.value, preview_id, user);
+        custody_outcome = m70_held_write::check_retained_custody(writable.value, preview_id, user);
       }
       inert_restart::run(nonce, owner, user, ordinary.value, preview.value, ordinary_id, preview_id);
     }
@@ -425,6 +427,7 @@ static void check_siblings() {
     throw;
   }
   std::cout << "User-owned sibling identities stayed distinct; case alias matched only ordinary; held preview rename refused and unheld control succeeded.\n";
+  return custody_outcome;
 }
 
 static int child_failure(const Failure& e) {
@@ -479,8 +482,7 @@ int wmain(int argc, wchar_t** argv) {
   }
   if (argc == 2 && std::wstring_view(argv[1]) == L"--inspect-profile") {
     try {
-      check_siblings();
-      return 0;
+      return check_siblings();
     } catch (const Failure& e) {
       return child_failure(e);
     }
@@ -532,7 +534,14 @@ int wmain(int argc, wchar_t** argv) {
         std::cerr << "Profile fixture stage/code: " << ((code >> 16) & 0xff)
                   << "/" << (code & 0xffff) << "\n";
       }
-      need(code == 0, "standard-user profile proof failed", code);
+      need(code == 0 || code == m70_held_write::commit_access_refused ||
+           code == m70_held_write::commit_share_refused, "standard-user profile proof failed", code);
+      if (code == 0)
+        std::cout << "M70_RETAINED_CUSTODY: no-replace promotion preserved held stage, child and measured member.\n";
+      else
+        std::cout << "M70_RETAINED_CUSTODY_BLOCKED: native status "
+                  << (code == m70_held_write::commit_access_refused ? "C0000022" : "C0000043")
+                  << "; held objects unchanged; no retry.\n";
       std::cout << "M70_STAGED_WRITER_PROOF: same-handle digest, unknown-member refusal, and sticky short-input refusal passed.\n";
       std::cout << "Held Windows inert write, relative commit, exact lookup, duplicate refusal and cleanup passed inside the unchanged sibling leases.\n";
       std::cout << "Fresh verified standard-user process found only the complete inert commit after its writer exited; control and record bytes survived, bounded cleanup passed.\n";
