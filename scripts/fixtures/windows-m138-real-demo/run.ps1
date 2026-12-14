@@ -18,6 +18,7 @@ $env:npm_config_registry = 'https://registry.npmjs.org/'
 $env:npm_config_ignore_scripts = 'true'
 $env:npm_config_cache = Join-Path $root 'npm-cache'
 $null = New-Item -ItemType Directory -Path $root,$consumer,$evidence
+$env:CHVM_DEMO_STAGE = $root
 $env:CHVM_DEMO_EVIDENCE = $evidence
 $programFiles = [Environment]::GetFolderPath('ProgramFiles')
 $mintty = Join-Path $programFiles 'Git\usr\bin\mintty.exe'
@@ -63,7 +64,6 @@ try {
   $probe.Dispose()
 }
 
-$env:CHVM_DEMO_STAGE = $root
 
 $version = '1.20.5'
 $revision = '1465706'
