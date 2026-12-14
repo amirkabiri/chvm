@@ -1,0 +1,100 @@
+name: Released Apple Silicon Chromium 70 install-only qualification
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/apple-silicon-readme-m70-install.yml'
+      - 'scripts/check-released-m70-eap.py'
+
+permissions:
+  contents: read
+
+jobs:
+  released-m70:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.24.0'
+      - name: Verify released bytes and install Chromium 70 without launching it
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(node -p 'process.platform + "/" + process.arch')" = darwin/arm64
+          os="$(/usr/bin/sw_vers -productVersion)"
+          [[ "$os" == 15.* ]]
+          test -n "${ImageVersion:-}" || { echo 'Stock runner image metadata was unavailable.' >&2; exit 1; }
+          printf 'Runner image: %s; macOS: %s (%s); Node: %s; native arm64\n' \
+            "$ImageVersion" "$os" "$(/usr/bin/sw_vers -buildVersion)" "$(node --version)"
+
+          umask 077
+          scratch="$(mktemp -d "$RUNNER_TEMP/chvm-released-m70.XXXXXXXX")"
+          export HOME="$scratch/home" CHVM_HOME="$scratch/browser-home" npm_config_cache="$scratch/npm-cache" TMPDIR="$scratch/tmp"
+          export CHVM_DISABLE_UPDATE_CHECK=1 CHVM_ERROR_REPORTING=0 CHVM_TELEMETRY=off
+          unset CHVM_APPLE_SILICON_PREVIEW CHVM_PREVIEW_PYTHON NODE_OPTIONS
+          mkdir -m 0700 "$HOME" "$CHVM_HOME" "$scratch/client" "$TMPDIR"
+          cd "$scratch/client"
+          curl --proto '=https' --fail --silent --show-error --max-time 40 --max-filesize 304233 \
+            -o chvm-1.20.5.tgz https://registry.npmjs.org/chvm/-/chvm-1.20.5.tgz
+          node --input-type=commonjs - <<'NODE'
+          const assert = require('node:assert/strict'), crypto = require('node:crypto'), fs = require('node:fs');
+          const bytes = fs.readFileSync('chvm-1.20.5.tgz');
+          assert.equal(bytes.length, 304233);
+          assert.equal('sha512-' + crypto.createHash('sha512').update(bytes).digest('base64'),
+            'sha512-dF2ohcmbhCPoUc59WIgOYzBL77b714DFAm8TL4caXb3YXpQCNJum0teVHYgfz/jiWzsiZqyMTEYWoOkKc3UpbA==');
+          console.log('Verified exact npm chvm@1.20.5 tarball and release SRI.');
+          NODE
+          npm install --offline --ignore-scripts --no-save --no-package-lock --no-audit --no-fund ./chvm-1.20.5.tgz \
+            > "$scratch/npm.log" 2>&1 || { echo 'Offline npm tarball install failed.' >&2; exit 1; }
+          export PATH="$scratch/client/node_modules/.bin:$PATH"
+          test "$(chvm --version 2>"$scratch/cli-version.err")" = 1.20.5
+          chvm ls --json > before.json 2>"$scratch/cli-before.err"
+          node --input-type=commonjs -e 'const s=require("./before.json"); require("node:assert/strict").ok(s.available.length === 0 && Object.keys(s.installed).length === 0, "Fresh home is not empty")'
+          # This runner Python drives a PTY only, never the actual installer.
+          "$(command -v python3)" -I -B "$GITHUB_WORKSPACE/scripts/check-released-m70-eap.py" "$(command -v chvm)"
+          chvm ls --json > enabled.json 2>"$scratch/cli-enabled.err"
+          node --input-type=commonjs - <<'NODE'
+          const assert = require('node:assert/strict');
+          const state = require('./enabled.json');
+          const rows = state.available.filter(row => row.version.startsWith('70.'));
+          assert.equal(rows.length, 1);
+          assert.equal(rows[0].version, '70.0.3538.0');
+          assert.equal(rows[0].chromium_main_branch_position, 587811);
+          assert.equal(rows[0].channel, 'Preview');
+          assert.equal(Object.keys(state.installed).length, 0);
+          NODE
+          if ! chvm install 70 > "$scratch/browser-install.log" 2>&1; then
+            if grep -Fq 'Install Python 3.11+ or set CHVM_PREVIEW_PYTHON to its absolute path.' "$scratch/browser-install.log"; then
+              echo 'The stock runner has no Python 3.11+ at the released CLI standard paths. No override or host change was made.' >&2
+            else
+              echo 'The released CLI could not install the selected Chromium 70 preview on this stock runner.' >&2
+            fi
+            exit 1
+          fi
+          chvm ls --json > installed.json 2>"$scratch/cli-installed.err"
+          # Locator is read-only; never execute the browser or a browser helper.
+          found="$(chvm which 587811 2>"$scratch/cli-which.err")"
+          LOCATED="$found" node --input-type=commonjs - <<'NODE'
+          const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+          const root = fs.realpathSync(process.env.CHVM_HOME);
+          const entry = require('./installed.json').installed;
+          assert.deepEqual(Object.keys(entry), ['70.0.3538.0']);
+          assert.equal(entry['70.0.3538.0'].revision, '587811');
+          const app = path.join(root, 'installs', '70.0.3538.0.app');
+          assert.ok(!fs.lstatSync(app).isSymbolicLink(), 'Managed app cannot be a link');
+          const binary = path.join(app, 'Contents', 'MacOS', 'Chromium');
+          assert.ok(fs.lstatSync(binary).isFile(), 'Expected a regular executable');
+          assert.equal(fs.realpathSync(binary), binary, 'Unexpected redirected managed executable');
+          assert.ok(fs.realpathSync(process.env.LOCATED) === binary, 'Locator identified a different executable');
+          NODE
+          test "$(/usr/bin/lipo -archs "$found" 2>"$scratch/lipo.err")" = x86_64
+          hash="$(/usr/bin/shasum -a 256 "$found" 2>"$scratch/hash.err" | cut -d ' ' -f 1)"
+          test "$hash" = 9132311d8f1a95998692f1b983c08ac3d2a01a888aadb276f6e80aeaf2769b80
+          printf 'M70 executable SHA-256 %s matches the official pinned archive member.\n' "$hash"
+          echo 'Verified chvm install 70: 70.0.3538.0 / 587811 / Intel x86_64. Browser launch and rendering not tested.'
