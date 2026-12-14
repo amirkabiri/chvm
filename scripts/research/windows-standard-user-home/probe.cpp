@@ -523,9 +523,8 @@ int wmain(int argc, wchar_t** argv) {
     win(CreateDirectoryW(base.c_str(), &bootstrap.attrs), "fresh synthetic harness directory");
     made_base = true;
     copy_fixture(executable_path().c_str(), stage);
-    const auto spool_source = full_m70_fixture::source_spool();
-    if (!spool_source.empty()) {
-      full_m70_fixture::stage_readonly_spool(spool_source, base);
+    if (full_m70_fixture::full_enabled()) {
+      full_m70_fixture::stage_readonly_spool(temp, base);
       profile_attempted = true;
       const DWORD writer = full_m70_fixture::run_worker(full_m70_fixture::writer_mode,
                                                           account, password, base, stage, sid);

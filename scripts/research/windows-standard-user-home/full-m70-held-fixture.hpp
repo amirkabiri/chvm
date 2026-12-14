@@ -11,21 +11,26 @@ constexpr auto payload_root = L"held-payload";
 constexpr auto cold_mode = L"--m70-archive-cold";
 constexpr auto writer_mode = L"--m70-archive-write";
 
-static std::wstring source_spool() {
-  std::array<wchar_t, MAX_PATH> value{};
-  const auto count = GetEnvironmentVariableW(L"CHVM_TEST_OFFICIAL_M70_SPOOL", value.data(),
-                                             static_cast<DWORD>(value.size()));
-  if (count == 0) return {};
-  need(count < value.size() && count >= 3 && value[1] == L':' && value[2] == L'\\',
-       "runner provides a bounded absolute private spool path");
-  return std::wstring(value.data(), count);
+static bool full_enabled() {
+  std::array<wchar_t, 2> mode{};
+  const auto count = GetEnvironmentVariableW(L"CHVM_TEST_OFFICIAL_M70", mode.data(),
+                                             static_cast<DWORD>(mode.size()));
+  if (count == 0) return false;
+  need(count == 1 && mode[0] == L'1', "select only the fixed full M70 fixture mode");
+  return true;
 }
 
-static void stage_readonly_spool(const std::wstring& source, const std::wstring& bootstrap) {
-  Handle input(CreateFileW(source.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                           FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-  need(input.value != INVALID_HANDLE_VALUE, "open exact runner-staged spool", GetLastError());
-  check_handle(input.value, false);
+static void stage_readonly_spool(const wchar_t* runner_slot, const std::wstring& bootstrap) {
+  std::wstring runner_path(runner_slot);
+  if (!runner_path.empty() && runner_path.back() == L'\\') runner_path.pop_back();
+  need(runner_path.size() > 3, "runner slot is not a drive root");
+  Handle runner_directory(CreateFileW(runner_path.c_str(), read_directory, hold_directory, nullptr, OPEN_EXISTING,
+                                     FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  need(runner_directory.value != INVALID_HANDLE_VALUE, "hold runner-owned spool directory",
+       GetLastError());
+  check_handle(runner_directory.value, true);
+  Handle input(inert_tx::opened(runner_directory.value, L"m70-verified.spool", nt_open,
+                                inert_tx::file_reader, false, FILE_SHARE_READ));
   LARGE_INTEGER length{};
   win(GetFileSizeEx(input.value, &length), "check runner spool length");
   need(length.QuadPart == static_cast<LONGLONG>(spool_size), "runner spool length is exact");
@@ -191,7 +196,7 @@ static DWORD run_worker(const wchar_t* role, const Account& account, DisposableP
     need(WaitForSingleObject(process.value, 135000) == WAIT_OBJECT_0, "full M70 native evidence deadline");
     DWORD code = 1;
     win(GetExitCodeProcess(process.value, &code), "read full M70 worker outcome");
-    need(code == 0, role == writer_mode ? "full M70 writer worker failed" : "cold M70 rehash worker failed", code);
+    need(code == 0, std::wstring_view(role) == writer_mode ? "full M70 writer worker failed" : "cold M70 rehash worker failed", code);
   } catch (...) {
     if (WaitForSingleObject(process.value, 0) != WAIT_OBJECT_0) {
       TerminateProcess(process.value, 96);

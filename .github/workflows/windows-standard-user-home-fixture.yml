@@ -64,11 +64,11 @@ jobs:
                 (Get-FileHash -LiteralPath $privateSpool -Algorithm SHA256).Hash.ToLowerInvariant() -ne '7d0f1a8e662a8bacc6949b57c50e99193e8f6ad56c20f948e18e69069a809fc1') {
               throw 'Private M70 spool does not match independently verified stream'
             }
-            $env:CHVM_TEST_OFFICIAL_M70_SPOOL = $privateSpool
+            $env:CHVM_TEST_OFFICIAL_M70 = '1'
             & (Join-Path $slot 'chvm-standard-home.exe')
             if ($LASTEXITCODE -ne 0) { throw 'Full native M70 writer or cold reader refused' }
           } finally {
-            Remove-Item Env:CHVM_TEST_OFFICIAL_M70_SPOOL -ErrorAction SilentlyContinue
+            Remove-Item Env:CHVM_TEST_OFFICIAL_M70 -ErrorAction SilentlyContinue
             $env:TEMP = $env:RUNNER_TEMP
             $env:TMP = $env:RUNNER_TEMP
             # The native fixture cleans its exact disposable user's profile.
