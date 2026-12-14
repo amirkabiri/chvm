@@ -1,0 +1,53 @@
+name: Stock Ubuntu 24.04 Chrome renderer control
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ubuntu24-stock-chrome-control.yml'
+      - 'scripts/research/linux-render-readiness/stock-control.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  stock-control:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.24.0'
+      - name: Check inert observer controls
+        run: node scripts/research/linux-render-readiness/stock-control.mjs --self-test
+      - name: Run only the stock executable in a loopback-only namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" -ne 0
+          . /etc/os-release
+          test "$ID:$VERSION_ID" = ubuntu:24.04
+          test -n "${ImageVersion:-}"
+          printf 'Observed stock runner image: %s\n' "$ImageVersion"
+          pkg=google-chrome-stable
+          version="$(dpkg-query -W -f='${Version}' "$pkg")"
+          test "$(dpkg-query -W -f='${Status} ${Architecture}' "$pkg")" = 'install ok installed amd64'
+          test "$(dpkg-query -S /opt/google/chrome/chrome)" = 'google-chrome-stable: /opt/google/chrome/chrome'
+          test "$(dpkg-query -S /opt/google/chrome/google-chrome)" = 'google-chrome-stable: /opt/google/chrome/google-chrome'
+          test "$(readlink -f /usr/bin/google-chrome)" = /opt/google/chrome/google-chrome
+          [[ "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)-[0-9]+$ ]]
+          exact="${BASH_REMATCH[1]}"
+          digest="$(sha256sum /opt/google/chrome/chrome | cut -d ' ' -f 1)"
+          printf 'Stock package %s, executable SHA-256 %s\n' "$version" "$digest"
+          root="$(mktemp -d "${RUNNER_TEMP}/chvm-stock-control.XXXXXXXX")"
+          host_net="$(readlink /proc/self/ns/net)"
+          node_bin="$(readlink -f "$(command -v node)")"
+          sudo --non-interactive unshare --net -- /bin/bash -ceu '
+            /usr/sbin/ip link set lo up
+            exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$2" \
+              "$3" "$4" "$2" "$5" "$6" "$7"
+          ' sh "$(id -un)" "$root" "$node_bin" "$GITHUB_WORKSPACE/scripts/research/linux-render-readiness/stock-control.mjs" "$host_net" "$exact" "$digest"
