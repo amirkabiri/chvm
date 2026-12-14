@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Exercise the packed Chromium Linux preview in one private, loopback-only X11 session."""
+import errno
+import hashlib
+import http.server
+import json
+import os
+from pathlib import Path
+import secrets
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import threading
+import time
+
+from firefox_profile_coexistence import owns_peer, peer_inode
+
+PIN = "93.0.4532.0"
+PROVIDER = "chromium-linux-preview"
+EXECUTABLE_SHA256 = "ad542ebc9ddb67c8cd1b5bf62bb1de216763835924cb19f15bb8b2cc379c5585"
+
+
+def run(*args, timeout=20):
+    return subprocess.run(args, check=True, text=True, capture_output=True, timeout=timeout).stdout.strip()
+
+
+def wait_for(test, message, timeout=18):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if result := test():
+            return result
+        time.sleep(0.1)
+    raise RuntimeError(message)
+
+
+def refuse_egress(host_net):
+    assert os.geteuid() != 0 and os.readlink("/proc/self/ns/net") != host_net
+    assert {name for _, name in socket.if_nameindex()} == {"lo"}
+    for family, address in [(socket.AF_INET, "203.0.113.1"), (socket.AF_INET6, "2001:db8::1")]:
+        routes = json.loads(run("/usr/sbin/ip", "-j", "-4" if family == socket.AF_INET else "-6",
+                                 "route", "show", "table", "all"))
+        assert all(r.get("dev") == "lo" and r.get("dst") != "default" for r in routes)
+        with socket.socket(family, socket.SOCK_STREAM) as sock:
+            sock.settimeout(2)
+            assert sock.connect_ex((address, 9)) in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.EADDRNOTAVAIL)
+
+
+def commandline(pid):
+    return (Path("/proc") / str(pid) / "cmdline").read_bytes().split(b"\0")[:-1]
+
+
+def process_stats(pid):
+    lines = (Path("/proc") / str(pid) / "status").read_text().splitlines()
+    return dict((key, value.strip()) for key, value in (line.split(":", 1) for line in lines if ":" in line))
+
+
+def proc_start(pid):
+    s = (Path("/proc") / str(pid) / "stat").read_text()
+    return s[s.rfind(") ") + 2:].split()[19]
+
+
+def owned_exe(pid, path, identity):
+    p = Path("/proc") / str(pid)
+    link = p / "exe"
+    st = link.stat()
+    return p.stat().st_uid == os.getuid() and os.readlink(link) == str(path) and (st.st_dev, st.st_ino) == identity
+
+
+def sandboxed_renderer(broker, path, identity):
+    broker_filters = int(process_stats(broker)["Seccomp_filters"])
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdecimal():
+            continue
+        try:
+            pid = int(entry.name)
+            if pid == broker or os.getpgid(pid) != broker or not owned_exe(pid, path, identity):
+                continue
+            start = proc_start(pid)
+            args = commandline(pid)
+            s = process_stats(pid)
+            if (b"--type=renderer" in args and s["NoNewPrivs"] == "1" and s["Seccomp"] == "2"
+                    and int(s["Seccomp_filters"]) > broker_filters and proc_start(pid) == start):
+                return True
+        except (OSError, KeyError, IndexError):
+            continue
+    return False
+
+
+def windows(pid):
+    result = subprocess.run(["xdotool", "search", "--onlyvisible", "--pid", str(pid)],
+                            text=True, capture_output=True, timeout=5)
+    return result.stdout.split() if result.returncode == 0 else []
+
+
+def main():
+    assert len(sys.argv) == 3 and os.environ.get("DISPLAY")
+    cli, host_net = sys.argv[1:]
+    refuse_egress(host_net)
+    request = ("93", "--provider", PROVIDER)
+    home = Path(os.environ["CHVM_HOME"])
+    provider = home / "providers" / PROVIDER
+    info = json.loads(run(cli, "which", *request, "--json"))
+    expected = provider / PIN / "chrome-linux" / "chrome"
+    assert info == dict(schemaVersion=1, provider=PROVIDER, versionLabel=PIN, revision="888991",
+                        executablePath=str(expected))
+    with expected.open("rb") as f:
+        digest = hashlib.sha256()
+        while chunk := f.read(1024 * 1024):
+            digest.update(chunk)
+        assert digest.hexdigest() == EXECUTABLE_SHA256
+    st = expected.stat()
+    identity = st.st_dev, st.st_ino
+    receipt = (provider / PIN / "verified-artifact.json").read_bytes()
+    assert "Installed Chromium " + PIN in run(cli, "install", *request, timeout=25)
+    assert (provider / PIN / "verified-artifact.json").read_bytes() == receipt
+    assert not (home / "installed.json").exists()
+    print(json.dumps({"packedExactLocator": True, "offlineInstallReuse": True, "unchangedReceipt": True}), flush=True)
+
+    profiles = provider / "launch-profiles"
+    assert not profiles.exists()
+    broker = 0
+    start = None
+    namespace = os.readlink("/proc/self/ns/net")
+    nonce = secrets.token_hex(16)
+    title = "CHVM M93 local " + nonce
+    rendered = threading.Event()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, status, body=b"", mime="text/plain; charset=utf-8"):
+            self.send_response(status)
+            self.send_header("Content-Type", mime)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; "
+                             + "script-src 'nonce-" + nonce + "'; connect-src 'self'")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def exact_peer(self):
+            return ("Chrome/" + PIN + " " in self.headers.get("User-Agent", "") and broker
+                    and owns_peer(broker, peer_inode(self.client_address[1], self.server.server_port)))
+
+        def do_GET(self):
+            if self.path != "/local/" + nonce or not self.exact_peer():
+                self.reply(404)
+                return
+            body = ("<!doctype html><title>Chromium preview</title>"
+                    "<div id='fixture' style='width:137px'>Exact Chromium 93</div>"
+                    f"<script nonce='{nonce}'>requestAnimationFrame(()=>requestAnimationFrame(async()=>{{"
+                    "const width=document.querySelector('#fixture').getBoundingClientRect().width;"
+                    f"const reply=await fetch('/done/{nonce}',{{method:'POST',body:String(width)}});"
+                    f"if(reply.ok)document.title='{title}';"
+                    " }));</script>").encode()
+            self.reply(200, body, "text/html; charset=utf-8")
+
+        def do_POST(self):
+            if (self.path != "/done/" + nonce or self.headers.get("Content-Length") != "3"
+                    or not self.exact_peer() or self.rfile.read(3) != b"137"
+                    or not sandboxed_renderer(broker, expected, identity)):
+                self.reply(409)
+                return
+            self.reply(200, b"ok")
+            rendered.set()
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            assert run(cli, "open", *request) == "Chromium " + PIN + " launch dispatched."
+            members = list(profiles.iterdir())
+            assert len(members) == 1
+            profile = members[0]
+            pst = profile.lstat()
+            assert stat.S_ISDIR(pst.st_mode) and stat.S_IMODE(pst.st_mode) == 0o700 and pst.st_uid == os.getuid()
+
+            def find_broker():
+                for entry in Path("/proc").iterdir():
+                    if not entry.name.isdecimal():
+                        continue
+                    try:
+                        p = int(entry.name)
+                        args = commandline(p)
+                        if (os.getpgid(p) == p and owned_exe(p, expected, identity)
+                                and os.readlink(entry / "ns/net") == namespace
+                                and args[1:] == [os.fsencode("--user-data-dir=" + str(profile)), b"--no-first-run",
+                                                 b"--no-default-browser-check", b"--disable-background-networking",
+                                                 b"about:blank"]):
+                            return p
+                    except OSError:
+                        continue
+                return 0
+
+            broker = wait_for(find_broker, "No exact packed Chromium browser process")
+            start = proc_start(broker)
+            window = wait_for(lambda: next(iter(windows(broker)), None), "No visible Chromium window")
+            assert run("xdotool", "getwindowpid", window) == str(broker)
+            for _ in range(4):
+                if rendered.is_set():
+                    break
+                assert proc_start(broker) == start and owned_exe(broker, expected, identity)
+                run("xdotool", "windowactivate", "--sync", window)
+                assert run("xdotool", "getactivewindow") == window
+                run("xdotool", "key", "--clearmodifiers", "ctrl+l")
+                run("xdotool", "type", "--clearmodifiers", f"http://127.0.0.1:{server.server_port}/local/{nonce}")
+                run("xdotool", "key", "Return")
+                if rendered.wait(4):
+                    break
+            assert rendered.is_set(), "No protected owned Chromium nonce render"
+            wait_for(lambda: title in run("xdotool", "getwindowname", window), "Local title not in owned window")
+            assert run("xdotool", "getwindowpid", window) == str(broker)
+            print(json.dumps({"ownedVisibleWindow": True, "browserVersion": PIN, "trustedNonceLayout": 137,
+                              "exactOwnedLoopbackPeer": True, "liveRestrictedRendererInBrowserGroup": True}), flush=True)
+        finally:
+            server.shutdown()
+            if broker and start is not None:
+                try:
+                    if proc_start(broker) == start and owned_exe(broker, expected, identity):
+                        os.killpg(broker, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                except FileNotFoundError:
+                    pass
+
+
+if __name__ == "__main__":
+    main()
