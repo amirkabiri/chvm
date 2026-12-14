@@ -1,0 +1,35 @@
+name: Windows real terminal and Chromium 138 capture
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-chromium-138-live-terminal.yml'
+      - 'scripts/fixtures/windows-m138-real-demo/**'
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'test/readme-live-terminal-138'
+    runs-on: windows-2025
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '20.20.2'
+      - name: Prove containment and capture only the owned fixture window
+        shell: pwsh
+        run: ./scripts/fixtures/windows-m138-real-demo/run.ps1
+      - name: Upload only verified owned-window frames
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-m138-real-demo-frames
+          path: |
+            ${{ runner.temp }}/chvm-m138-demo-evidence/browser-*.png
+            ${{ runner.temp }}/chvm-m138-demo-evidence/terminal-*.png
+          retention-days: 1
+          if-no-files-found: error
