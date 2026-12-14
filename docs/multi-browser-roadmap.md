@@ -32,28 +32,34 @@ Three facts must stay independent: **vendor release exists**, **this exact artif
 
 ### Linux Firefox cleanup: proposed, not shipped
 
-The [Linux x64 preview](firefox-linux-x64-preview.md) in chvm 1.12.0 can install and locate three exact Mozilla ESR builds: `140.0esr`, `153.8.0esr`, and `153.9.0esr`. Use a fresh test home and end the browser and driver before disposing of that home. Neither unqualified `uninstall` (Chromium only) nor a provider flag removes managed Firefox today. The separately verified launch for `153.9.0esr` does not provide cleanup or change the uninstall contract.
+The [Linux x64 preview](firefox-linux-x64-preview.md) can install and locate exact ESR pins, and managed launch is verified separately for `153.9.0esr`. No command removes managed Firefox today. Use a disposable test home, and close the browser and driver before disposing of it.
 
-- **Scope.** If repeated tests in a persistent home make disposable homes impractical, consider uninstalling one exact pinned version on non-root Linux x64. No aliases, `--force`, process killing, system Firefox, or profile cleanup. Keep the Chromium command and registry unchanged.
-- **Ownership.** Derive the one version directory from the provider's pinned descriptor, never a receipt-supplied path. Validate the current owner, real directories, exact receipt and expected inventory under the same provider lock used by installation. Reject links, shared paths, unexpected entries or nested mounts, including bind mounts. The receipt identifies the install; it does not authenticate its current contents.
-- **Recovery.** Preflight without creating state. Before removing anything, move the validated version atomically into a private staging directory within the same provider. If removal fails after the move, report cleanup pending, not disk reclaimed. Recovery must keep the staged identity outside the partly removed tree; never sweep abandoned staging directories. The lock only coordinates chvm; require the tester to close anything using the install.
-- **Acceptance.** Use inert trees for missing and bad receipts, links, unsafe permissions, install/uninstall contention, interrupted cleanup and untouched sibling installs, legacy state and profiles. On a disposable Linux x64 runner, install two pins into one home, remove one, verify the sibling's receipt and executable stay unchanged, then reinstall the removed pin. Do not advertise cleanup or broader Firefox support until those checks pass.
+#### First release slice
 
-#### Recovery test sequence
+- **One explicit target:** support only managed Mozilla Firefox `153.9.0esr` on non-root Ubuntu 24.04 x64, initially on a qualified local ext4 mount. Derive the wrapper name from the compiled provider pin, not from a receipt, an executable path, or an alias. Refuse other versions, hosts, layouts and unverified storage. Leave unqualified Chromium uninstall unchanged. No `--force`, system Firefox, profile cleanup, or process killing.
+- **One provider lock:** acquire the installer's canonical `providers/firefox-mozilla/linux64` lock, not the Chromium home lock, before reading the target or any transaction record. If it is held, observe neither and make no changes to install state. Keep ownership through validation, staging, cleanup and record retirement. Coordinate managed `open` selection and dispatch with this lock; it cannot cover externally launched browsers or consumers of `which`. Tell users to close browsers and drivers. Do not claim a race-free process check or safety against a hostile process with the same OS user.
+- **One verified tree:** hold the provider, staging and target ancestry by descriptor. Check owner, safe permissions, exact receipt, object identities and mount IDs. Keep staging and its record private. Refuse redirects, hard links, unexpected entries, special files and mount crossings, including bind mounts. Compare the live tree with a reviewed path/type/size and content digest inventory derived from the exact verified Mozilla archive. The installer currently checks archive inventory during extraction but does not persist that inventory; the receipt alone is not a deletion allowlist. Make the first slice work offline using reviewed inventory data, not a fresh download or a list built from the tree being removed.
 
-The [held-receipt fixture](https://github.com/amirkabiri/chvm/pull/486) and the [bundled install contention test](https://github.com/amirkabiri/chvm/pull/488) verify separate prerequisites. Neither qualifies a move, a deletion, a hostile same-user process, or an existing home with permissions outside the fixture.
+#### Removal and recovery contract
 
-Model the following states under the same Firefox provider lock before wiring the CLI. Use an inert target, sibling, profile and Chromium state; test a fresh process reopening the scratch home after each interruption.
+Use one private transaction slot under the provider, separate from installer scratch directories. Record the operation ID, pin, provider/staging identities, boot identity and exact target identity outside the tree to be removed. Once that record is valid, move the validated wrapper into the slot with an atomic same-mount no-replace rename. Reopen it by descriptor and confirm the recorded identity before any removal. Delete only inventory entries from that held detached tree, using descriptor-relative operations and checking remaining membership on recovery. Do not run a pathname-recursive remover.
 
-| Observation after restart | Required behavior |
+| Observation | Required behavior |
 | --- | --- |
-| Target is still active; private staging has no validated detached tree | Do not remove the active target or infer that a move completed. |
-| Old target is detached; a separate transaction record matches the staged object | Limit any explicit recovery to that one staged object. Never resolve the live version again as the removal target. |
-| A new install of the same version exists alongside the recorded detached object | Preserve the new install, including when its receipt has the same content. Only the recorded detached identity is eligible. |
-| Record is missing, incomplete, or mismatched; entry is redirected or crosses a mount | Refuse recovery without deleting either object. |
-| Cleanup stops after some staged members are gone | Keep the transaction record outside the subtree. Resume only after confirming the same staged identity and validating remaining entries, not by assuming that any partial contents are genuine. |
+| An intent exists but the original is still active and no detached tree qualifies | Do not touch the live install. Do not infer the move happened. |
+| The detached tree matches the record, including when some expected members are already gone | Limit explicit recovery to that transaction. Refuse extra or ambiguous members; report cleanup pending if removal is incomplete. |
+| A fresh install of the same pin exists alongside the old detached tree | Preserve it even when receipts have identical bytes. Do not look up the live version as a recovery target. |
+| The held detached tree is verified empty | Record that phase before removing its wrapper. After a restart, a missing wrapper permits record retirement only when the operation is already recorded empty and the slot and same-boot metadata still match. Report completion only after cleanup and record retirement. |
+| Required evidence is missing, ambiguous, changed or from a different boot | Stop without deleting anything. Do not sweep staging directories or assume power-loss or reboot durability. |
 
-The first native test should exercise only the reversible transition on a disposable same-filesystem fixture: validate both parent directories by descriptor, publish an operation record in private staging, then move the inert wrapper without replacing a destination. Check target and destination identities, protected siblings, and restart behavior. Do not claim power-loss durability from process-restart tests. Actual file removal, production data, and CLI integration are separate gates.
+An ordinary uninstall must refuse if a prior transaction is pending. A separate explicit recovery action addresses only its recorded operation ID and never starts a new uninstall. Preserve sibling pins, launch profiles, Chromium state, other providers and everything outside the recorded tree.
+
+#### What still blocks release
+
+The fixture chain has already established [read-only admission](https://github.com/amirkabiri/chvm/pull/485), [held receipt and mount checks](https://github.com/amirkabiri/chvm/pull/486), [no-replace staging with a fresh same-pin identity](https://github.com/amirkabiri/chvm/pull/490), [partial content readback](https://github.com/amirkabiri/chvm/pull/496), [hard-link refusal](https://github.com/amirkabiri/chvm/pull/501), and [the real provider lock blocking the bundled installer and planning process](https://github.com/amirkabiri/chvm/pull/503). These are separate inert proofs, not a complete deletion or recovery path.
+
+1. Derive and review the exact offline inventory. Put descriptor-relative validation, staged cleanup and record transitions under the real lock in one disposable test. Exercise interruption boundaries with a fresh reader, including a replacement same-version pin and an unexpected staged entry. No generic sweep.
+2. Verify the candidate CLI on a disposable non-root Linux x64 home with two exact pinned installs, without launching either. Remove only `153.9.0esr`, verify the sibling executable and receipt and all protected state are unchanged, and reinstall the removed pin. Check refusal before mutation and a recoverable partial result. Only then expose the bounded command.
 
 ## Microsoft Edge: installed-browser discovery before historical installs
 
