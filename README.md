@@ -4,6 +4,12 @@
 
 Testing a bug that only shows up in an older Chrome? Install and open that Chromium version without replacing your everyday browser.
 
+### Live terminal demo · 15 seconds
+
+<video src="https://amirkabiri.github.io/chvm/assets/chvm-live-terminal-chromium-138.mp4" controls playsinline></video>
+
+[Play the Chromium 138 demo](https://amirkabiri.github.io/chvm/terminal-demo.html) if the player isn’t shown. Recorded on Windows using `chvm ls`, `chvm install 138 --quiet`, and `chvm open 138`.
+
 ## Open Chromium 70
 
 **Apple Silicon Mac · native arm64 Node.js 20+ · Rosetta · Python 3.11+**
