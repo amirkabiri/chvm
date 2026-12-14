@@ -63,9 +63,13 @@ inert writes and restart visibility under the held LocalAppData ancestry.
 qualifies a standard-user offline install and inert routing. Neither
 contains a signed helper in an npm candidate or establishes load identity.
 
-**Next reviewable patch:** add a read-only fixed-set/evidence validator and
-isolated inert tests without passing a handoff into any existing pack,
-preview, or stable writer. Names, parse behavior, and evidence provenance must
-be reviewed before any real signing or executable staging. Even a successful
+[The fixed-set metadata fixture in #483](https://github.com/amirkabiri/chvm/pull/483)
+passed all nine cases on the stock Windows job. It compares already-normalized
+rows and does not read a tar or admit an artifact for the publisher.
+
+**Next reviewable patch:** compare the real ordinary archive's member names
+against the strict stable set in a read-only rehearsal, without passing a
+handoff into any existing pack, preview, or stable writer. Raw member rules and
+evidence provenance still need review before any real signing or executable staging. Even a successful
 signed rehearsal would not open a browser, write an active install receipt,
 enable EAP, or make Windows historical support available.
