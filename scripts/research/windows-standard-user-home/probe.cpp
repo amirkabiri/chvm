@@ -345,6 +345,7 @@ static std::wstring upper_ascii(std::wstring text) {
 #include "inert-transaction-restart.hpp"
 #include "m70-held-write.hpp"
 #include "stationary-held-receipt.hpp"
+#include "full-m70-held-fixture.hpp"
 
 static int check_siblings() {
   int custody_outcome = 0;
@@ -468,6 +469,15 @@ static int child_failure(const Failure& e) {
 }
 
 int wmain(int argc, wchar_t** argv) {
+  if (argc == 2 && (std::wstring_view(argv[1]) == full_m70_fixture::writer_mode ||
+                   std::wstring_view(argv[1]) == full_m70_fixture::cold_mode)) {
+    try {
+      full_m70_fixture::worker(std::wstring_view(argv[1]) == full_m70_fixture::cold_mode);
+      return 0;
+    } catch (const Failure& e) {
+      return child_failure(e);
+    }
+  }
   if (argc >= 2 && (std::wstring_view(argv[1]) == inert_restart::write_phase ||
                    std::wstring_view(argv[1]) == inert_restart::recover_phase)) {
     try {
@@ -513,53 +523,68 @@ int wmain(int argc, wchar_t** argv) {
     win(CreateDirectoryW(base.c_str(), &bootstrap.attrs), "fresh synthetic harness directory");
     made_base = true;
     copy_fixture(executable_path().c_str(), stage);
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    PROCESS_INFORMATION child{};
-    auto command = quote(stage) + L" --inspect-profile";
-    profile_attempted = true;
-    const BOOL launched = CreateProcessWithLogonW(account.name.c_str(), L".", password.value.c_str(),
-      LOGON_WITH_PROFILE, stage.c_str(), command.data(), CREATE_SUSPENDED,
-      nullptr, base.c_str(), &startup, &child);
-    const DWORD error = launched ? ERROR_SUCCESS : GetLastError();
-    password.clear();
-    need(launched, "start exact standard process with its own new Windows profile", error);
-    Handle process(child.hProcess), thread(child.hThread);
-    try {
-      check_primary_identity(process.value, sid);
-      std::cout << "Verified primary token belongs to the disposable non-elevated standard user.\n";
-      need(ResumeThread(thread.value) == 1, "start verified fixture", GetLastError());
-      need(WaitForSingleObject(process.value, 45000) == WAIT_OBJECT_0, "profile fixture deadline");
-      DWORD code = 1;
-      win(GetExitCodeProcess(process.value, &code), "read profile proof outcome");
-      if ((code & 0xff000000) == 0x3C000000) {
-        std::cerr << "Profile fixture stage/code: " << ((code >> 16) & 0xff)
-                  << "/" << (code & 0xffff) << "\n";
+    const auto spool_source = full_m70_fixture::source_spool();
+    if (!spool_source.empty()) {
+      full_m70_fixture::stage_readonly_spool(spool_source, base);
+      profile_attempted = true;
+      const DWORD writer = full_m70_fixture::run_worker(full_m70_fixture::writer_mode,
+                                                          account, password, base, stage, sid);
+      const DWORD reader = full_m70_fixture::run_worker(full_m70_fixture::cold_mode,
+                                                          account, password, base, stage, sid);
+      password.clear();
+      need(reader != writer, "the full M70 cold verifier is a distinct standard-user process");
+      std::cout << "M70_FULL_ARCHIVE: 74 exact members staged; stationary receipt committed; fresh standard-user process rehashed the same held tree. No browser launch.\n";
+    } else {
+      STARTUPINFOW startup{};
+      startup.cb = sizeof(startup);
+      PROCESS_INFORMATION child{};
+      auto command = quote(stage) + L" --inspect-profile";
+      profile_attempted = true;
+      const BOOL launched = CreateProcessWithLogonW(account.name.c_str(), L".", password.value.c_str(),
+        LOGON_WITH_PROFILE, stage.c_str(), command.data(), CREATE_SUSPENDED,
+        nullptr, base.c_str(), &startup, &child);
+      const DWORD error = launched ? ERROR_SUCCESS : GetLastError();
+      password.clear();
+      need(launched, "start exact standard process with its own new Windows profile", error);
+      Handle process(child.hProcess), thread(child.hThread);
+      try {
+        check_primary_identity(process.value, sid);
+        std::cout << "Verified primary token belongs to the disposable non-elevated standard user.\n";
+        need(ResumeThread(thread.value) == 1, "start verified fixture", GetLastError());
+        need(WaitForSingleObject(process.value, 45000) == WAIT_OBJECT_0, "profile fixture deadline");
+        DWORD code = 1;
+        win(GetExitCodeProcess(process.value, &code), "read profile proof outcome");
+        if ((code & 0xff000000) == 0x3C000000) {
+          std::cerr << "Profile fixture stage/code: " << ((code >> 16) & 0xff)
+                    << "/" << (code & 0xffff) << "\n";
+        }
+        need(code == 0 || code == m70_held_write::commit_access_refused ||
+             code == m70_held_write::commit_share_refused, "standard-user profile proof failed", code);
+        if (code == 0)
+          std::cout << "M70_RETAINED_CUSTODY: no-replace promotion preserved held stage, child and measured member.\n";
+        else
+          std::cout << "M70_RETAINED_CUSTODY_BLOCKED: native status "
+                    << (code == m70_held_write::commit_access_refused ? "C0000022" : "C0000043")
+                    << "; held objects unchanged; no retry.\n";
+        std::cout << "M70_STATIONARY_RECEIPT: held payload; pending hidden; identity-bound no-replace receipt visible; incomplete sibling unchanged.\n";
+        std::cout << "M70_STAGED_WRITER_PROOF: same-handle digest, unknown-member refusal, and sticky short-input refusal passed.\n";
+        std::cout << "Held Windows inert write, relative commit, exact lookup, duplicate refusal and cleanup passed inside the unchanged sibling leases.\n";
+        std::cout << "Fresh verified standard-user process found only the complete inert commit after its writer exited; control and record bytes survived, bounded cleanup passed.\n";
+      } catch (...) {
+        if (WaitForSingleObject(process.value, 0) != WAIT_OBJECT_0) {
+          TerminateProcess(process.value, 92);
+          WaitForSingleObject(process.value, 5000);
+        }
+        throw;
       }
-      need(code == 0 || code == m70_held_write::commit_access_refused ||
-           code == m70_held_write::commit_share_refused, "standard-user profile proof failed", code);
-      if (code == 0)
-        std::cout << "M70_RETAINED_CUSTODY: no-replace promotion preserved held stage, child and measured member.\n";
-      else
-        std::cout << "M70_RETAINED_CUSTODY_BLOCKED: native status "
-                  << (code == m70_held_write::commit_access_refused ? "C0000022" : "C0000043")
-                  << "; held objects unchanged; no retry.\n";
-      std::cout << "M70_STATIONARY_RECEIPT: held payload; pending hidden; identity-bound no-replace receipt visible; incomplete sibling unchanged.\n";
-      std::cout << "M70_STAGED_WRITER_PROOF: same-handle digest, unknown-member refusal, and sticky short-input refusal passed.\n";
-      std::cout << "Held Windows inert write, relative commit, exact lookup, duplicate refusal and cleanup passed inside the unchanged sibling leases.\n";
-      std::cout << "Fresh verified standard-user process found only the complete inert commit after its writer exited; control and record bytes survived, bounded cleanup passed.\n";
-    } catch (...) {
-      if (WaitForSingleObject(process.value, 0) != WAIT_OBJECT_0) {
-        TerminateProcess(process.value, 92);
-        WaitForSingleObject(process.value, 5000);
-      }
-      throw;
     }
   } catch (const Failure& e) {
     std::cerr << e.stage << " (" << e.code << ")\n";
     result = 1;
   }
   if (made_base) {
+    if (!DeleteFileW((base + L"\\" + full_m70_fixture::spool_leaf).c_str()) &&
+        GetLastError() != ERROR_FILE_NOT_FOUND) result = 1;
     if (!DeleteFileW(stage.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) result = 1;
     if (!RemoveDirectoryW(base.c_str())) result = 1;
   }
