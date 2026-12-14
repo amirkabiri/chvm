@@ -1,0 +1,22 @@
+name: Native read-only Firefox held receipt fixture
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/firefox-read-only-held-receipt.yml'
+      - 'scripts/research/firefox-held-receipt/held-receipt-native.py'
+
+permissions:
+  contents: read
+
+jobs:
+  held-receipt:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Read an inert receipt through held Linux descriptors (no cleanup operation)
+        run: python3 -B scripts/research/firefox-held-receipt/held-receipt-native.py
