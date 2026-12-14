@@ -1,0 +1,64 @@
+name: Isolated Linux Chromium 81 compatibility first attempt
+
+on:
+  pull_request:
+    types: [opened]
+    paths:
+      - '.github/workflows/linux-m81-isolated-compatibility.yml'
+      - 'scripts/research/linux-render-readiness/m81-compatibility.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  m81-one-attempt:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == '1'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.24.0'
+      - name: Run inert M81 trace identity controls
+        run: node scripts/research/linux-render-readiness/m81-compatibility.mjs --self-test
+      - name: Require the qualified runner and stage the exact archive without launching it
+        shell: bash
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          test "$VERSION_ID" = '22.04'
+          test "${ImageVersion:-}" = '20261207.385.1'
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" -ne 0
+          root="$(mktemp -d "${RUNNER_TEMP}/chvm-m81-compatibility.XXXXXXXX")"
+          echo "CHVM_CONTROL_DIR=$root" >> "$GITHUB_ENV"
+          url='https://storage.googleapis.com/download/storage/v1/b/chromium-browser-snapshots/o/Linux_x64%2F737173%2Fchrome-linux.zip?alt=media&generation=1580437726966456'
+          curl --fail --silent --show-error --max-time 80 --proto '=https' --header 'Accept-Encoding: identity' \
+            --dump-header "$root/headers" --output "$root/browser.zip" "$url"
+          tr -d '\r' < "$root/headers" | grep -iq '^x-goog-generation: 1580437726966456$'
+          test "$(stat -c '%s' "$root/browser.zip")" = '129796429'
+          (cd "$root" && printf '%s\n' '0817d65aa1e4bd7e3a3f3d7f74cc5c91d3897230de9d58ba2912b3f77d8a4522  browser.zip' | sha256sum --check --status)
+          unzip -q "$root/browser.zip" -d "$root"
+          test -x "$root/chrome-linux/chrome"
+          binary_header="$(LC_ALL=C readelf -hW "$root/chrome-linux/chrome")"
+          grep -qE 'Class:[[:space:]]+ELF64$' <<< "$binary_header"
+          grep -qE 'Machine:[[:space:]]+Advanced Micro Devices X86-64$' <<< "$binary_header"
+          printf '%s\n' 'Exact Chromium r737173 archive and native x86-64 ELF verified.'
+      - name: Test exact browser only after independently proving isolation and privilege drop
+        shell: bash
+        run: |
+          set -euo pipefail
+          host_net="$(readlink /proc/self/ns/net)"
+          node_bin="$(readlink -f "$(command -v node)")"
+          sudo --non-interactive unshare --net -- /bin/bash -ceu '
+            /usr/sbin/ip link set lo up
+            exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$2" \
+              "$3" "$4" "$2" "$5" "$6"
+          ' sh "$(id -un)" "$CHVM_CONTROL_DIR" "$node_bin" "$GITHUB_WORKSPACE/scripts/research/linux-render-readiness/m81-compatibility.mjs" "$host_net" "$(id -u)"
+      - name: Remove disposable archive and profile
+        if: always() && env.CHVM_CONTROL_DIR != ''
+        shell: bash
+        run: rm -rf -- "$CHVM_CONTROL_DIR"
