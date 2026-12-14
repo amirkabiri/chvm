@@ -118,7 +118,7 @@ void install_transaction(const m70_host::HostLease& host, Read&& read) {
   qualify_wrapper(wrapper.value, wrapper_id, user);
 }
 
-static void locate_transaction(const m70_host::HostLease& host) {
+[[maybe_unused]] static void locate_transaction(const m70_host::HostLease& host) {
   auto* user = host.owner();
   Handle wrapper(m70_io::opened(host.local_app_data(), wrapper_leaf, nt_open, read_directory, true));
   const auto wrapper_id = m70_io::admitted(wrapper.value, user, host.local_app_data_id(), true, true);
