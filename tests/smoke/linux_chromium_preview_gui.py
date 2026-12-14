@@ -97,20 +97,26 @@ def owned_exe(pid, path, identity):
     return p.stat().st_uid == os.getuid() and os.readlink(link) == str(path) and (st.st_dev, st.st_ino) == identity
 
 
-def sandboxed_renderer(broker, path, identity):
+def sandboxed_renderer(broker, path, identity, observed):
     broker_filters = int(process_stats(broker)["Seccomp_filters"])
     for entry in Path("/proc").iterdir():
         if not entry.name.isdecimal():
             continue
         try:
             pid = int(entry.name)
-            if pid == broker or os.getpgid(pid) != broker or not owned_exe(pid, path, identity):
+            if pid == broker or os.getpgid(pid) != broker:
                 continue
             start = proc_start(pid)
             args = commandline(pid)
+            if b"--type=renderer" not in args:
+                continue
+            observed["sawRendererInBrowserGroup"] = True
             s = process_stats(pid)
-            if (b"--type=renderer" in args and s["NoNewPrivs"] == "1" and s["Seccomp"] == "2"
-                    and int(s["Seccomp_filters"]) > broker_filters and proc_start(pid) == start):
+            if (s["NoNewPrivs"] != "1" or s["Seccomp"] != "2"
+                    or int(s["Seccomp_filters"]) <= broker_filters or proc_start(pid) != start):
+                continue
+            observed["sawExpectedSandboxOnRenderer"] = True
+            if owned_exe(pid, path, identity):
                 return True
         except (OSError, KeyError, IndexError):
             continue
@@ -167,6 +173,11 @@ def main():
     nonce = secrets.token_hex(16)
     title = "CHVM M93 local " + nonce
     rendered = threading.Event()
+    observed = {name: False for name in (
+        'ownedVisibleWindow', 'pageGet', 'getExactVersion', 'getOwnedSocket', 'pagePost',
+        'postExactVersion', 'postOwnedSocket', 'postLayout137', 'sawRendererInBrowserGroup',
+        'sawExpectedSandboxOnRenderer', 'sawExactRendererImage', 'sawLocalPageTitle',
+    )}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -182,15 +193,21 @@ def main():
             self.end_headers()
             self.wfile.write(body)
 
-        def exact_peer(self):
-            return ("Chrome/" + PIN + " " in self.headers.get("User-Agent", "") and broker
-                    and owns_peer(broker, peer_inode(self.client_address[1], self.server.server_port)))
+        def observe_peer(self, key):
+            agent = self.headers.get("User-Agent", "")
+            exact = any(part in ("Chrome/" + PIN, "Chromium/" + PIN) for part in agent.split())
+            owned = bool(broker and owns_peer(broker, peer_inode(self.client_address[1], self.server.server_port)))
+            observed[key + "ExactVersion"] |= exact
+            observed[key + "OwnedSocket"] |= owned
+            return exact and owned
 
         def do_GET(self):
-            if self.path != "/local/" + nonce or not self.exact_peer():
+            if self.path != "/local/" + nonce:
                 self.reply(404)
                 return
-            body = ("<!doctype html><title>Chromium preview</title>"
+            observed["pageGet"] = True
+            self.observe_peer("get")
+            body = (f"<!doctype html><title>Loaded {title}</title>"
                     "<div id='fixture' style='width:137px'>Exact Chromium 93</div>"
                     f"<script nonce='{nonce}'>requestAnimationFrame(()=>requestAnimationFrame(async()=>{{"
                     "const width=document.querySelector('#fixture').getBoundingClientRect().width;"
@@ -200,9 +217,16 @@ def main():
             self.reply(200, body, "text/html; charset=utf-8")
 
         def do_POST(self):
-            if (self.path != "/done/" + nonce or self.headers.get("Content-Length") != "3"
-                    or not self.exact_peer() or self.rfile.read(3) != b"137"
-                    or not sandboxed_renderer(broker, expected, identity)):
+            if self.path != "/done/" + nonce or self.headers.get("Content-Length") != "3":
+                self.reply(409)
+                return
+            observed["pagePost"] = True
+            peer_ok = self.observe_peer("post")
+            layout_ok = self.rfile.read(3) == b"137"
+            observed["postLayout137"] |= layout_ok
+            renderer_ok = sandboxed_renderer(broker, expected, identity, observed)
+            observed["sawExactRendererImage"] |= renderer_ok
+            if not peer_ok or not layout_ok or not renderer_ok:
                 self.reply(409)
                 return
             self.reply(200, b"ok")
@@ -239,6 +263,7 @@ def main():
             start = proc_start(broker)
             window = wait_for(lambda: next(iter(windows(broker)), None), "No visible Chromium window")
             assert run("xdotool", "getwindowpid", window) == str(broker)
+            observed["ownedVisibleWindow"] = True
             for _ in range(4):
                 if rendered.is_set():
                     break
@@ -250,12 +275,14 @@ def main():
                 run("xdotool", "key", "Return")
                 if rendered.wait(4):
                     break
+                observed["sawLocalPageTitle"] |= title in run("xdotool", "getwindowname", window)
             assert rendered.is_set(), "No protected owned Chromium nonce render"
             wait_for(lambda: title in run("xdotool", "getwindowname", window), "Local title not in owned window")
             assert run("xdotool", "getwindowpid", window) == str(broker)
             print(json.dumps({"ownedVisibleWindow": True, "browserVersion": PIN, "trustedNonceLayout": 137,
                               "exactOwnedLoopbackPeer": True, "liveRestrictedRendererInBrowserGroup": True}), flush=True)
         finally:
+            print(json.dumps({"packedGuiObservations": observed}), flush=True)
             server.shutdown()
             if broker and start is not None:
                 try:
