@@ -1,0 +1,36 @@
+name: Native inert Firefox managed-use intent fixture
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/firefox-inert-managed-use-intent.yml'
+      - 'scripts/research/firefox-held-receipt/managed-use-intent-native.py'
+
+permissions:
+  contents: read
+
+jobs:
+  inert-use-lease:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Verify interrupted intent refusal for inert processes on offline stock ext4
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          . /etc/os-release
+          test "$ID $VERSION_ID" = 'ubuntu 24.04'
+          lab=$(mktemp -d "$RUNNER_TEMP/chvm-inert-intent.XXXXXX")
+          sudo --non-interactive unshare --net -- /bin/bash -s -- \
+            "$(id -un)" "$PWD/scripts/research/firefox-held-receipt/managed-use-intent-native.py" "$lab" <<'BASH'
+          set -euo pipefail
+          test "$(ip -o link show | cut -d: -f2 | xargs)" = lo
+          test -z "$(ip -4 route show default)"
+          test -z "$(ip -6 route show default)"
+          /usr/sbin/runuser -u "$1" -- /usr/bin/env -i PATH= LC_ALL=C.UTF-8 /usr/bin/python3 -I "$2" run "$3"
+          BASH
