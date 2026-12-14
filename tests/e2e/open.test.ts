@@ -289,14 +289,22 @@ describe('chvm open (bundled CLI, offline)', () => {
     const previewVersion = '50.0.2661.0';
     const previewHome = join(home, 'historical inert home');
     const app = join(previewHome, 'installs', previewVersion + '.app');
-    const executable = join(app, 'Contents', 'MacOS', 'Chromium');
-    mkdirSync(dirname(executable), { recursive: true });
-    writeFileSync(executable, 'fixture, not a browser', { mode: 0o755 });
-    writeFileSync(join(app, 'Contents', 'Info.plist'),
-      '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>' +
-      '<key>CFBundleExecutable</key><string>Chromium</string></dict></plist>');
-    writeFileSync(join(previewHome, 'installed.json'),
-      JSON.stringify({ [previewVersion]: { path: app, revision: '378085' } }));
+    const fixtures = [
+      [previewVersion, '378085'],
+      ['70.0.3538.0', '587811'],
+      ['80.0.3987.0', '722274'],
+    ];
+    const entries = fixtures.map(([pin, revision]) => {
+      const bundle = join(previewHome, 'installs', pin + '.app');
+      const executable = join(bundle, 'Contents', 'MacOS', 'Chromium');
+      mkdirSync(dirname(executable), { recursive: true });
+      writeFileSync(executable, 'fixture, not a browser', { mode: 0o755 });
+      writeFileSync(join(bundle, 'Contents', 'Info.plist'),
+        '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>' +
+        '<key>CFBundleExecutable</key><string>Chromium</string></dict></plist>');
+      return [pin, { path: bundle, revision }];
+    });
+    writeFileSync(join(previewHome, 'installed.json'), JSON.stringify(Object.fromEntries(entries)));
     writeFileSync(join(previewHome, 'available.json'), '[]');
 
     const preload = join(home, 'historical-inert-dispatch.cjs');
@@ -333,9 +341,9 @@ describe('chvm open (bundled CLI, offline)', () => {
     ].join('\n'));
 
     const cli = fileURLToPath(new URL('../../dist/cli.cjs', import.meta.url));
-    const run = (fixture: string, extra: string[] = []) => {
+    const run = (fixture: string, extra: string[] = [], selector = '50') => {
       rmSync(trace, { force: true });
-      const result = spawnSync(process.execPath, ['--require', preload, cli, 'open', '50', ...extra], {
+      const result = spawnSync(process.execPath, ['--require', preload, cli, 'open', selector, ...extra], {
         encoding: 'utf8',
         env: {
           ...process.env,
@@ -356,7 +364,10 @@ describe('chvm open (bundled CLI, offline)', () => {
     expect(accepted.status).toBe(0);
     expect(accepted.stdout).toContain('Opening Chromium 50.0.2661.0...');
     expect(accepted.stdout).toContain('macOS accepted the launch request. Chromium startup is not verified.');
-    expect(accepted.stderr.trim()).toBe('Historical Chromium preview: use trusted local test pages, not everyday browsing.');
+    const general = 'Historical Chromium preview: use trusted local test pages, not everyday browsing.';
+    expect(accepted.stderr.trim().split('\n')).toEqual([
+      general, 'Known Apple Silicon issue: this Chromium build showed a blank window on a tested M1 (chvm issue #353).',
+    ]);
     const launched = readFileSync(trace, 'utf8').trim().split('\n').map(row => JSON.parse(row));
     expect(launched).toEqual([{
       file: '/usr/bin/open',
@@ -364,6 +375,15 @@ describe('chvm open (bundled CLI, offline)', () => {
       options: { shell: false, timeout: 10_000, killSignal: 'SIGKILL', maxBuffer: 4096 },
     }]);
     expect(launched[0].args[4]).toContain('--user-data-dir=' + join(realpathSync.native(previewHome), 'profiles', 'preview-'));
+
+    const at80 = run('accepted', [], '80');
+    expect(at80.status).toBe(0);
+    expect(at80.stderr.trim().split('\n')).toEqual([
+      general, 'Known Apple Silicon issue: this Chromium build closed before showing its toolbar on a tested M1 (chvm issue #353).',
+    ]);
+    const at70 = run('accepted', [], '70');
+    expect(at70.status).toBe(0);
+    expect(at70.stderr.trim()).toBe(general);
 
     for (const fixture of ['rejected', 'over-output', 'timeout']) {
       const failed = run(fixture);
