@@ -6,6 +6,8 @@ on:
       - '.github/workflows/firefox-read-only-uninstall-plan.yml'
       - 'scripts/research/firefox-uninstall-plan/firefox-1539-removal-plan.mjs'
       - 'scripts/research/firefox-uninstall-plan/firefox-1539-removal-plan.test.mjs'
+      - 'scripts/research/firefox-uninstall-plan/firefox_1539_inventory.py'
+      - 'scripts/research/firefox-uninstall-plan/test_firefox_1539_inventory.py'
 
 permissions:
   contents: read
@@ -26,3 +28,5 @@ jobs:
         run: |
           test "$(uname -m)" = x86_64
           node --test scripts/research/firefox-uninstall-plan/firefox-1539-removal-plan.test.mjs
+      - name: Check the offline Firefox inventory reader with inert fixtures
+        run: python3 -I scripts/research/firefox-uninstall-plan/test_firefox_1539_inventory.py

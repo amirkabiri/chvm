@@ -74,6 +74,8 @@ To reproduce the inventory digest, verify compressed length, hash and exact sign
 | Archive files and inferred directories | 65 | `6dc2e9944d78405d91edefb8f51ba742ade8796b474a9dad6b4cd75155d618fe` |
 | Installed wrapper shape, including the generated receipt | 66 | `e719268be2f5e817e7f59dcc16e97aa6efe9e7ad87f09387c19e6634c7d868e1` |
 
+The [read-only generator](../scripts/research/firefox-uninstall-plan/firefox_1539_inventory.py) reproduces the second row. Pass the previously downloaded exact archive on stdin: `python3 -I scripts/research/firefox-uninstall-plan/firefox_1539_inventory.py < firefox-153.9.0esr.tar.xz`. It checks the SHA-256 pinned by the signed-list audit above, without making a request or re-verifying the detached signature. Output is inventory JSON lines only after both reviewed inventory digests match.
+
 For the second row, also add `verified-artifact.json` at the wrapper root using the installer's exact compact JSON bytes (212 bytes, SHA-256 `03ffb43109733542ada86dcb6b77e8c96416231469b73c4e21b7e9c7f5c067fd`). The installer renames its payload wrapper without stripping the `firefox/` prefix. This compares the archive to the installer's expected shape, not to a real installed filesystem. No browser ran, no install was created, and the inventory is not yet packaged or used for removal.
 
 ## Microsoft Edge: installed-browser discovery before historical installs
