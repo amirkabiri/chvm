@@ -85,8 +85,11 @@ $rec = Start-Process -FilePath $recorder -NoNewWindow -PassThru
 $ready = Join-Path $root 'install.ready'
 $until = [DateTime]::UtcNow.AddMinutes(4)
 while (-not (Test-Path -LiteralPath $ready)) {
-  if ($conhost.HasExited -or $rec.HasExited -or [DateTime]::UtcNow -gt $until) {
-    throw 'The actual console or installer did not complete.'
+  if ($rec.HasExited -or [DateTime]::UtcNow -gt $until) {
+    $code = if ($rec.HasExited) { $rec.ExitCode } else { -1 }
+    $flags = @('console.hwnd','shot-ls','done-ls','shot-install','done-install','shot-installed','done-installed') |
+      ForEach-Object { Test-Path -LiteralPath (Join-Path $root $_) }
+    throw "Owned terminal readiness did not qualify: recorderCode=$code; launcherExited=$($conhost.HasExited); stageFlags=$($flags -join ',')"
   }
   Start-Sleep -Milliseconds 200
 }
