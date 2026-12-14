@@ -19,6 +19,7 @@ struct Measurement {
   FILE_ID_INFO identity;
   std::uint64_t bytes;
   std::array<char, 64> digest;
+  std::unique_ptr<Handle> held;
 };
 
 static std::wstring fixed_leaf(std::string_view name) {
@@ -43,9 +44,9 @@ static Measurement write_one(HANDLE parent, const FILE_ID_INFO& expected_parent,
   const auto member_leaf = fixed_leaf(spec.leaf);
   // Share only read: an existing leaf refuses, and no second writer or rename
   // is admitted during this member's write/verification.
-  Handle file(inert_tx::opened(parent, member_leaf, nt_create,
+  auto file = std::make_unique<Handle>(inert_tx::opened(parent, member_leaf, nt_create,
       inert_tx::file_reader | FILE_WRITE_DATA, false, FILE_SHARE_READ));
-  const auto before = inert_tx::admitted(file.value, user, expected_parent, false);
+  const auto before = inert_tx::admitted(file->value, user, expected_parent, false);
   std::array<unsigned char, 65536> bytes{};
   std::uint64_t total = 0;
   while (total < spec.bytes) {
@@ -54,25 +55,25 @@ static Measurement write_one(HANDLE parent, const FILE_ID_INFO& expected_parent,
     const DWORD received = read(bytes.data(), ask);
     need(received > 0 && received <= ask, "read only the remaining staged member bytes");
     DWORD written = 0;
-    win(WriteFile(file.value, bytes.data(), received, &written, nullptr),
+    win(WriteFile(file->value, bytes.data(), received, &written, nullptr),
         "write staged member through the held file");
     need(written == received, "staged member write was complete");
     total += written;
   }
   need(read(bytes.data(), 1) == 0, "staged member stream has no trailing bytes");
-  win(FlushFileBuffers(file.value), "flush admitted staged member");
+  win(FlushFileBuffers(file->value), "flush admitted staged member");
   LARGE_INTEGER file_size{}, start{};
-  win(GetFileSizeEx(file.value, &file_size), "check staged file length by handle");
+  win(GetFileSizeEx(file->value, &file_size), "check staged file length by handle");
   need(file_size.QuadPart >= 0 && static_cast<std::uint64_t>(file_size.QuadPart) == total,
        "staged file length matches written bytes");
-  win(SetFilePointerEx(file.value, start, nullptr, FILE_BEGIN), "rewind same staged file");
+  win(SetFilePointerEx(file->value, start, nullptr, FILE_BEGIN), "rewind same staged file");
   Sha256 hash;
   std::uint64_t measured = 0;
   while (measured < total) {
     const auto ask = static_cast<DWORD>((std::min)(total - measured,
                                    static_cast<std::uint64_t>(bytes.size())));
     DWORD received = 0;
-    win(ReadFile(file.value, bytes.data(), ask, &received, nullptr),
+    win(ReadFile(file->value, bytes.data(), ask, &received, nullptr),
         "read back the exact opened staged member");
     need(received > 0 && received <= ask, "read all written staged bytes");
     need(BCryptHashData(hash.value, bytes.data(), received, 0) >= 0,
@@ -80,14 +81,14 @@ static Measurement write_one(HANDLE parent, const FILE_ID_INFO& expected_parent,
     measured += received;
   }
   DWORD extra = 0;
-  win(ReadFile(file.value, bytes.data(), 1, &extra, nullptr), "check exact readback tail");
-  need(extra == 0 && identical(before, inert_tx::admitted(file.value, user, expected_parent, false)),
+  win(ReadFile(file->value, bytes.data(), 1, &extra, nullptr), "check exact readback tail");
+  need(extra == 0 && identical(before, inert_tx::admitted(file->value, user, expected_parent, false)),
        "held staged member identity and end offset stayed exact");
   std::array<unsigned char, 32> raw{};
   need(BCryptFinishHash(hash.value, raw.data(), static_cast<ULONG>(raw.size()), 0) >= 0,
        "finish same-handle SHA-256");
   constexpr char hex[] = "0123456789abcdef";
-  Measurement out{before, measured, {}};
+  Measurement out{before, measured, {}, std::move(file)};
   for (std::size_t i = 0; i < raw.size(); ++i) {
     out.digest[2 * i] = hex[raw[i] >> 4];
     out.digest[2 * i + 1] = hex[raw[i] & 15];
@@ -131,9 +132,10 @@ class Stage {
       parent = parents_[i]->value;
       parent_id = parent_ids_[i];
     }
-    const auto out = write_one(parent, parent_id, user_, spec, std::forward<Read>(read));
+    auto out = write_one(parent, parent_id, user_, spec, std::forward<Read>(read));
     need(state_.verify_written(*slot, out.bytes, std::string_view(out.digest.data(), out.digest.size())),
          "record independently measured staged member");
+    held_members_[*slot] = std::move(out.held);
     failed_ = false;
   }
 
@@ -149,6 +151,7 @@ class Stage {
   FILE_ID_INFO root_id_;
   std::array<std::unique_ptr<Handle>, kParents.size()> parents_{};
   std::array<FILE_ID_INFO, kParents.size()> parent_ids_{};
+  std::array<std::unique_ptr<Handle>, inventory::kFiles.size()> held_members_{};
   inventory::Inventory state_;
   bool failed_ = false;
 };
@@ -165,7 +168,7 @@ static void check_inert(HANDLE preview, const FILE_ID_INFO& preview_id, PSID use
     Handle child(inert_tx::opened(preview, child_name, nt_create, inert_tx::stage_writer, true));
     const auto child_id = inert_tx::admitted(child.value, user, preview_id, true);
     std::size_t offset = 0;
-    const auto out = write_one(child.value, child_id, user, fixed,
+    auto out = write_one(child.value, child_id, user, fixed,
        [&](unsigned char* target, DWORD capacity) -> DWORD {
          constexpr std::string_view payload = "abc";
          if (offset == payload.size() || capacity == 0) return 0;
@@ -173,6 +176,7 @@ static void check_inert(HANDLE preview, const FILE_ID_INFO& preview_id, PSID use
          return 1;
        });
     need(out.bytes == 3 && offset == 3, "same handle measured all three inert fixture bytes");
+    out.held.reset();  // Fixture teardown, not part of the production admission experiment.
     inert_tx::check_leaf(child.value, L"inert-measured-fixture.txt", "abc",
                          user, child_id, out.identity, true);
 
@@ -246,5 +250,127 @@ static void check_inert(HANDLE preview, const FILE_ID_INFO& preview_id, PSID use
   }
   inert_tx::absent(preview, child_name, true);
   std::cout << "M70_STAGED_WRITER_PROOF: inert leaf written and measured by the same admitted handle.\n";
+}
+
+// Enumerate the same directory descriptor, not a path. Inert proof has
+// exactly one expected named child per directory; bound all returned data.
+static bool exact_single_child(HANDLE directory, std::wstring_view expected_leaf, bool is_directory) {
+  alignas(8) std::array<unsigned char, 4096> out{};
+  auto info = FileIdBothDirectoryRestartInfo;
+  bool seen = false;
+  for (unsigned call = 0; call < 4; ++call) {
+    if (!GetFileInformationByHandleEx(directory, info, out.data(), static_cast<DWORD>(out.size()))) {
+      return GetLastError() == ERROR_NO_MORE_FILES && seen;
+    }
+    info = FileIdBothDirectoryInfo;
+    std::size_t offset = 0;
+    for (;;) {
+      constexpr auto fixed_bytes = offsetof(FILE_ID_BOTH_DIR_INFO, FileName);
+      if (offset > out.size() - fixed_bytes) return false;
+      const auto* entry = reinterpret_cast<const FILE_ID_BOTH_DIR_INFO*>(out.data() + offset);
+      const auto len = static_cast<std::size_t>(entry->FileNameLength);
+      const auto next = static_cast<std::size_t>(entry->NextEntryOffset);
+      if (len == 0 || len % sizeof(wchar_t) || len > out.size() - offset - fixed_bytes ||
+          (next != 0 && (next % 8 || next < fixed_bytes + len || next > out.size() - offset)))
+        return false;
+      const std::wstring_view name(entry->FileName, len / sizeof(wchar_t));
+      if (name != L"." && name != L"..") {
+        if (seen || name != expected_leaf || (entry->FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+            (((entry->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) != is_directory)) return false;
+        seen = true;
+      }
+      if (next == 0) break;
+      offset += next;
+    }
+  }
+  return false;
+}
+
+constexpr int commit_access_refused = 61;
+constexpr int commit_share_refused = 62;
+
+static int check_retained_custody(HANDLE preview, const FILE_ID_INFO& preview_id, PSID user) {
+  constexpr auto stage_name = L"custody-stage";
+  constexpr auto child_name = L"locales";
+  constexpr auto member_name = L"custody-member.txt";
+  constexpr auto extra_name = L"unexpected-inert.txt";
+  constexpr inventory::File fixed{inventory::Parent::locales, "custody-member.txt", 3,
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"};
+  inert_tx::absent(preview, inert_tx::installed_name, true);
+  int outcome = 0;
+  {
+    Handle stage(inert_tx::opened(preview, stage_name, nt_create, inert_tx::stage_writer, true));
+    const auto stage_id = inert_tx::admitted(stage.value, user, preview_id, true);
+    FILE_ID_INFO child_id{};
+    {
+      Handle child(inert_tx::opened(stage.value, child_name, nt_create, inert_tx::directory_data, true));
+      child_id = inert_tx::admitted(child.value, user, stage_id, true);
+      std::size_t offset = 0;
+      auto exact = write_one(child.value, child_id, user, fixed,
+          [&](unsigned char* target, DWORD capacity) -> DWORD {
+            constexpr std::string_view payload = "abc";
+            if (offset == payload.size() || capacity == 0) return 0;
+            *target = static_cast<unsigned char>(payload[offset++]);
+            return 1;
+          });
+      const auto rival = inert_tx::attempt(child.value, member_name, nt_open,
+          inert_tx::file_reader | FILE_WRITE_DATA, false, shared);
+      Handle rival_if_open(rival.handle);
+      need(!rival.handle || rival.handle == INVALID_HANDLE_VALUE, "second member writer never opened");
+      need(static_cast<DWORD>(rival.status) == 0xC0000043, "held measured member excludes second writer");
+
+      const auto extra = inert_tx::write_leaf(child.value, extra_name, "extra", user, child_id);
+      need(!exact_single_child(child.value, member_name, false),
+           "extra child prevents exact held-tree admission");
+      inert_tx::absent(preview, inert_tx::installed_name, true);
+      // Clean only the newly created inert negative-control member by identity.
+      inert_tx::check_leaf(child.value, extra_name, "extra", user, child_id, extra, true);
+      need(exact_single_child(child.value, member_name, false) &&
+           exact_single_child(stage.value, child_name, true),
+           "exact held staging tree is unchanged before no-replace promotion");
+
+      const auto moved = inert_tx::promote(stage.value, preview);
+      if (!moved.committed) {
+        if (moved.code == 0xC0000022) outcome = commit_access_refused;
+        else if (moved.code == 0xC0000043) outcome = commit_share_refused;
+        else throw Failure{"unexpected native retained promotion result", moved.code};
+      }
+      const auto* current = moved.committed ? inert_tx::installed_name : stage_name;
+      const auto* absent = moved.committed ? stage_name : inert_tx::installed_name;
+      inert_tx::absent(preview, absent, true);
+      {
+        Handle rebound(inert_tx::opened(preview, current, nt_open, read_directory, true, shared));
+        need(identical(stage_id, inert_tx::admitted(rebound.value, user, preview_id, true)) &&
+             exact_single_child(rebound.value, child_name, true),
+             "readback sees only the original held stage");
+        Handle rebound_child(inert_tx::opened(rebound.value, child_name, nt_open,
+                                             read_directory, true, shared));
+        need(identical(child_id, inert_tx::admitted(rebound_child.value, user, stage_id, true)) &&
+             exact_single_child(rebound_child.value, member_name, false),
+             "readback sees only the original held subdirectory");
+        Handle rebound_member(inert_tx::opened(rebound_child.value, member_name, nt_open,
+                                              inert_tx::file_reader, false, shared));
+        need(identical(exact.identity, inert_tx::admitted(rebound_member.value, user, child_id, false)) &&
+             identical(exact.identity, inert_tx::admitted(exact.held->value, user, child_id, false)),
+             "canonical name and original held member identify the same file");
+      }
+      // With no remaining promotion attempt, fixture teardown may release
+      // the member and child solely to remove these exact inert test objects.
+      exact.held.reset();
+      inert_tx::check_leaf(child.value, member_name, "abc", user, child_id, exact.identity, true);
+    }
+    {
+      Handle child(inert_tx::opened(stage.value, child_name, nt_open, inert_tx::stage_writer, true));
+      need(identical(child_id, inert_tx::admitted(child.value, user, stage_id, true)),
+           "remove only the original inert custody subdirectory");
+      inert_tx::mark_directory_removed(child.value);
+    }
+    need(identical(stage_id, inert_tx::admitted(stage.value, user, preview_id, true)),
+         "remove only the original inert custody root");
+    inert_tx::mark_directory_removed(stage.value);
+  }
+  inert_tx::absent(preview, stage_name, true);
+  inert_tx::absent(preview, inert_tx::installed_name, true);
+  return outcome;
 }
 }  // namespace m70_held_write
