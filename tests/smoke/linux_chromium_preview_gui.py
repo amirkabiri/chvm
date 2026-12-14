@@ -77,7 +77,14 @@ def owns_peer(broker, inode):
 
 
 def commandline(pid):
-    return (Path("/proc") / str(pid) / "cmdline").read_bytes().split(b"\0")[:-1]
+    return (Path("/proc") / str(pid) / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+
+
+def renderer_role(args):
+    # This pinned Linux zygote rewrites argv as a space-separated title after
+    # fork (r888991 content/common/set_process_title.cc). A role token alone
+    # never replaces live process ancestry, image or kernel sandbox evidence.
+    return any(b"--type=renderer" in part.split() for part in args)
 
 
 def process_stats(pid):
@@ -125,7 +132,7 @@ def sandboxed_renderer(broker, path, identity, observed):
                 continue
             observed["sawBrowserDescendant"] = True
             args = commandline(pid)
-            if b"--type=renderer" not in args:
+            if not renderer_role(args):
                 continue
             observed["sawRendererDescendant"] = True
             s = process_stats(pid)
@@ -147,6 +154,10 @@ def windows(pid):
 
 def main():
     assert len(sys.argv) == 3 and os.environ.get("DISPLAY")
+    assert renderer_role([b"chrome", b"--type=renderer"])
+    assert renderer_role([b"chrome --type=renderer --lang=en"])
+    assert not renderer_role([b"chrome --type=renderer-fake", b"prefix--type=renderer"])
+    assert not renderer_role([b"chrome --type=utility"])
     cli, host_net = sys.argv[1:]
     refuse_egress(host_net)
     request = ("93", "--provider", PROVIDER)
