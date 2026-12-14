@@ -381,6 +381,14 @@ describe('chvm open (bundled CLI, offline)', () => {
     expect(at80.stderr.trim().split('\n')).toEqual([
       general, 'Known Apple Silicon issue: this Chromium build closed before showing its toolbar on a tested M1 (chvm issue #353).',
     ]);
+    const at80Launch = readFileSync(trace, 'utf8').trim().split('\n').map(row => JSON.parse(row));
+    expect(at80Launch).toEqual([{
+      file: '/usr/bin/open',
+      args: ['-n', '-a', realpathSync.native(join(previewHome, 'installs', '80.0.3987.0.app')),
+        '--args', expect.any(String), 'about:blank'],
+      options: { shell: false, timeout: 10_000, killSignal: 'SIGKILL', maxBuffer: 4096 },
+    }]);
+    expect(at80Launch[0].args[4]).toContain('--user-data-dir=' + join(realpathSync.native(previewHome), 'profiles', 'preview-'));
     const at70 = run('accepted', [], '70');
     expect(at70.status).toBe(0);
     expect(at70.stderr.trim()).toBe(general);
