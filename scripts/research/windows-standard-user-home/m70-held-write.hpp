@@ -33,6 +33,46 @@ static std::wstring fixed_leaf(std::string_view name) {
   return wide;
 }
 
+static Measurement measure_opened(std::unique_ptr<Handle> file, const FILE_ID_INFO& anchor,
+                                  PSID user, const inventory::File& spec) {
+  const auto before = inert_tx::admitted(file->value, user, anchor, false);
+  LARGE_INTEGER file_size{}, start{};
+  win(GetFileSizeEx(file->value, &file_size), "check staged file length by handle");
+  need(file_size.QuadPart >= 0 && static_cast<std::uint64_t>(file_size.QuadPart) == spec.bytes,
+       "staged file length matches written bytes");
+  win(SetFilePointerEx(file->value, start, nullptr, FILE_BEGIN), "rewind same staged file");
+  Sha256 hash;
+  std::array<unsigned char, 65536> bytes{};
+  std::uint64_t measured = 0;
+  while (measured < spec.bytes) {
+    const auto ask = static_cast<DWORD>((std::min)(spec.bytes - measured,
+                                   static_cast<std::uint64_t>(bytes.size())));
+    DWORD received = 0;
+    win(ReadFile(file->value, bytes.data(), ask, &received, nullptr),
+        "read back the exact opened staged member");
+    need(received > 0 && received <= ask, "read all written staged bytes");
+    need(BCryptHashData(hash.value, bytes.data(), received, 0) >= 0,
+         "hash same-handle readback");
+    measured += received;
+  }
+  DWORD extra = 0;
+  win(ReadFile(file->value, bytes.data(), 1, &extra, nullptr), "check exact readback tail");
+  need(extra == 0 && identical(before, inert_tx::admitted(file->value, user, anchor, false)),
+       "held staged member identity and end offset stayed exact");
+  std::array<unsigned char, 32> raw{};
+  need(BCryptFinishHash(hash.value, raw.data(), static_cast<ULONG>(raw.size()), 0) >= 0,
+       "finish same-handle SHA-256");
+  constexpr char hex[] = "0123456789abcdef";
+  Measurement out{before, measured, {}, std::move(file)};
+  for (std::size_t i = 0; i < raw.size(); ++i) {
+    out.digest[2 * i] = hex[raw[i] >> 4];
+    out.digest[2 * i + 1] = hex[raw[i] & 15];
+  }
+  need(std::string_view(out.digest.data(), out.digest.size()) == spec.sha256,
+       "staged readback matches the reviewed member SHA-256");
+  return out;
+}
+
 // The entry reader is confined to one input member; it never chooses a
 // destination. Established earlier than this boundary: archive attestation,
 // complete held staging ancestry, and authority to abandon a partial stage.
@@ -62,40 +102,9 @@ static Measurement write_one(HANDLE parent, const FILE_ID_INFO& expected_parent,
   }
   need(read(bytes.data(), 1) == 0, "staged member stream has no trailing bytes");
   win(FlushFileBuffers(file->value), "flush admitted staged member");
-  LARGE_INTEGER file_size{}, start{};
-  win(GetFileSizeEx(file->value, &file_size), "check staged file length by handle");
-  need(file_size.QuadPart >= 0 && static_cast<std::uint64_t>(file_size.QuadPart) == total,
-       "staged file length matches written bytes");
-  win(SetFilePointerEx(file->value, start, nullptr, FILE_BEGIN), "rewind same staged file");
-  Sha256 hash;
-  std::uint64_t measured = 0;
-  while (measured < total) {
-    const auto ask = static_cast<DWORD>((std::min)(total - measured,
-                                   static_cast<std::uint64_t>(bytes.size())));
-    DWORD received = 0;
-    win(ReadFile(file->value, bytes.data(), ask, &received, nullptr),
-        "read back the exact opened staged member");
-    need(received > 0 && received <= ask, "read all written staged bytes");
-    need(BCryptHashData(hash.value, bytes.data(), received, 0) >= 0,
-         "hash same-handle readback");
-    measured += received;
-  }
-  DWORD extra = 0;
-  win(ReadFile(file->value, bytes.data(), 1, &extra, nullptr), "check exact readback tail");
-  need(extra == 0 && identical(before, inert_tx::admitted(file->value, user, expected_parent, false)),
-       "held staged member identity and end offset stayed exact");
-  std::array<unsigned char, 32> raw{};
-  need(BCryptFinishHash(hash.value, raw.data(), static_cast<ULONG>(raw.size()), 0) >= 0,
-       "finish same-handle SHA-256");
-  constexpr char hex[] = "0123456789abcdef";
-  Measurement out{before, measured, {}, std::move(file)};
-  for (std::size_t i = 0; i < raw.size(); ++i) {
-    out.digest[2 * i] = hex[raw[i] >> 4];
-    out.digest[2 * i + 1] = hex[raw[i] & 15];
-  }
-  need(std::string_view(out.digest.data(), out.digest.size()) == spec.sha256,
-       "staged readback matches the reviewed member SHA-256");
-  return out;
+  need(identical(before, inert_tx::admitted(file->value, user, expected_parent, false)),
+       "original native staged file was still held before readback");
+  return measure_opened(std::move(file), expected_parent, user, spec);
 }
 
 // Held NTFS enumeration only; input names never choose a destination.
@@ -220,6 +229,71 @@ class Stage {
       failed_ = true;  // Never authorize a receipt with a rejected spool.
       throw;
     }
+  }
+
+  // Fresh reader never writes to the wrapper. The complete closed inventory
+  // is remeasured by confined read handles before accepting any receipt.
+  void rehash_existing() {
+    need(!failed_ && !state_.complete(), "cold M70 qualification starts unused");
+    failed_ = true;
+    for (std::size_t i = 0; i < inventory::kFiles.size(); ++i) {
+      const auto& spec = inventory::kFiles[i];
+      const auto name = fixed_leaf(spec.leaf);
+      const auto group = inventory::directory_name(spec.parent);
+      std::string compiled_name(group);
+      if (!group.empty()) compiled_name += '/';
+      compiled_name += spec.leaf;
+      const auto slot = state_.reserve(compiled_name, spec.bytes);
+      need(slot && *slot == i, "cold validation reserves only the fixed ordinal");
+      HANDLE parent = root_;
+      auto parent_id = root_id_;
+      if (spec.parent != inventory::Parent::root) {
+        const auto it = std::find(kParents.begin(), kParents.end(), spec.parent);
+        need(it != kParents.end(), "cold validation has only fixed held parents");
+        const auto idx = static_cast<std::size_t>(it - kParents.begin());
+        parent = parents_[idx]->value;
+        parent_id = parent_ids_[idx];
+      }
+      auto file = std::make_unique<Handle>(inert_tx::opened(parent, name, nt_open,
+                                      inert_tx::file_reader, false, FILE_SHARE_READ));
+      auto measured = measure_opened(std::move(file), parent_id, user_, spec);
+      need(state_.verify_written(*slot, measured.bytes,
+                                 std::string_view(measured.digest.data(), measured.digest.size())),
+           "cold native held measurement matches the exact reviewed slot");
+      held_members_[*slot] = std::move(measured.held);
+    }
+    failed_ = false;
+  }
+
+  // Digest over a version-scoped fixed order of Windows identities. All
+  // entries individually passed the reviewed content digest, and their
+  // admitted handles still exclude other writers at the time of this read.
+  std::string held_identity_digest() const {
+    need(complete(), "record only complete held M70 evidence");
+    Sha256 hash;
+    auto add = [&](HANDLE value) {
+      FILE_ID_INFO item{};
+      win(GetFileInformationByHandleEx(value, FileIdInfo, &item, static_cast<DWORD>(sizeof(item))),
+          "measure held M70 identity for the receipt");
+      auto* volume = reinterpret_cast<unsigned char*>(&item.VolumeSerialNumber);
+      need(BCryptHashData(hash.value, volume, static_cast<ULONG>(sizeof(item.VolumeSerialNumber)), 0) >= 0 &&
+           BCryptHashData(hash.value, item.FileId.Identifier,
+               static_cast<ULONG>(sizeof(item.FileId.Identifier)), 0) >= 0,
+           "bind held M70 object identity to stationary record");
+    };
+    add(root_);
+    for (const auto& parent : parents_) add(parent->value);
+    for (const auto& member : held_members_) add(member->value);
+    std::array<unsigned char, 32> result{};
+    need(BCryptFinishHash(hash.value, result.data(), static_cast<ULONG>(result.size()), 0) >= 0,
+         "finalize stationary M70 identity digest");
+    constexpr char hex[] = "0123456789abcdef";
+    std::string encoded;
+    for (const auto byte : result) {
+      encoded += hex[byte >> 4];
+      encoded += hex[byte & 15];
+    }
+    return encoded;
   }
 
   // Coverage alone is not admission. Verify the complete exact held tree
