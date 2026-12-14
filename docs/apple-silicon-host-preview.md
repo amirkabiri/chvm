@@ -1,11 +1,17 @@
 # Apple Silicon Chromium compatibility preview
 
-On an Apple Silicon Mac with native ARM64 Node, run `chvm eap` and highlight **Historical Chromium on Apple Silicon**, press Space to toggle it, then Enter to save. The choice is saved for your current chvm home. Then use the normal commands:
+On an Apple Silicon Mac with native ARM64 Node, run `chvm eap` and highlight **Historical Chromium on Apple Silicon**, press Space to toggle it, then Enter to save. The choice is saved for your current chvm home. Use the normal commands to list and install a reviewed build:
 
 ```sh
 chvm ls
 chvm install 50
-chvm open 50
+```
+
+Installing Chromium 50 does not mean it opens: it showed a blank window on the tested M1. For a local launch comparison, Chromium 70 opened on that Mac. Use a fresh profile with trusted local test content only:
+
+```sh
+chvm install 70
+chvm open 70
 ```
 
 Run `chvm eap` again to turn it off. For a one-command override, use `CHVM_APPLE_SILICON_PREVIEW=1 chvm ls`; `0` turns it off for that invocation. Unset any existing override before changing the saved choice.
@@ -25,7 +31,7 @@ On one physical M1, Chromium 50 opened a blank window without a toolbar and Chro
 
 ## If a preview closes or stays blank
 
-`chvm open` asks macOS to launch Chromium. A successful request does not mean the browser stayed open, and chvm does not collect macOS crash reports or process samples.
+`chvm open` asks macOS to launch Chromium. In chvm 1.20.1 and later, the historical preview reports whether macOS accepted the request or did not confirm it within 10 seconds. It can still open after a timeout. Neither response verifies that the browser drew a window or stayed open. chvm does not collect macOS crash reports or process samples.
 
 - **Closes immediately:** In [Console](https://support.apple.com/en-mo/guide/console/cnsl664be99a/mac), open **Crash Reports** and look for an existing `.ips` report from that attempt. Match the time and process name. `Chromium` is the browser; `Chromium Helper (GPU)` and other helpers are separate processes.
 - **Blank or stuck window:** If it's still running, select the main `Chromium` process, not a helper, in [Activity Monitor](https://support.apple.com/guide/activity-monitor/run-system-diagnostics-actmntr2225/mac). Open the **More** menu and choose **Sample Process**.
