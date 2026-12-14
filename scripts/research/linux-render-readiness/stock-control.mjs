@@ -161,7 +161,8 @@ function cdp(child) {
   return { call, traceResult };
 }
 
-async function probe(root, hostNet, expectedVersion, expectedHash) {
+async function probe(root, hostNet, expectedVersion, expectedHash, mode = 'headless') {
+  assert.ok(mode === 'headless' || mode === 'gui', 'Unknown stock fixture mode');
   assert.match(expectedVersion, /^\d+\.\d+\.\d+\.\d+$/, 'Missing exact stock package version');
   assert.match(expectedHash, /^[a-f0-9]{64}$/, 'Missing stock executable digest');
   const network = await requireIsolation(hostNet);
@@ -194,12 +195,20 @@ async function probe(root, hostNet, expectedVersion, expectedHash) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const url = 'http://127.0.0.1:' + server.address().port + route;
+  const displayEnv = {};
+  if (mode === 'gui') {
+    assert.match(process.env.DISPLAY ?? '', /^:\d+$/, 'Require a local Xvfb display');
+    const authority = realpathSync(process.env.XAUTHORITY ?? '');
+    assert.ok(authority.startsWith(realpathSync(root) + '/'), 'Xauthority must be inside the private fixture');
+    Object.assign(displayEnv, { DISPLAY: process.env.DISPLAY, XAUTHORITY: authority });
+  }
+  console.log(JSON.stringify({ fixtureMode: mode }));
   const child = spawn(launcher, [
-    '--headless=new', '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check',
+    ...(mode === 'headless' ? ['--headless=new'] : []), '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--user-data-dir=' + join(root, 'profile'), 'about:blank',
   ], {
     stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
-    env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', HOME: root },
+    env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', HOME: root, ...displayEnv },
     detached: true,
   });
   const dev = cdp(child);
