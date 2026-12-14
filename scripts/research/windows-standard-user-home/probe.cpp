@@ -482,11 +482,9 @@ static int child_failure(const Failure& e) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-  if (argc == 2 && (std::wstring_view(argv[1]) == full_m70_fixture::writer_mode ||
-                   std::wstring_view(argv[1]) == full_m70_fixture::cold_mode)) {
+  if (argc == 2 && std::wstring_view(argv[1]) == full_m70_fixture::transport_mode) {
     try {
-      full_m70_fixture::FixtureWorker verified_worker;
-      return chvm::m70_helper::dispatch(argc, argv, verified_worker);
+      return full_m70_fixture::run_standalone_writer();
     } catch (const chvm::m70_host::Failure& e) {
       return child_failure(Failure{e.stage, e.code});
     } catch (const Failure& e) {
@@ -541,20 +539,20 @@ int wmain(int argc, wchar_t** argv) {
     if (full_m70_fixture::full_enabled()) {
       full_m70_fixture::stage_readonly_spool(temp, base);
       auto source = executable_path();
-      source = source.substr(0, source.find_last_of(L'\\')) + L"\\chvm-m70-standalone.exe";
-      standalone = base + L"\\chvm-m70-standalone.exe";
+      source = source.substr(0, source.find_last_of(L'\\')) + L"\\" + std::wstring(full_m70_fixture::standalone_leaf);
+      standalone = base + L"\\" + std::wstring(full_m70_fixture::standalone_leaf);
       copy_fixture(source.c_str(), standalone);
       profile_attempted = true;
       // Recheck the actual standalone binary without any spool or directories.
       full_m70_fixture::run_worker(L"open", account, password, base, standalone, sid, 64);
       full_m70_fixture::run_worker(full_m70_fixture::cold_mode, account, password, base, standalone, sid, 65);
-      const DWORD writer = full_m70_fixture::run_worker(full_m70_fixture::writer_mode,
+      const DWORD writer = full_m70_fixture::run_worker(full_m70_fixture::transport_mode,
                                                           account, password, base, stage, sid);
       const DWORD reader = full_m70_fixture::run_worker(full_m70_fixture::cold_mode,
                                                           account, password, base, standalone, sid);
       password.clear();
       need(reader != writer, "the full M70 cold verifier is a distinct standard-user process");
-      std::cout << "M70_FULL_ARCHIVE: 74 exact members staged; stationary receipt committed; fresh standard-user standalone PE rehashed the same held tree. Unknown verb and pre-install lookup refused. No browser launch.\n";
+      std::cout << "M70_FULL_ARCHIVE: standalone standard-user PE took the exact verified stdin through a handle allowlist and committed 74 files; separate standard-user standalone PE cold-rehashed. Unknown verb and pre-install lookup refused. No browser launch.\n";
     } else {
       STARTUPINFOW startup{};
       startup.cb = sizeof(startup);

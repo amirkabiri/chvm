@@ -1,5 +1,6 @@
 #pragma once
-#include "../../windows-m70-native/transaction.hpp"
+#include <thread>
+#include "../../windows-m70-native/worker.hpp"
 
 // Harness only: stage reviewed input and run independent standard-user processes.
 namespace full_m70_fixture {
@@ -7,6 +8,8 @@ constexpr auto spool_leaf = L"m70-reviewed.spool";
 constexpr std::uint64_t spool_size = 314696613;
 constexpr auto cold_mode = L"locate-m70";
 constexpr auto writer_mode = L"install-m70";
+constexpr auto transport_mode = L"--standalone-m70-pipe-fixture";
+constexpr auto standalone_leaf = L"chvm-m70-standalone.exe";
 
 static bool full_enabled() {
   std::array<wchar_t, 2> mode{};
@@ -85,18 +88,153 @@ static std::unique_ptr<Handle> open_readonly_spool() {
   return file;
 }
 
-struct FixtureWorker {
-  int install_m70(const chvm::m70_host::HostLease& host) {
-    const auto spool = open_readonly_spool();
-    chvm::m70_native::install_transaction(host, [&](unsigned char* bytes, DWORD wanted) -> DWORD {
-      DWORD seen = 0;
-      win(ReadFile(spool->value, bytes, wanted, &seen, nullptr), "read protected reviewed fixture spool");
-      return seen;
-    });
-    return 0;
+static void close_held(Handle& handle) noexcept {
+  if (handle.value && handle.value != INVALID_HANDLE_VALUE) CloseHandle(handle.value);
+  handle.value = INVALID_HANDLE_VALUE;
+}
+
+struct HandleList {
+  LPPROC_THREAD_ATTRIBUTE_LIST value = nullptr;
+  bool initialized = false;
+  explicit HandleList() {
+    SIZE_T size = 0;
+    const auto probe = InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    need(!probe && GetLastError() == ERROR_INSUFFICIENT_BUFFER && size > 0 && size <= 65536,
+         "bounded startup handle-list size");
+    value = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(HeapAlloc(GetProcessHeap(), 0, size));
+    need(value != nullptr, "allocate startup handle list");
+    if (!InitializeProcThreadAttributeList(value, 1, 0, &size)) {
+      const auto error = GetLastError();
+      HeapFree(GetProcessHeap(), 0, value);
+      value = nullptr;
+      throw Failure{"initialize startup handle list", error};
+    }
+    initialized = true;
   }
-  int locate_m70(const chvm::m70_host::HostLease&) { return 64; }
+  HandleList(const HandleList&) = delete;
+  HandleList& operator=(const HandleList&) = delete;
+  ~HandleList() {
+    if (initialized) DeleteProcThreadAttributeList(value);
+    if (value) HeapFree(GetProcessHeap(), 0, value);
+  }
 };
+
+static bool inheritable(const Handle& handle) {
+  DWORD flags = 0;
+  win(GetHandleInformation(handle.value, &flags), "inspect exact fixture handle inheritance");
+  return (flags & HANDLE_FLAG_INHERIT) != 0;
+}
+
+static DWORD pump_reviewed_spool(HANDLE input, Handle& output) noexcept {
+  // Finish the exact positional stream (including the EOF) before the final
+  // handle closes. No filesystem names are sent into the child.
+  std::array<unsigned char, 65536> bytes{};
+  std::uint64_t total = 0;
+  DWORD result = ERROR_SUCCESS;
+  while (total < spool_size) {
+    const auto count = static_cast<DWORD>((std::min)(spool_size - total,
+                                       static_cast<std::uint64_t>(bytes.size())));
+    DWORD seen = 0, written = 0;
+    if (!ReadFile(input, bytes.data(), count, &seen, nullptr)) { result = GetLastError(); break; }
+    if (seen == 0 || seen > count) { result = ERROR_BAD_LENGTH; break; }
+    if (!WriteFile(output.value, bytes.data(), seen, &written, nullptr)) {
+      result = GetLastError();
+      break;
+    }
+    if (written != seen) { result = ERROR_WRITE_FAULT; break; }
+    total += written;
+  }
+  if (result == ERROR_SUCCESS) {
+    DWORD trailing = 0;
+    if (!ReadFile(input, bytes.data(), 1, &trailing, nullptr)) result = GetLastError();
+    else if (trailing != 0 || total != spool_size) result = ERROR_BAD_LENGTH;
+  }
+  close_held(output);
+  return result;
+}
+
+static int run_standalone_writer() {
+  // Validate the current standard token and real Known Folder independently
+  // before it may become the pipe producer. Do not use an administrator to
+  // produce a handle inheritable by another user's process.
+  [[maybe_unused]] const auto host = chvm::m70_host::HostLease::current_user();
+  const auto expected_user = own_user();
+  auto spool = open_readonly_spool();
+  const auto running_helper = executable_path();
+  const auto slash = running_helper.find_last_of(L'\\');
+  need(slash != std::wstring::npos, "fixed fixture bootstrap folder");
+  const auto bootstrap = running_helper.substr(0, slash);
+  const auto child_image = bootstrap + L"\\" + standalone_leaf;
+  Handle image(CreateFileW(child_image.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                            FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  need(image.value != INVALID_HANDLE_VALUE, "hold exact standalone fixture image", GetLastError());
+  check_handle(image.value, false);
+
+  Handle original_read, send_bytes, inherited_read;
+  win(CreatePipe(&original_read.value, &send_bytes.value, nullptr, 65536), "create private unnamed spool pipe");
+  win(DuplicateHandle(GetCurrentProcess(), original_read.value, GetCurrentProcess(),
+       &inherited_read.value, 0, TRUE, DUPLICATE_SAME_ACCESS), "expose only exact read endpoint to child");
+  close_held(original_read);
+  SECURITY_ATTRIBUTES attrs{static_cast<DWORD>(sizeof(attrs)), nullptr, TRUE};
+  Handle no_output(CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               &attrs, OPEN_EXISTING, 0, nullptr));
+  need(no_output.value != INVALID_HANDLE_VALUE && GetFileType(no_output.value) == FILE_TYPE_CHAR,
+       "fixed inherited null output handle", GetLastError());
+  need(inheritable(inherited_read) && inheritable(no_output) && !inheritable(send_bytes) &&
+       !inheritable(*spool) && !inheritable(image), "only reader and NUL sink are inheritable");
+  std::array<HANDLE, 2> exact_handles{inherited_read.value, no_output.value};
+  HandleList list;
+  win(UpdateProcThreadAttribute(list.value, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+      exact_handles.data(), sizeof(exact_handles), nullptr, nullptr), "restrict to pipe reader and null output");
+
+  Handle job(CreateJobObjectW(nullptr, nullptr));
+  need(job.value && job.value != INVALID_HANDLE_VALUE, "private fixture child job", GetLastError());
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION policy{};
+  policy.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+  policy.BasicLimitInformation.ActiveProcessLimit = 1;
+  win(SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &policy,
+                             static_cast<DWORD>(sizeof(policy))), "bounded single-child job");
+  STARTUPINFOEXW startup{};
+  startup.StartupInfo.cb = static_cast<DWORD>(sizeof(startup));
+  startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  startup.StartupInfo.hStdInput = inherited_read.value;
+  startup.StartupInfo.hStdOutput = no_output.value;
+  startup.StartupInfo.hStdError = no_output.value;
+  startup.lpAttributeList = list.value;
+  PROCESS_INFORMATION child{};
+  auto command = quote(child_image) + L" " + writer_mode;
+  win(CreateProcessW(child_image.c_str(), command.data(), nullptr, nullptr, TRUE,
+       EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr, bootstrap.c_str(),
+       &startup.StartupInfo, &child), "start exact standalone installer with restricted inherited stdin");
+  Handle process(child.hProcess), thread(child.hThread);
+  try {
+    close_held(inherited_read);
+    close_held(no_output);
+    win(AssignProcessToJobObject(job.value, process.value), "contain standalone installer to one bounded process");
+    check_primary_identity(process.value, expected_user);
+    need(ResumeThread(thread.value) == 1, "resume only the same verified standard user", GetLastError());
+    DWORD pipe_result = ERROR_GEN_FAILURE;
+    std::jthread pump([&] { pipe_result = pump_reviewed_spool(spool->value, send_bytes); });
+    const auto done = WaitForSingleObject(process.value, 100000);
+    if (done != WAIT_OBJECT_0) {
+      TerminateJobObject(job.value, 96);
+      CancelSynchronousIo(pump.native_handle());
+    }
+    pump.join();
+    need(done == WAIT_OBJECT_0, "standalone installer pipe deadline", done);
+    DWORD status = 1;
+    win(GetExitCodeProcess(process.value, &status), "read standalone installer exit");
+    need(status == 0, "standalone installer refused exact stdin", status);
+    need(pipe_result == ERROR_SUCCESS, "send entire independently verified spool on allowed stdin", pipe_result);
+  } catch (...) {
+    if (WaitForSingleObject(process.value, 0) != WAIT_OBJECT_0) {
+      TerminateProcess(process.value, 96);
+      WaitForSingleObject(process.value, 5000);
+    }
+    throw;
+  }
+  return 0;
+}
 
 static DWORD run_worker(const wchar_t* role, const Account& account, DisposablePassword& password,
                         const std::wstring& bootstrap, const std::wstring& helper,
@@ -115,7 +253,7 @@ static DWORD run_worker(const wchar_t* role, const Account& account, DisposableP
     need(WaitForSingleObject(process.value, 135000) == WAIT_OBJECT_0, "full M70 native evidence deadline");
     DWORD code = 1;
     win(GetExitCodeProcess(process.value, &code), "read full M70 worker outcome");
-    need(code == expected_code, std::wstring_view(role) == writer_mode ? "full M70 writer worker failed" : "cold M70 worker status mismatch", code);
+    need(code == expected_code, std::wstring_view(role) == transport_mode ? "full M70 pipe worker failed" : "standalone lookup/status mismatch", code);
   } catch (...) {
     if (WaitForSingleObject(process.value, 0) != WAIT_OBJECT_0) {
       TerminateProcess(process.value, 96);
