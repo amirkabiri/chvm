@@ -146,4 +146,45 @@ jobs:
             exit 1
           fi
           grep -F 'Preview Chromium must retain normal browser security.' preexisting-refusal.txt
+          # The real EAP menu above leaves a private saved opt-in enabled.
+          # This exact alternate must be absent from both the filesystem and receipt before the cold install.
+          test ! -e "$CHVM_HOME/installs/80.0.3971.0.app" && test ! -L "$CHVM_HOME/installs/80.0.3971.0.app"
+          node --input-type=commonjs -e '
+            const assert=require("node:assert/strict"),fs=require("node:fs");
+            const prior=JSON.parse(fs.readFileSync(process.env.CHVM_HOME+"/installed.json","utf8"));
+            assert.deepEqual(Object.keys(prior).sort(),["50.0.2661.0","92.0.4506.0"]);
+          '
+          "$cli" install 80.0.3971.0 --quiet
+          NODE_OPTIONS="--require=$scratch/deny-preview-network.cjs" CHVM_PREVIEW_PYTHON="$scratch/missing-python" \
+            "$cli" install 80.0.3971.0 --quiet
+          test ! -e "$PREVIEW_NETWORK_ATTEMPTS"
+          m80="$(NODE_OPTIONS="--require=$scratch/deny-preview-network.cjs" "$cli" which 80.0.3971.0)"
+          test "$(/usr/bin/lipo -archs "$m80")" = x86_64
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$(dirname "$m80")/../Info.plist")" = 80.0.3971.0
+          for selector in 716094; do
+            if NODE_OPTIONS="--require=$scratch/deny-preview-network.cjs" "$cli" which "$selector" > alternate-refusal.txt 2>&1; then
+              echo 'The alternate unexpectedly accepted a bare revision' >&2
+              exit 1
+            fi
+            grep -F 'requires its exact version 80.0.3971.0 and explicit Early Access.' alternate-refusal.txt
+          done
+          if NODE_OPTIONS="--require=$scratch/deny-preview-network.cjs" CHVM_APPLE_SILICON_PREVIEW=0 \
+              "$cli" which 80.0.3971.0 > alternate-refusal.txt 2>&1; then
+            echo 'The alternate unexpectedly accepted disabled Early Access' >&2
+            exit 1
+          fi
+          grep -F 'requires its exact version 80.0.3971.0 and explicit Early Access.' alternate-refusal.txt
+          NODE_OPTIONS="--require=$scratch/deny-preview-network.cjs" "$cli" ls --json > alternate-installed.json
+          node --input-type=commonjs -e '
+            const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
+            const out=JSON.parse(fs.readFileSync("alternate-installed.json","utf8"));
+            assert.equal(out.available.filter(row=>row.version.startsWith("80.")).length,1);
+            assert.equal(out.available.find(row=>row.version==="80.0.3987.0").chromium_main_branch_position,722274);
+            assert.equal(out.installed["80.0.3971.0"].revision,"716094");
+            assert.equal(fs.realpathSync(out.installed["80.0.3971.0"].path),
+              path.join(fs.realpathSync(process.env.CHVM_HOME),"installs","80.0.3971.0.app"));
+            assert.ok(!Object.hasOwn(out.installed,"80.0.3987.0"));
+          '
+          test ! -e "$PREVIEW_NETWORK_ATTEMPTS"
+          echo 'Exact M80 alternate installed and located from the packed CLI on Apple Silicon; no browser launched.'
           echo 'Normal ls and install passed; verified managed binaries and receipts without launching a legacy browser.'

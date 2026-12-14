@@ -4,7 +4,8 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { verifyExperimentalMacStagePath } from './experimental-mac-stage-path.js';
-import { findAppleSiliconTrialPin } from './apple-silicon-trial-pin.js';
+import { findAppleSiliconTrialPin, type AppleSiliconTrialPin } from './apple-silicon-trial-pin.js';
+import { appleSiliconHostPin } from './apple-silicon-host-catalog.js';
 
 // Build-time constant; reuses the audited ZIP stager without shipping a second copy.
 declare const __CHVM_EXPERIMENTAL_MAC_STAGER__: string;
@@ -32,7 +33,7 @@ export async function stageExperimentalMacSnapshot(
   if (!interfaces.some(entry => entry.internal) || interfaces.some(entry => !entry.internal)) {
     throw new Error('The guest must have loopback only. Remove its virtual network adapter before staging.');
   }
-  return stageReviewedMacArchive(selector, archive, python, await realpath(tmpdir()));
+  return stageReviewedMacArchive(pin, archive, python, await realpath(tmpdir()));
 }
 
 const exec = promisify(execFile);
@@ -61,16 +62,16 @@ export async function resolveManagedAppleSiliconPython(): Promise<ManagedPython>
 }
 
 export async function stageManagedAppleSiliconSnapshot(
-  revision: string, archive: string, ownedWorkspace: string, python: ManagedPython,
+  version: string, revision: string, archive: string, ownedWorkspace: string, python: ManagedPython,
 ): Promise<StagedMacTrial> {
-  return stageReviewedMacArchive(revision, archive, python, ownedWorkspace);
+  const pin = appleSiliconHostPin(version, revision);
+  if (!pin) throw new Error('No reviewed archive matches the selected Chromium version and revision.');
+  return stageReviewedMacArchive(pin, archive, python, ownedWorkspace);
 }
 
 async function stageReviewedMacArchive(
-  selector: string, archive: string, python: string, parentRoot: string,
+  pin: AppleSiliconTrialPin, archive: string, python: string, parentRoot: string,
 ): Promise<StagedMacTrial> {
-  const pin = findAppleSiliconTrialPin(selector);
-  if (!pin) throw new Error('No reviewed archive matches the selected Chromium revision.');
   if (!isAbsolute(archive) || !isAbsolute(python) || archive.includes('\0') || python.includes('\0')) {
     throw new Error('Pass absolute paths to the verified ZIP and a trusted Python 3.11+ executable.');
   }

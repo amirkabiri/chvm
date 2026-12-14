@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { withAppleSiliconPreview, appleSiliconHostPin, appleSiliconHostPreviewEnabled, catalogRowsNewestFirst } from '../src/lib/apple-silicon-host-catalog.js';
 import { resolveVersion } from '../src/lib/chromium-selector.js';
+import { prepareVersionToOpen } from '../src/lib/prepare-open.js';
+import { withExactAppleSiliconAlternate, assertExactAppleSiliconAlternateSelection, withoutAppleSiliconAlternateReceipts } from '../src/lib/apple-silicon-host-catalog.js';
 
 test('normal Apple Silicon selectors cover all reviewed milestones with an empty cache', () => {
   const entries = withAppleSiliconPreview([], true);
@@ -57,4 +59,40 @@ test('Newest-first display leaves Preview distinct from Stable and does not reor
   assert.equal(resolveVersion('latest', rows), latest);
   assert.equal(resolveVersion('oldest', rows), oldest);
   assert.equal(resolveVersion('1465706', rows), exact);
+});
+
+test('the M80 alternate is exact, EAP-gated, and does not replace ordinary defaults', async () => {
+  const label = '80.0.3971.0';
+  const revision = '716094';
+  const ordinary = withAppleSiliconPreview([], true);
+  const alternate = withExactAppleSiliconAlternate(ordinary, true, label, true);
+  assert.equal(resolveVersion(label, alternate)?.chromium_main_branch_position, Number(revision));
+  assert.equal(appleSiliconHostPin(label, revision)?.architecture, 'x86_64');
+  for (const query of ['80', '80.0', '716094', 'latest', 'oldest']) {
+    assert.equal(withExactAppleSiliconAlternate(ordinary, true, query, true), ordinary);
+  }
+  assert.equal(resolveVersion('80', ordinary)?.version, '80.0.3987.0');
+  assert.equal(withExactAppleSiliconAlternate(ordinary, true, label, false), ordinary);
+  assert.equal(resolveVersion(label, ordinary), null);
+  const contaminated = [...alternate];
+  assert.deepEqual(withExactAppleSiliconAlternate(contaminated, true, '80', true), ordinary);
+  assert.equal(withExactAppleSiliconAlternate(contaminated, false, '80', true), contaminated);
+
+  const installed = {
+    [label]: { revision, path: '/private/synthetic/alternate' },
+    '80.0.3987.0': { revision: '722274', path: '/private/synthetic/default' },
+  };
+  const impossible = async () => { throw new Error('must not install or launch'); };
+  const normalReceipt = withoutAppleSiliconAlternateReceipts(installed, true, '80');
+  assert.deepEqual(normalReceipt, { '80.0.3987.0': installed['80.0.3987.0'] });
+  assert.equal(withoutAppleSiliconAlternateReceipts(installed, true, label), installed);
+  const selectedDefault = await prepareVersionToOpen('80', normalReceipt, async () => ordinary, impossible);
+  assert.deepEqual(selectedDefault, { version: '80.0.3987.0', revision: '722274' });
+  const installedAlternate = await prepareVersionToOpen(revision, installed, async () => ordinary, impossible);
+  assert.throws(() => assertExactAppleSiliconAlternateSelection(
+    revision, installedAlternate.version, installedAlternate.revision, true));
+  assert.throws(() => assertExactAppleSiliconAlternateSelection(label, label, revision, false));
+  assert.throws(() => assertExactAppleSiliconAlternateSelection(label, label, '722274', true));
+  assert.throws(() => assertExactAppleSiliconAlternateSelection(label, '80.0.3987.0', revision, true));
+  assert.doesNotThrow(() => assertExactAppleSiliconAlternateSelection(label, label, revision, true));
 });

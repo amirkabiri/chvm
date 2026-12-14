@@ -6,6 +6,9 @@ import { linuxChromiumPreviewProvider, findLinuxChromiumPreview } from '../lib/l
 import { chromeForTestingProvider, findChromeForTesting } from '../lib/chrome-for-testing.js';
 import { firefoxMozillaProvider, findFirefoxMozilla } from '../lib/firefox-mozilla.js';
 import { getChvmHome, readInstalledRegistry } from '../lib/storage.js';
+import { isMacOSArm } from '../lib/platform-check.js';
+import { explicitAppleSiliconM80AlternateForHome, isAppleSiliconAlternateIdentity, assertExactAppleSiliconAlternateSelection, withoutAppleSiliconAlternateReceipts } from '../lib/apple-silicon-host-catalog.js';
+import { appleSiliconM80Alternate } from '../lib/apple-silicon-trial-pin.js';
 
 interface WhichOptions {
   json?: boolean;
@@ -45,7 +48,16 @@ export function registerWhichCommand(program: Command): void {
           if (error instanceof AmbiguousChromiumRegistryError || error instanceof ChromiumRegistryTooLarge) throw error;
           throw new Error('Could not read the installed Chromium registry.');
         });
-        const result = await findInstalledExecutable(version, installed, home);
+        const nativeMac = isMacOSArm();
+        if (nativeMac && isAppleSiliconAlternateIdentity(version, version)) {
+          assertExactAppleSiliconAlternateSelection(version, appleSiliconM80Alternate.version,
+            appleSiliconM80Alternate.revision, await explicitAppleSiliconM80AlternateForHome(true, home, version));
+        }
+        const result = await findInstalledExecutable(version, withoutAppleSiliconAlternateReceipts(installed, nativeMac, version), home);
+        if (nativeMac && isAppleSiliconAlternateIdentity(result.versionLabel, result.revision)) {
+          assertExactAppleSiliconAlternateSelection(version, result.versionLabel, result.revision,
+            await explicitAppleSiliconM80AlternateForHome(true, home, version));
+        }
         console.log(options.json ? JSON.stringify(result) : result.executablePath);
       } catch (error) {
         console.error('Error: ' + (error as Error).message);
