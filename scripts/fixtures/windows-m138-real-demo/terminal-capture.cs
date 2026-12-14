@@ -65,7 +65,7 @@ internal static class DemoTerminalCapture {
         long hwnd=0;
         while(clock.ElapsedMilliseconds<12000 && hwnd==0) {
             if(File.Exists(hwndPath)) long.TryParse(File.ReadAllText(hwndPath),out hwnd);
-            if(hwnd==0) Thread.Sleep(100);
+            if(hwnd==0 || !Owned(new IntPtr(hwnd),title)) { hwnd=0; Thread.Sleep(100); }
         }
         var window=new IntPtr(hwnd);
         if(!Owned(window,title)) return 3;
