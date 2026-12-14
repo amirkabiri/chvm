@@ -1,0 +1,13 @@
+[Unit]
+Description=Verify current signed Chrome only, offline
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/chvm-control/control.sh
+StandardOutput=journal+console
+StandardError=journal+console
+TimeoutStartSec=125
+
+[Install]
+WantedBy=multi-user.target

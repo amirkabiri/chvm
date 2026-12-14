@@ -1,0 +1,29 @@
+name: EL8 current Chromium-family control
+
+on:
+  pull_request:
+    types: [opened]
+    paths:
+      - '.github/workflows/linux-el8-current-sandbox-control.yml'
+      - 'scripts/research/el8-current-control/**'
+
+permissions:
+  contents: read
+
+jobs:
+  signed-current-only:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/linux-el8-current-browser-control'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Check free space and install stock host QEMU utilities
+        shell: bash
+        run: |
+          test "$(uname -m)" = x86_64
+          test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -n1)" -ge 8589934592
+          timeout 150s sudo apt-get install -q -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage rpm
+      - name: Qualify the signed current Google Chrome control, never a historical browser
+        run: bash scripts/research/el8-current-control/host.sh
