@@ -1,0 +1,28 @@
+name: Read-only Mozilla Firefox uninstall planning fixture
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/firefox-read-only-uninstall-plan.yml'
+      - 'scripts/research/firefox-uninstall-plan/firefox-1539-removal-plan.mjs'
+      - 'scripts/research/firefox-uninstall-plan/firefox-1539-removal-plan.test.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  no-write-plan:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - name: Check the synthetic read-only plan, never an uninstall
+        run: |
+          test "$(uname -m)" = x86_64
+          node --test scripts/research/firefox-uninstall-plan/firefox-1539-removal-plan.test.mjs
