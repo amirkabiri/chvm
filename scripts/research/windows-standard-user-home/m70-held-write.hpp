@@ -1,0 +1,214 @@
+#pragma once
+
+// Call only from the admitted Windows held-handle transaction, not a CLI.
+namespace m70_held_write {
+namespace inventory = chvm::m70_staging;
+
+struct Sha256 {
+  BCRYPT_HASH_HANDLE value = nullptr;
+  Sha256() {
+    need(BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &value, nullptr, 0,
+                          nullptr, 0, 0) >= 0, "create staged file SHA-256");
+  }
+  ~Sha256() { if (value) BCryptDestroyHash(value); }
+  Sha256(const Sha256&) = delete;
+  Sha256& operator=(const Sha256&) = delete;
+};
+
+struct Measurement {
+  FILE_ID_INFO identity;
+  std::uint64_t bytes;
+  std::array<char, 64> digest;
+};
+
+static std::wstring fixed_leaf(std::string_view name) {
+  std::wstring wide;
+  for (const char raw : name) {
+    const auto ch = static_cast<unsigned char>(raw);
+    need(ch >= 32 && ch <= 126, "reviewed staged name is ASCII");
+    wide.push_back(static_cast<wchar_t>(ch));
+  }
+  need(single_leaf(wide), "reviewed staged member is a direct leaf");
+  return wide;
+}
+
+// The entry reader is confined to one input member; it never chooses a
+// destination. Established earlier than this boundary: archive attestation,
+// complete held staging ancestry, and authority to abandon a partial stage.
+template<class Read>
+static Measurement write_one(HANDLE parent, const FILE_ID_INFO& expected_parent,
+                             PSID user, const inventory::File& spec, Read&& read) {
+  need(identical(expected_parent, inert_tx::admitted(parent, user, expected_parent, true)),
+       "recheck held staged member parent");
+  const auto leaf = fixed_leaf(spec.leaf);
+  // Share only read: an existing leaf refuses, and no second writer or rename
+  // is admitted during this member's write/verification.
+  Handle file(inert_tx::opened(parent, leaf, nt_create,
+      inert_tx::file_reader | FILE_WRITE_DATA, false, FILE_SHARE_READ));
+  const auto before = inert_tx::admitted(file.value, user, expected_parent, false);
+  std::array<unsigned char, 65536> bytes{};
+  std::uint64_t total = 0;
+  while (total < spec.bytes) {
+    const auto ask = static_cast<DWORD>((std::min)(spec.bytes - total,
+                                   static_cast<std::uint64_t>(bytes.size())));
+    const DWORD received = read(bytes.data(), ask);
+    need(received > 0 && received <= ask, "read only the remaining staged member bytes");
+    DWORD written = 0;
+    win(WriteFile(file.value, bytes.data(), received, &written, nullptr),
+        "write staged member through the held file");
+    need(written == received, "staged member write was complete");
+    total += written;
+  }
+  need(read(bytes.data(), 1) == 0, "staged member stream has no trailing bytes");
+  win(FlushFileBuffers(file.value), "flush admitted staged member");
+  LARGE_INTEGER file_size{}, start{};
+  win(GetFileSizeEx(file.value, &file_size), "check staged file length by handle");
+  need(file_size.QuadPart >= 0 && static_cast<std::uint64_t>(file_size.QuadPart) == total,
+       "staged file length matches written bytes");
+  win(SetFilePointerEx(file.value, start, nullptr, FILE_BEGIN), "rewind same staged file");
+  Sha256 hash;
+  std::uint64_t measured = 0;
+  while (measured < total) {
+    const auto ask = static_cast<DWORD>((std::min)(total - measured,
+                                   static_cast<std::uint64_t>(bytes.size())));
+    DWORD received = 0;
+    win(ReadFile(file.value, bytes.data(), ask, &received, nullptr),
+        "read back the exact opened staged member");
+    need(received > 0 && received <= ask, "read all written staged bytes");
+    need(BCryptHashData(hash.value, bytes.data(), received, 0) >= 0,
+         "hash same-handle readback");
+    measured += received;
+  }
+  DWORD extra = 0;
+  win(ReadFile(file.value, bytes.data(), 1, &extra, nullptr), "check exact readback tail");
+  need(extra == 0 && identical(before, inert_tx::admitted(file.value, user, expected_parent, false)),
+       "held staged member identity and end offset stayed exact");
+  std::array<unsigned char, 32> raw{};
+  need(BCryptFinishHash(hash.value, raw.data(), static_cast<ULONG>(raw.size()), 0) >= 0,
+       "finish same-handle SHA-256");
+  constexpr char hex[] = "0123456789abcdef";
+  Measurement out{before, measured, {}};
+  for (std::size_t i = 0; i < raw.size(); ++i) {
+    out.digest[2 * i] = hex[raw[i] >> 4];
+    out.digest[2 * i + 1] = hex[raw[i] & 15];
+  }
+  need(std::string_view(out.digest.data(), out.digest.size()) == spec.sha256,
+       "staged readback matches the reviewed member SHA-256");
+  return out;
+}
+
+class Stage {
+ public:
+  Stage(HANDLE stage_root, const FILE_ID_INFO& stage_id, PSID user)
+      : root_(stage_root), user_(user), root_id_(stage_id) {
+    need(identical(root_id_, inert_tx::admitted(root_, user_, root_id_, true)),
+         "stage is the exact admitted held root");
+    for (std::size_t i = 0; i < parents_.size(); ++i) {
+      const auto leaf = fixed_leaf(inventory::directory_name(kParents[i]));
+      parents_[i] = std::make_unique<Handle>(inert_tx::opened(
+          root_, leaf, nt_open, inert_tx::directory_data, true));
+      parent_ids_[i] = inert_tx::admitted(parents_[i]->value, user_, root_id_, true);
+      need(!identical(parent_ids_[i], root_id_), "held staged child is not the stage root");
+      for (std::size_t j = 0; j < i; ++j)
+        need(!identical(parent_ids_[i], parent_ids_[j]), "held staged children are distinct");
+    }
+  }
+
+  template<class Read>
+  void write(std::string_view name, std::uint64_t declared_bytes, Read&& read) {
+    need(!failed_, "stage already refused");
+    // Sticky across exceptions including open, content and identity failure.
+    failed_ = true;
+    const auto slot = state_.reserve(name, declared_bytes);
+    need(slot.has_value(), "reserve reviewed M70 file slot");
+    const auto& spec = inventory::kFiles[*slot];
+    HANDLE parent = root_;
+    auto parent_id = root_id_;
+    if (spec.parent != inventory::Parent::root) {
+      const auto it = std::find(kParents.begin(), kParents.end(), spec.parent);
+      need(it != kParents.end(), "reviewed M70 parent has an admitted handle");
+      const auto i = static_cast<std::size_t>(it - kParents.begin());
+      parent = parents_[i]->value;
+      parent_id = parent_ids_[i];
+    }
+    const auto out = write_one(parent, parent_id, user_, spec, std::forward<Read>(read));
+    need(state_.verify_written(*slot, out.bytes, std::string_view(out.digest.data(), out.digest.size())),
+         "record independently measured staged member");
+    failed_ = false;
+  }
+
+  // Coverage is not a receipt or promotion authorization. Exact held-tree
+  // membership, post-exit recovery and same-package signer remain separate.
+  bool complete() const { return !failed_ && state_.complete(); }
+
+ private:
+  static constexpr std::array kParents{inventory::Parent::mei_preload,
+      inventory::Parent::locales, inventory::Parent::swiftshader};
+  HANDLE root_;
+  PSID user_;
+  FILE_ID_INFO root_id_;
+  std::array<std::unique_ptr<Handle>, kParents.size()> parents_{};
+  std::array<FILE_ID_INFO, kParents.size()> parent_ids_{};
+  inventory::Inventory state_;
+  bool failed_ = false;
+};
+
+static void check_inert(HANDLE preview, const FILE_ID_INFO& preview_id, PSID user) {
+  constexpr inventory::File fixed{inventory::Parent::root, "inert-measured-fixture.txt", 3,
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"};
+  const auto parent_id = inert_tx::admitted(preview, user, preview_id, true, true);
+  need(identical(parent_id, preview_id), "inert measured fixture uses the admitted preview");
+  // A distinct inherited transaction child (write_one refuses protected-root
+  // policy itself and requires the exact inherited owner/SYSTEM ACL).
+  constexpr auto child_name = L"inert-measured-stage";
+  {
+    Handle child(inert_tx::opened(preview, child_name, nt_create, inert_tx::stage_writer, true));
+    const auto child_id = inert_tx::admitted(child.value, user, preview_id, true);
+    std::size_t offset = 0;
+    const auto out = write_one(child.value, child_id, user, fixed,
+       [&](unsigned char* target, DWORD capacity) -> DWORD {
+         constexpr std::string_view payload = "abc";
+         if (offset == payload.size() || capacity == 0) return 0;
+         *target = static_cast<unsigned char>(payload[offset++]);
+         return 1;
+       });
+    need(out.bytes == 3 && offset == 3, "same handle measured all three inert fixture bytes");
+    inert_tx::check_leaf(child.value, L"inert-measured-fixture.txt", "abc",
+                         user, child_id, out.identity, true);
+
+    // Exercise the actual fixed-slot entry point without old Chromium data.
+    constexpr std::array names{L"MEIPreload", L"locales", L"swiftshader"};
+    std::array<FILE_ID_INFO, names.size()> ids{};
+    for (std::size_t i = 0; i < names.size(); ++i) {
+      Handle direct(inert_tx::opened(child.value, names[i], nt_create, inert_tx::stage_writer, true));
+      ids[i] = inert_tx::admitted(direct.value, user, child_id, true);
+    }
+    {
+      Stage actual(child.value, child_id, user);
+      bool consulted_reader = false, refused = false;
+      try {
+        actual.write("unknown.txt", 3, [&](unsigned char*, DWORD) -> DWORD {
+          consulted_reader = true;
+          return 0;
+        });
+      } catch (const Failure& error) {
+        refused = std::string_view(error.stage) == "reserve reviewed M70 file slot";
+      }
+      need(refused && !consulted_reader && !actual.complete(),
+           "unlisted fixed-slot write refused before requesting any bytes");
+      inert_tx::absent(child.value, L"unknown.txt", false);
+    }
+    for (std::size_t i = 0; i < names.size(); ++i) {
+      Handle direct(inert_tx::opened(child.value, names[i], nt_open, inert_tx::stage_writer, true));
+      need(identical(ids[i], inert_tx::admitted(direct.value, user, child_id, true)),
+           "teardown targets only the identity-checked inert staging child");
+      inert_tx::mark_directory_removed(direct.value);
+    }
+    need(identical(child_id, inert_tx::admitted(child.value, user, preview_id, true)),
+         "teardown targets only the identity-checked inert measured stage");
+    inert_tx::mark_directory_removed(child.value);
+  }
+  inert_tx::absent(preview, child_name, true);
+  std::cout << "M70_STAGED_WRITER_PROOF: inert leaf written and measured by the same admitted handle.\n";
+}
+}  // namespace m70_held_write
