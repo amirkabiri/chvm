@@ -33,7 +33,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Exact test checkout missing' }
           $helperCommit = git -C qualification-base rev-parse HEAD
           if ($LASTEXITCODE -ne 0 -or $helperCommit -ne 'cad18223a2384067a346c1127a57a1602863226d') { throw 'Wrong helper checkout' }
-      - name: Exercise an inert handle-relative transaction under verified LocalAppData
+      - name: Verify held receipt transaction, then the exact official M70 archive as inert bytes
         working-directory: source
         shell: pwsh
         run: |
@@ -53,7 +53,22 @@ jobs:
             $env:TMP = $slot
             & (Join-Path $slot 'chvm-standard-home.exe')
             if ($LASTEXITCODE -ne 0) { throw 'Known Folder LocalAppData admission refused' }
+            $archive = Join-Path $slot 'chromium-m70.zip'
+            $privateSpool = Join-Path $slot 'm70-verified.spool'
+            $url = 'https://storage.googleapis.com/download/storage/v1/b/chromium-browser-snapshots/o/Win_x64%2F587811%2Fchrome-win32.zip?alt=media&generation=1535669834391189'
+            curl.exe --fail --silent --show-error --max-time 110 --max-filesize 136728839 --proto '=https' $url --output $archive
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned Chromium archive unavailable' }
+            python -c 'import subprocess,sys; f=open(sys.argv[3],"xb"); subprocess.run([sys.executable,"-I",sys.argv[1],sys.argv[2]], stdout=f, check=True); f.close()' scripts/research/windows-standard-user-home/prepare-m70-spool.py $archive $privateSpool
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned Chromium archive failed private spool preparation' }
+            if ((Get-Item -LiteralPath $privateSpool).Length -ne 314696613 -or
+                (Get-FileHash -LiteralPath $privateSpool -Algorithm SHA256).Hash.ToLowerInvariant() -ne '7d0f1a8e662a8bacc6949b57c50e99193e8f6ad56c20f948e18e69069a809fc1') {
+              throw 'Private M70 spool does not match independently verified stream'
+            }
+            $env:CHVM_TEST_OFFICIAL_M70_SPOOL = $privateSpool
+            & (Join-Path $slot 'chvm-standard-home.exe')
+            if ($LASTEXITCODE -ne 0) { throw 'Full native M70 writer or cold reader refused' }
           } finally {
+            Remove-Item Env:CHVM_TEST_OFFICIAL_M70_SPOOL -ErrorAction SilentlyContinue
             $env:TEMP = $env:RUNNER_TEMP
             $env:TMP = $env:RUNNER_TEMP
             # The native fixture cleans its exact disposable user's profile.
