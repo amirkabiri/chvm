@@ -8,6 +8,7 @@ on:
       - 'scripts/research/firefox-uninstall-plan/firefox-1539-removal-plan.test.mjs'
       - 'scripts/research/firefox-uninstall-plan/firefox_1539_inventory.py'
       - 'scripts/research/firefox-uninstall-plan/test_firefox_1539_inventory.py'
+      - 'scripts/research/firefox-uninstall-plan/firefox-153.9.0esr-linux64-en-US.inventory.jsonl'
 
 permissions:
   contents: read

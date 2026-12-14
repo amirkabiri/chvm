@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import platform
+import runpy
 import stat
 import subprocess
 import sys
@@ -15,7 +16,9 @@ from pathlib import Path
 DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 VERSION = "153.9.0esr"
-RECEIPT = b"inert-identical-firefox-receipt"
+INVENTORY = runpy.run_path(str(Path(__file__).parent.parent
+                             / "firefox-uninstall-plan" / "firefox_1539_inventory.py"))
+RECEIPT = INVENTORY["receipt_bytes"]()
 MEMBER = "inert-content.bin"
 MEMBER_BYTES = b"inert-browser-content-not-an-executable"
 RECEIPT_NAME = "verified-artifact.json"
@@ -153,12 +156,12 @@ def compare_inventory(directory, same_mount, expected):
         for entry in entries:
             name = entry.name
             check(name in expected and name not in seen, "Unexpected inert inventory member")
-            expected_bytes = expected[name]
+            row = expected[name]
+            check(row["type"] == "file" and 0 <= row["size"] <= 512, "Unexpected inert inventory row")
             with held(name, FILE, directory) as fd:
                 check(identity(fd)[2] == same_mount, "Unexpected inert inventory mount")
-                value = os.pread(fd, len(expected_bytes) + 1, 0)
-                check(len(value) == len(expected_bytes)
-                      and hashlib.sha256(value).digest() == hashlib.sha256(expected_bytes).digest(),
+                value = os.pread(fd, row["size"] + 1, 0)
+                check(len(value) == row["size"] and hashlib.sha256(value).hexdigest() == row["sha256"],
                       "Wrong inert inventory hash")
             seen.add(name)
     check(seen == set(expected), "Missing inert inventory member")
@@ -179,9 +182,15 @@ def verify_inventory_controls(base, parent, stage, live, detached):
     writer_identities = json.loads(read_at(stage, "protected-identities.json"))
     check(protected_identities(base, parent, live) == writer_identities,
           "Fresh reader did not hold the writer's protected files")
-    complete = {RECEIPT_NAME: RECEIPT, MEMBER: MEMBER_BYTES}
+    # Use the complete authorized data to select only its receipt row for this
+    # descriptor-held projection. The second member is inert test content.
+    reviewed = INVENTORY["read_reviewed_inventory"]()
+    partial = {RECEIPT_NAME: reviewed[RECEIPT_NAME]}
+    complete = partial | {MEMBER: {
+        "type": "file", "size": len(MEMBER_BYTES), "sha256": hashlib.sha256(MEMBER_BYTES).hexdigest(),
+    }}
     compare_inventory(live, active[2], complete)
-    compare_inventory(detached, active[2], {RECEIPT_NAME: RECEIPT})
+    compare_inventory(detached, active[2], partial)
     for name, _, _, error in CONTROLS:
         with held(name, DIR, stage) as control:
             record = admit_fixture_record(stage, name + ".json", live, control)
@@ -197,13 +206,13 @@ def verify_inventory_controls(base, parent, stage, live, detached):
                 raise RuntimeError("Invalid inventory was admitted")
             check(snapshot() == before, "Inventory refusal changed its staged control")
     admit_fixture_record(stage, "intent.json", live, detached)
-    compare_inventory(detached, active[2], {RECEIPT_NAME: RECEIPT})
+    compare_inventory(detached, active[2], partial)
     compare_inventory(live, active[2], complete)
     with held(VERSION, DIR, parent) as still_live:
         check(identity(live) == identity(still_live) == active, "Fresh install identity changed")
         check(protected_identities(base, parent, still_live) == writer_identities,
               "Inventory check changed a protected file identity")
-    print("Locked inventory reader refused extra, missing and same-size hash drift; fresh pin preserved.")
+    print("Locked inventory reader matched the reviewed receipt in both held wrappers, refused extra, missing and same-size hash drift, and preserved the fresh pin.")
 
 
 def verify(root, inventory=False):

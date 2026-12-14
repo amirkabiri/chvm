@@ -322,8 +322,9 @@ describe('chvm Mozilla Firefox preview (bundled CLI, offline)', () => {
     await expect(reader()).resolves.toEqual({
       status: 'verified',
       readerDispatched: true,
-      report: 'Locked inventory reader refused extra, missing and same-size hash drift; fresh pin preserved.',
+      report: 'Locked inventory reader matched the reviewed receipt in both held wrappers, refused extra, missing and same-size hash drift, and preserved the fresh pin.',
     });
+    console.log('Locked read compared the reviewed receipt in both held wrappers.');
     expect(existsSync(lockPath)).toBe(false);
   }, 30_000);
 
