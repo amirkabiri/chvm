@@ -1,3 +1,19 @@
+## [1.20.4](https://github.com/amirkabiri/chvm/compare/v1.20.3...v1.20.4) (2026-12-14)
+
+### 🐛 Bug Fixes
+
+* skip upgrade notices for temporary package-runner copies ([#504](https://github.com/amirkabiri/chvm/issues/504)) ([404fadf](https://github.com/amirkabiri/chvm/commit/404fadff602957db1121a43f33462cf215dfe9ca))
+
+### 📚 Documentation
+
+* label the desktop ZIP's pinned chvm version ([#500](https://github.com/amirkabiri/chvm/issues/500)) ([fb74f74](https://github.com/amirkabiri/chvm/commit/fb74f74bfd5a22b30529359f1e50e452523a352f))
+
+### ✅ Tests
+
+* keep Firefox removal preflight behind the provider lock ([#503](https://github.com/amirkabiri/chvm/issues/503)) ([04d1fc3](https://github.com/amirkabiri/chvm/commit/04d1fc325e969add44037f4e7d9c922a6ea6fb88))
+* refuse hard-linked Firefox cleanup intents ([#501](https://github.com/amirkabiri/chvm/issues/501)) ([3d1bda9](https://github.com/amirkabiri/chvm/commit/3d1bda9ef8fea6ad3d6724cf412df8056f997ac5))
+* reject extra inner tar members in sealed PR betas ([#499](https://github.com/amirkabiri/chvm/issues/499)) ([01f5825](https://github.com/amirkabiri/chvm/commit/01f5825871e0236a87b937c659f3204e8f83a8b8))
+
 ## [1.20.3](https://github.com/amirkabiri/chvm/compare/v1.20.2...v1.20.3) (2026-12-14)
 
 ### 🐛 Bug Fixes
