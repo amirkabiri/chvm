@@ -344,6 +344,7 @@ static std::wstring upper_ascii(std::wstring text) {
 #include "inert-held-transaction.hpp"
 #include "inert-transaction-restart.hpp"
 #include "m70-held-write.hpp"
+#include "stationary-held-receipt.hpp"
 
 static int check_siblings() {
   int custody_outcome = 0;
@@ -410,6 +411,7 @@ static int check_siblings() {
         Handle writable(inert_tx::opened(home, preview_name, nt_open, inert_tx::directory_data, true));
         m70_held_write::check_inert(writable.value, preview_id, user);
         custody_outcome = m70_held_write::check_retained_custody(writable.value, preview_id, user);
+        stationary_receipt::check(writable.value, preview_id, user);
       }
       inert_restart::run(nonce, owner, user, ordinary.value, preview.value, ordinary_id, preview_id);
     }
@@ -542,6 +544,7 @@ int wmain(int argc, wchar_t** argv) {
         std::cout << "M70_RETAINED_CUSTODY_BLOCKED: native status "
                   << (code == m70_held_write::commit_access_refused ? "C0000022" : "C0000043")
                   << "; held objects unchanged; no retry.\n";
+      std::cout << "M70_STATIONARY_RECEIPT: held payload; pending hidden; identity-bound no-replace receipt visible; incomplete sibling unchanged.\n";
       std::cout << "M70_STAGED_WRITER_PROOF: same-handle digest, unknown-member refusal, and sticky short-input refusal passed.\n";
       std::cout << "Held Windows inert write, relative commit, exact lookup, duplicate refusal and cleanup passed inside the unchanged sibling leases.\n";
       std::cout << "Fresh verified standard-user process found only the complete inert commit after its writer exited; control and record bytes survived, bounded cleanup passed.\n";
