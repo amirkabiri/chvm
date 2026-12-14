@@ -23,7 +23,9 @@ On GitHub-hosted Apple Silicon macOS 27.0.1 (build `26A434`, image `20261123.038
 
 ## Older Chromium on Apple Silicon
 
-The ordinary macOS ARM64 catalog starts at Chromium 93. With the [Apple Silicon Early Access preview](apple-silicon-host-preview.md) enabled, [packaged CLI checks](https://github.com/amirkabiri/chvm/actions/runs/49145310623/job/151179484033) verified installation and executable lookup for the Chromium 50 Intel and Chromium 92 ARM64 pins. That run did not start either browser. On one physical M1, Chromium 50 opened a blank window and Chromium 80 closed before its toolbar appeared; those [launch issues](https://github.com/amirkabiri/chvm/issues/353) are still open.
+The ordinary macOS ARM64 catalog starts at Chromium 93. With the [Apple Silicon Early Access preview](apple-silicon-host-preview.md) enabled, [packaged CLI checks](https://github.com/amirkabiri/chvm/actions/runs/49145310623/job/151179484033) verified installation and executable lookup for the Chromium 50 Intel and Chromium 92 ARM64 pins. That run did not start either browser.
+
+On stock macOS 15.8.3 arm64, [published chvm 1.20.5 installed Chromium 70](https://github.com/amirkabiri/chvm/issues/142#issuecomment-7705714729) with the preview enabled and the same `chvm install 70` command as the README. It selected Intel Chromium `70.0.3538.0`; CI did not launch it. Separately, Chromium 70 opened on one physical M1. On that Mac, Chromium 50 opened a blank window and Chromium 80 closed before its toolbar appeared; those [launch issues](https://github.com/amirkabiri/chvm/issues/353) remain open.
 
 ## Windows and Linux historical qualification (research only)
 
