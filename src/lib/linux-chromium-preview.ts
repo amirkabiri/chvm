@@ -4,10 +4,10 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, type Stats } from 'node:fs';
 import {
-  lstat, mkdir, mkdtemp, open, opendir, realpath, rename, rm, rmdir, writeFile,
+  lstat, mkdir, mkdtemp, open, opendir, realpath, rm, rmdir, writeFile,
   type FileHandle,
 } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fetchHttp } from './http-transport.js';
 import { writeVerifiedHistoricalArchive } from './historical-snapshot.js';
 import reviewed from './linux-preview-93.0.4532.0-x64.json';
@@ -48,6 +48,12 @@ function exactDirectoryMode(info: Stats, uid: number): boolean {
 function sameObject(a: Stats, b: Stats): boolean {
   return a.dev === b.dev && a.ino === b.ino && a.ctimeMs === b.ctimeMs && a.mode === b.mode;
 }
+
+function sameInode(a: Stats, b: Stats): boolean {
+  return a.dev === b.dev && a.ino === b.ino;
+}
+
+const openDirectory = (path: string) => open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
 
 function fdPath(file: FileHandle): string {
   return '/proc/self/fd/' + file.fd;
@@ -102,11 +108,12 @@ async function providerDirectory(home: string, uid: number, create = false): Pro
 }
 
 type FilePin = { size: number; sha256: string; executable: boolean };
-async function verifyFile(path: string, expected: FilePin, uid: number): Promise<void> {
+async function verifyFile(path: string, expected: FilePin, uid: number, keep = false): Promise<FileHandle | undefined> {
   const first = await lstat(path);
   if (!first.isFile() || first.uid !== uid || first.nlink !== 1 || first.size !== expected.size ||
       (first.mode & 0o7777) !== (expected.executable ? 0o500 : 0o400)) mismatch();
   const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let retained = false;
   try {
     const before = await fd.stat();
     if (!sameObject(first, before) || !before.isFile() || before.size !== expected.size || before.nlink !== 1) mismatch();
@@ -121,17 +128,24 @@ async function verifyFile(path: string, expected: FilePin, uid: number): Promise
     const after = await fd.stat();
     if (bytes !== expected.size || hash.digest('hex') !== expected.sha256 ||
         !sameObject(before, after) || !sameObject(after, await lstat(path))) mismatch();
+    if (keep) {
+      retained = true;
+      return fd;
+    }
+    return undefined;
   } finally {
-    await fd.close();
+    if (!retained) await fd.close();
   }
 }
 
-async function verifyTree(root: string, uid: number): Promise<string> {
+async function verifyTree(root: string, uid: number, holdExecutable = false): Promise<{ executablePath: string; held?: FileHandle }> {
+  let held: FileHandle | undefined;
+  const stagedExecutable = archiveRoot + '/chrome';
   const remainingFiles = new Map<string, FilePin>(inventory);
   remainingFiles.set(receiptFile, { size: receiptBytes.length, sha256: receiptDigest, executable: false });
   const remainingDirs = new Set(directories);
   async function visit(path: string, name: string): Promise<void> {
-    const fd = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    const fd = await openDirectory(path);
     try {
       const before = await fd.stat();
       if (!exactDirectoryMode(before, uid)) mismatch();
@@ -143,7 +157,8 @@ async function verifyTree(root: string, uid: number): Promise<string> {
         } else {
           const expected = remainingFiles.get(child);
           if (expected === undefined) mismatch();
-          await verifyFile(anchored, expected, uid);
+          const verified = await verifyFile(anchored, expected, uid, holdExecutable && child === stagedExecutable);
+          if (verified) held = verified;
           remainingFiles.delete(child);
         }
       }
@@ -155,11 +170,12 @@ async function verifyTree(root: string, uid: number): Promise<string> {
   try {
     await privateDirectory(root, uid);
     await visit(root, '');
-    if (remainingFiles.size || remainingDirs.size) mismatch();
+    if (remainingFiles.size || remainingDirs.size || (holdExecutable && !held)) mismatch();
   } catch {
+    await held?.close();
     mismatch();
   }
-  return join(root, archiveRoot, 'chrome');
+  return { executablePath: join(root, stagedExecutable), held };
 }
 
 async function unpack(archive: string, payload: string, uid: number): Promise<void> {
@@ -209,22 +225,41 @@ export async function installLinuxChromiumPreview(version: string, home: string)
       if (missing(error)) return false;
       throw error;
     });
-    if (exists) return located(await verifyTree(installation, uid));
+    if (exists) return located((await verifyTree(installation, uid)).executablePath);
 
-    const stage = await mkdtemp(join(directory, '.stage-'));
+    const parent = await openDirectory(directory);
+    let stageHandle: FileHandle | undefined;
+    let stage: string | undefined;
     try {
-      const archive = join(stage, 'chrome.zip');
-      const payload = join(stage, 'payload');
-      await privateDirectory(payload, uid, true);
+      if (!exactDirectoryMode(await parent.stat(), uid) || !sameInode(await parent.stat(), await lstat(directory))) mismatch();
+      stage = await mkdtemp(join(directory, '.stage-'));
+      stageHandle = await openDirectory(join(fdPath(parent), basename(stage)));
+      if (!exactDirectoryMode(await stageHandle.stat(), uid) || !sameInode(await stageHandle.stat(), await lstat(stage))) mismatch();
+      const archive = join(fdPath(stageHandle), 'chrome.zip');
       const response = await fetchHttp(archiveUrl, { signal: AbortSignal.timeout(300_000), rejectRedirects: true });
       await writeVerifiedHistoricalArchive(response, archive, pin);
-      await unpack(archive, payload, uid);
-      await verifyTree(payload, uid);
       await privateDirectory(directory, uid);
-      await rename(payload, installation);
-      return located(join(installation, archiveRoot, 'chrome'));
+      if (!sameInode(await parent.stat(), await lstat(directory))) mismatch();
+      // A new, exclusive directory is the no-replace boundary. Incomplete destinations
+      // stay uncommitted and are never adopted or overwritten on a later request.
+      await mkdir(installation, { mode: 0o700 });
+      await privateDirectory(installation, uid);
+      await unpack(archive, installation, uid);
+      return located((await verifyTree(installation, uid)).executablePath);
     } finally {
-      await rm(stage, { recursive: true, force: true });
+      try {
+        if (stage && stageHandle) {
+          const anchored = join(fdPath(parent), basename(stage));
+          if (await realpath(directory) !== directory || !sameInode(await parent.stat(), await lstat(directory)) ||
+              !sameInode(await stageHandle.stat(), await lstat(anchored))) mismatch();
+          await rm(anchored, { recursive: true });
+        }
+      } catch {
+        console.warn('Could not safely remove the Chromium preview staging directory; it was left in place.');
+      } finally {
+        await stageHandle?.close();
+        await parent.close();
+      }
     }
   } finally {
     await release();
@@ -237,7 +272,7 @@ export async function findLinuxChromiumPreview(version: string, home: string) {
     const directory = await providerDirectory(home, uid);
     const installation = join(directory, pin.version);
     await lstat(installation);
-    return located(await verifyTree(installation, uid));
+    return located((await verifyTree(installation, uid)).executablePath);
   } catch (error) {
     if (missing(error)) throw new Error('Install Chromium 93 with --provider chromium-linux-preview before opening it.');
     throw error;
@@ -251,28 +286,37 @@ export async function openLinuxChromiumPreview(version: string, home: string, di
   const directory = await providerDirectory(home, uid);
   const release = await lockfile.lock(directory, { retries: { retries: 12, minTimeout: 300, maxTimeout: 2500 } });
   try {
-    const { executablePath } = await findLinuxChromiumPreview(version, home);
-    const profiles = join(directory, 'launch-profiles');
-    await privateDirectory(profiles, uid, true);
-    const profile = await mkdtemp(join(profiles, 'profile-'));
-    const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin', HOME: profile, LANG: 'C.UTF-8',
-      DISPLAY: process.env.DISPLAY, XDG_CONFIG_HOME: join(profile, 'config'), XDG_CACHE_HOME: join(profile, 'cache') };
-    if (process.env.XAUTHORITY) env.XAUTHORITY = process.env.XAUTHORITY;
+    const installation = join(directory, pin.version);
+    const { executablePath, held } = await verifyTree(installation, uid, true);
+    if (!held) mismatch();
     try {
-      console.warn('Historical Chromium preview: use trusted local compatibility tests only.');
-      await new Promise<void>((complete, fail) => {
-        const child = spawn(executablePath, [
-          '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check',
-          '--disable-background-networking', 'about:blank',
-        ], { shell: false, detached: true, stdio: 'ignore', cwd: profile, env });
-        child.once('error', () => fail(new Error('Chromium startup could not be dispatched.')));
-        child.once('spawn', () => { child.unref(); complete(); });
-      });
-    } catch (error) {
-      await rmdir(profile).catch(() => { /* Remove only an empty, unused profile. */ });
-      throw error;
+      const profiles = join(directory, 'launch-profiles');
+      await privateDirectory(profiles, uid, true);
+      const profile = await mkdtemp(join(profiles, 'profile-'));
+      const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin', HOME: profile, LANG: 'C.UTF-8',
+        DISPLAY: process.env.DISPLAY, XDG_CONFIG_HOME: join(profile, 'config'), XDG_CACHE_HOME: join(profile, 'cache') };
+      if (process.env.XAUTHORITY) env.XAUTHORITY = process.env.XAUTHORITY;
+      try {
+        console.warn('Historical Chromium preview: use trusted local compatibility tests only.');
+        if (!sameObject(await held.stat(), await lstat(executablePath))) mismatch();
+        await new Promise<void>((complete, fail) => {
+          // Dispatch the reviewed regular file through its held descriptor, never a new path lookup.
+          const child = spawn('/proc/self/fd/3', [
+            '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check',
+            '--disable-background-networking', 'about:blank',
+          ], { argv0: executablePath, shell: false, detached: true,
+            stdio: ['ignore', 'ignore', 'ignore', held.fd], cwd: profile, env });
+          child.once('error', () => fail(new Error('Chromium startup could not be dispatched.')));
+          child.once('spawn', () => { child.unref(); complete(); });
+        });
+      } catch (error) {
+        await rmdir(profile).catch(() => { /* Remove only an empty, unused profile. */ });
+        throw error;
+      }
+      console.log('Chromium ' + pin.version + ' launch dispatched.');
+    } finally {
+      await held.close();
     }
-    console.log('Chromium ' + pin.version + ' launch dispatched.');
   } finally {
     await release();
   }

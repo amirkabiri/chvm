@@ -15,8 +15,6 @@ import sys
 import threading
 import time
 
-from firefox_profile_coexistence import owns_peer, peer_inode
-
 PIN = "93.0.4532.0"
 PROVIDER = "chromium-linux-preview"
 EXECUTABLE_SHA256 = "ad542ebc9ddb67c8cd1b5bf62bb1de216763835924cb19f15bb8b2cc379c5585"
@@ -45,6 +43,37 @@ def refuse_egress(host_net):
         with socket.socket(family, socket.SOCK_STREAM) as sock:
             sock.settimeout(2)
             assert sock.connect_ex((address, 9)) in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.EADDRNOTAVAIL)
+
+
+def peer_inode(client_port, server_port):
+    local = f"0100007F:{client_port:04X}"
+    remote = f"0100007F:{server_port:04X}"
+    for line in Path("/proc/net/tcp").read_text().splitlines()[1:]:
+        fields = line.split()
+        if fields[1:4] == [local, remote, "01"]:
+            return fields[9]
+    return None
+
+
+def owns_peer(broker, inode):
+    if not inode or inode == "0":
+        return False
+    expected_socket = f"socket:[{inode}]"
+    for process in Path("/proc").iterdir():
+        if not process.name.isdecimal():
+            continue
+        try:
+            if os.getpgid(int(process.name)) != broker:
+                continue
+            for fd in (process / "fd").iterdir():
+                try:
+                    if os.readlink(fd) == expected_socket:
+                        return True
+                except OSError:
+                    continue
+        except OSError:
+            continue
+    return False
 
 
 def commandline(pid):
@@ -116,7 +145,19 @@ def main():
     assert "Installed Chromium " + PIN in run(cli, "install", *request, timeout=25)
     assert (provider / PIN / "verified-artifact.json").read_bytes() == receipt
     assert not (home / "installed.json").exists()
-    print(json.dumps({"packedExactLocator": True, "offlineInstallReuse": True, "unchangedReceipt": True}), flush=True)
+    occupied = home.parent / "occupied-preview"
+    target = occupied
+    for part in ("", "providers", PROVIDER, PIN):
+        if part:
+            target = target / part
+        target.mkdir(mode=0o700)
+    target_stat = target.stat()
+    blocked = subprocess.run((cli, "install", *request), text=True, capture_output=True, timeout=15,
+                             env={**os.environ, "CHVM_HOME": str(occupied)})
+    assert blocked.returncode == 1 and "does not match" in blocked.stderr and not list(target.iterdir())
+    assert (target.stat().st_dev, target.stat().st_ino) == (target_stat.st_dev, target_stat.st_ino)
+    print(json.dumps({"packedExactLocator": True, "offlineInstallReuse": True, "unchangedReceipt": True,
+                      "existingEmptyDestinationRefused": True}), flush=True)
 
     profiles = provider / "launch-profiles"
     assert not profiles.exists()
