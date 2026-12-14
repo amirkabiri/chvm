@@ -6,8 +6,23 @@ if ($root -and $env:GITHUB_ACTIONS -ceq 'true' -and $env:GITHUB_REPOSITORY -ceq 
   [IO.File]::WriteAllText((Join-Path $root 'shell-preflight.txt'), $summary)
 }
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne 'amirkabiri/chvm' -or
-    $env:GITHUB_HEAD_REF -cne 'test/readme-live-pty-chromium' -or -not $root -or
-    [Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { throw 'Expected owned live Windows ConPTY.' }
+    $env:GITHUB_HEAD_REF -cne 'test/readme-live-pty-chromium' -or -not $root) { throw 'Expected owned live Windows ConPTY.' }
+# Windows PowerShell can report the pseudo-console OS handles as redirected.
+# Tie this exact PowerShell process to the bridge's CreateProcessW call with
+# the native pseudoconsole attribute instead of guessing from managed flags.
+$waitPid = [DateTime]::UtcNow.AddSeconds(3)
+$pidProof = Join-Path $root 'owned-pty-child.pid'
+$owned = $false
+while ([DateTime]::UtcNow -lt $waitPid) {
+  if ((Test-Path -LiteralPath $pidProof) -and
+      [IO.File]::ReadAllText($pidProof) -ceq $PID.ToString([Globalization.CultureInfo]::InvariantCulture)) {
+    $owned = $true
+    break
+  }
+  Start-Sleep -Milliseconds 40
+}
+if (-not $owned) { throw 'The exact native ConPTY child identity did not match.' }
+[IO.File]::WriteAllText((Join-Path $root 'shell-owned.ready'), 'ready')
 function chvm {
   if ($args[0] -ceq 'open') {
     & node --require (Join-Path $root 'contained-observer.cjs') $env:CHVM_DEMO_CLI @args

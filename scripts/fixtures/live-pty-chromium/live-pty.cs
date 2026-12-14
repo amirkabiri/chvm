@@ -78,6 +78,13 @@ internal static class Program {
       if(!File.Exists(script) || (File.GetAttributes(script)&FileAttributes.ReparsePoint)!=0) return 6;
       var command=new StringBuilder("\""+shell+"\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \""+script+"\"");
       if(!CreateProcessW(shell,command,IntPtr.Zero,IntPtr.Zero,false,0x00080000,IntPtr.Zero,null,ref setup,out child)) return 6;
+      var stage=Environment.GetEnvironmentVariable("CHVM_DEMO_STAGE");
+      var temp=Environment.GetEnvironmentVariable("RUNNER_TEMP");
+      if(String.IsNullOrEmpty(stage) || String.IsNullOrEmpty(temp) ||
+         !String.Equals(Path.GetDirectoryName(Path.GetFullPath(stage)),Path.GetFullPath(temp),StringComparison.OrdinalIgnoreCase) ||
+         !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(stage),@"^chvm-m138-stage-[a-f0-9]{32}$")) return 9;
+      using(var f=new FileStream(Path.Combine(stage,"owned-pty-child.pid"),FileMode.CreateNew,FileAccess.Write,FileShare.Read))
+      using(var w=new StreamWriter(f,Encoding.ASCII)) w.Write(child.pid.ToString(System.Globalization.CultureInfo.InvariantCulture));
       uint code;
       if(WaitForSingleObject(child.process,210000)!=0 || !GetExitCodeProcess(child.process,out code) || code!=0) return 7;
       Close(ref inWrite);

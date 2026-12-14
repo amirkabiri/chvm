@@ -133,6 +133,7 @@ try {
     console.log('Verified real rendered terminal phase: '+label);
   }
   await poll(async()=>{const p=await probe();return p?.visible&&served===1&&live?.exitCode===null;});
+  assert.equal(await poll(async()=>readFile(join(scratch,'shell-owned.ready'),'utf8')),'ready');
   await writeFile(join(scratch,'gate-ls-start'),'ok',{flag:'wx'});
   await recordPhase('ls',t=>t.includes('$ chvm ls')&&t.includes('138.0.7204.185')&&!t.includes('chvm install'),9,16000);
   await recordPhase('install',t=>t.includes('$ chvm install 138 --quiet')&&!t.includes('* installed'),8,6000);
