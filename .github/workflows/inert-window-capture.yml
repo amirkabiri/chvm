@@ -1,0 +1,43 @@
+name: Inert Windows owned-window capture
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/inert-window-capture.yml'
+      - 'scripts/fixtures/inert-window-capture.cs'
+
+permissions:
+  contents: read
+
+jobs:
+  canary:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'test/readme-owned-window-capture'
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Compile, launch and capture only the inert fixture window
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $IsWindows -or $env:RUNNER_ARCH -cne 'X64') { throw 'Windows x64 only.' }
+          $compiler = Join-Path $env:SystemRoot 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          $exe = Join-Path $env:RUNNER_TEMP 'chvm-inert-window-capture.exe'
+          $png = Join-Path $env:RUNNER_TEMP 'chvm-inert-window-capture.png'
+          & $compiler /nologo /platform:x64 /target:exe /r:System.Drawing.dll /r:System.Windows.Forms.dll "/out:$exe" scripts/fixtures/inert-window-capture.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Canary compile failed.' }
+          & $exe $png
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $png -PathType Leaf)) {
+            throw 'The owned window did not produce verified canary pixels.'
+          }
+      - name: Retain only the verified inert client image
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: inert-windows-owned-window
+          path: ${{ runner.temp }}/chvm-inert-window-capture.png
+          if-no-files-found: error
+          retention-days: 1
