@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { chalkStderr } from 'chalk';
+import { isTemporaryPackageRunnerPath } from './package-runner-path.js';
 import { getChvmHome } from './storage.js';
 import {
   readCachedReleaseNotice,
@@ -29,7 +30,8 @@ const forwarded = new Set([
 function installedEntry(entry: string, version: string): string | undefined {
   if (!isStableReleaseVersion(version) || !process.argv[1]) return;
   try {
-    const actual = realpathSync(process.argv[1]);
+    const lexical = resolve(process.argv[1]);
+    const actual = realpathSync(lexical);
     const bundled = realpathSync(entry);
     if (
       (process.platform === 'win32'
@@ -43,6 +45,8 @@ function installedEntry(entry: string, version: string): string | undefined {
     // A build in a checkout is not an installed chvm CLI.
     if (basename(root) !== 'chvm' || !root.split(sep).includes('node_modules'))
       return;
+    // Temporary package-runner copies cannot honor `chvm upgrade`.
+    if (isTemporaryPackageRunnerPath(root, lexical)) return;
     const manifestPath = join(root, 'package.json');
     const stat = lstatSync(manifestPath);
     if (!stat.isFile() || stat.size > 64 * 1024) return;

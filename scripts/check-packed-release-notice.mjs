@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile,
+} from 'node:fs/promises';
 import { createServer as httpServer } from 'node:http';
 import { createServer as httpsServer } from 'node:https';
 import { connect } from 'node:net';
@@ -455,6 +457,55 @@ try {
   assert.equal((await terminal(['update'], updateHome)).stderr, '');
   assert.equal((await terminal([], updateHome)).stderr.trim(), banner);
   assert.equal(originRequests.length, beforeUpdate + 1);
+
+  // Disguise the exact packed CLI as a temporary npm exec copy and as a
+  // lexical cache alias of the regular install. Neither may suggest upgrade
+  // or spend the eligible refresh window.
+  const installedRoot = join(fixture, 'node_modules', 'chvm');
+  const copyParent = join(fixture, '_npx', 'copy', 'node_modules');
+  const copyRoot = join(copyParent, 'chvm');
+  const aliasParent = join(fixture, '_npx', 'alias', 'node_modules');
+  const aliasRoot = join(aliasParent, 'chvm');
+  await mkdir(copyParent, { recursive: true });
+  await cp(installedRoot, copyRoot, { recursive: true });
+  await mkdir(aliasParent, { recursive: true });
+  await symlink(installedRoot, aliasRoot, 'dir');
+  const beforeTemporary = originRequests.length;
+  for (const [label, root] of [
+    ['copy', copyRoot],
+    ['alias', aliasRoot],
+  ]) {
+    const temporaryHome = join(fixture, 'temporary-' + label);
+    const noticeDir = join(temporaryHome, '.release-notice');
+    await mkdir(noticeDir, { recursive: true, mode: 0o700 });
+    const checked = Date.now();
+    const seed = JSON.stringify({
+      schema: 1,
+      attempt: { started: checked - 660_000, ticket: randomUUID(), pending: false },
+      cached: { latest: next, checked },
+    });
+    const temporaryCache = join(noticeDir, 'state.json');
+    await writeFile(temporaryCache, seed, { mode: 0o600 });
+    const temporaryEntry = join(root, 'dist', 'cli.cjs');
+    const temporary = await terminal(
+      [], temporaryHome, {}, process.execPath, [temporaryEntry]
+    );
+    assert.equal(temporary.status, 0, label);
+    assert.equal(temporary.stdout, initial.stdout, label);
+    assert.equal(temporary.stderr, '', label);
+    assert.equal(await readFile(temporaryCache, 'utf8'), seed, label);
+    const catalog = 'available.' + platformCatalog + '.json';
+    await cp(join(updateHome, catalog), join(temporaryHome, catalog));
+    const temporaryUpdate = await terminal(
+      ['update'], temporaryHome, {}, process.execPath, [temporaryEntry]
+    );
+    assert.equal(temporaryUpdate.status, 0, label);
+    assert.match(temporaryUpdate.stdout, /Using cached list/, label);
+    assert.equal(temporaryUpdate.stderr, '', label);
+    assert.equal(await readFile(temporaryCache, 'utf8'), seed, label);
+  }
+  assert.equal(originRequests.length, beforeTemporary);
+  console.log('Packed temporary copies suppressed the banner and did not reserve a refresh.');
 
   // Independently prove the existing opt-in asynchronous parser is used for
   // ordinary invocations but never for a worker. The preload is process-local
