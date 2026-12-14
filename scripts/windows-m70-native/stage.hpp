@@ -5,7 +5,6 @@
 
 namespace chvm::m70_native {
 using m70_host::Handle;
-using m70_host::identical;
 using m70_host::need;
 using m70_host::win;
 using m70_host::read_directory;
@@ -68,7 +67,7 @@ static Measurement measure_opened(std::unique_ptr<Handle> file, const FILE_ID_IN
   }
   DWORD extra = 0;
   win(ReadFile(file->value, bytes.data(), 1, &extra, nullptr), "check exact readback tail");
-  need(extra == 0 && identical(before, m70_io::admitted(file->value, user, anchor, false)),
+  need(extra == 0 && m70_host::identical(before, m70_io::admitted(file->value, user, anchor, false)),
        "held staged member identity and end offset stayed exact");
   std::array<unsigned char, 32> raw{};
   need(BCryptFinishHash(hash.value, raw.data(), static_cast<ULONG>(raw.size()), 0) >= 0,
@@ -90,7 +89,7 @@ static Measurement measure_opened(std::unique_ptr<Handle> file, const FILE_ID_IN
 template<class Read>
 static Measurement write_one(HANDLE parent, const FILE_ID_INFO& expected_parent,
                              PSID user, const inventory::File& spec, Read&& read) {
-  need(identical(expected_parent, m70_io::admitted(parent, user, expected_parent, true)),
+  need(m70_host::identical(expected_parent, m70_io::admitted(parent, user, expected_parent, true)),
        "recheck held staged member parent");
   const auto member_leaf = fixed_leaf(spec.leaf);
   // Share only read: an existing leaf refuses, and no second writer or rename
@@ -113,7 +112,7 @@ static Measurement write_one(HANDLE parent, const FILE_ID_INFO& expected_parent,
   }
   need(read(bytes.data(), 1) == 0, "staged member stream has no trailing bytes");
   win(FlushFileBuffers(file->value), "flush admitted staged member");
-  need(identical(before, m70_io::admitted(file->value, user, expected_parent, false)),
+  need(m70_host::identical(before, m70_io::admitted(file->value, user, expected_parent, false)),
        "original native staged file was still held before readback");
   return measure_opened(std::move(file), expected_parent, user, spec);
 }
@@ -158,16 +157,16 @@ class Stage {
  public:
   Stage(HANDLE stage_root, const FILE_ID_INFO& stage_id, PSID user, bool writing)
       : root_(stage_root), user_(user), root_id_(stage_id) {
-    need(identical(root_id_, m70_io::admitted(root_, user_, root_id_, true)),
+    need(m70_host::identical(root_id_, m70_io::admitted(root_, user_, root_id_, true)),
          "stage is the exact admitted held root");
     for (std::size_t i = 0; i < parents_.size(); ++i) {
       const auto directory_leaf = fixed_leaf(inventory::directory_name(kParents[i]));
       parents_[i] = std::make_unique<Handle>(m70_io::opened(
           root_, directory_leaf, nt_open, writing ? m70_io::directory_data : read_directory, true));
       parent_ids_[i] = m70_io::admitted(parents_[i]->value, user_, root_id_, true);
-      need(!identical(parent_ids_[i], root_id_), "held staged child is not the stage root");
+      need(!m70_host::identical(parent_ids_[i], root_id_), "held staged child is not the stage root");
       for (std::size_t j = 0; j < i; ++j)
-        need(!identical(parent_ids_[i], parent_ids_[j]), "held staged children are distinct");
+        need(!m70_host::identical(parent_ids_[i], parent_ids_[j]), "held staged children are distinct");
     }
   }
 
@@ -306,7 +305,7 @@ class Stage {
   void qualify_tree() {
     need(complete(), "all native M70 writes passed same-handle measurements");
     failed_ = true;  // A disputed tree cannot be reused for a later receipt.
-    need(identical(root_id_, m70_io::admitted(root_, user_, root_id_, true)),
+    need(m70_host::identical(root_id_, m70_io::admitted(root_, user_, root_id_, true)),
          "M70 held root identity stayed exact");
     qualify_children(root_, root_id_, inventory::Parent::root);
     for (std::size_t i = 0; i < kParents.size(); ++i) {
@@ -320,7 +319,7 @@ class Stage {
  private:
   void qualify_children(HANDLE directory, const FILE_ID_INFO& expected_directory,
                         inventory::Parent group) const {
-    need(identical(expected_directory, m70_io::admitted(directory, user_, root_id_, true)),
+    need(m70_host::identical(expected_directory, m70_io::admitted(directory, user_, root_id_, true)),
          "M70 held directory identity stayed exact");
     constexpr auto count = inventory::kFiles.size();
     std::array<bool, count> seen_files{};
@@ -339,7 +338,7 @@ class Stage {
           if (seen_directories[i]) return false;
           seen_directories[i] = true;
           Handle rebound(m70_io::opened(directory, expected_name, nt_open, read_directory, true, shared));
-          return identical(parent_ids_[i], m70_io::admitted(rebound.value, user_, root_id_, true));
+          return m70_host::identical(parent_ids_[i], m70_io::admitted(rebound.value, user_, root_id_, true));
         }
         return false;
       }
@@ -353,7 +352,7 @@ class Stage {
         const auto original = m70_io::admitted(held_members_[slot]->value, user_, root_id_, false);
         Handle rebound(m70_io::opened(directory, expected_name, nt_open,
                                         m70_io::file_reader, false, shared));
-        if (!identical(original, m70_io::admitted(rebound.value, user_, root_id_, false)))
+        if (!m70_host::identical(original, m70_io::admitted(rebound.value, user_, root_id_, false)))
           return false;
         LARGE_INTEGER current_length{};
         win(GetFileSizeEx(rebound.value, &current_length), "read qualified M70 length by handle");

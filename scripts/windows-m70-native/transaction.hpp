@@ -54,7 +54,7 @@ static std::unique_ptr<Handle> create_pending(HANDLE wrapper, const FILE_ID_INFO
       "write pending receipt through exact held file");
   need(count == record.size(), "complete stationary receipt write");
   win(FlushFileBuffers(file->value), "flush stationary pending receipt");
-  need(identical(before, m70_io::admitted(file->value, user, wrapper_id, false)) &&
+  need(m70_host::identical(before, m70_io::admitted(file->value, user, wrapper_id, false)) &&
        read_exact(file->value, record.size()) == record, "same pending receipt object and exact bytes");
   return file;
 }
@@ -66,7 +66,7 @@ static std::string make_record(const FILE_ID_INFO& wrapper, Stage& tree) {
 }
 
 static void qualify_wrapper(HANDLE wrapper, const FILE_ID_INFO& wrapper_id, PSID user) {
-  need(identical(wrapper_id, m70_io::admitted(wrapper, user, wrapper_id, true, true)),
+  need(m70_host::identical(wrapper_id, m70_io::admitted(wrapper, user, wrapper_id, true, true)),
        "exact protected M70 wrapper remains held");
   need(scan_held_directory(wrapper, 2, [](std::wstring_view name, bool directory) {
     return directory ? name == payload_root : name == m70_io::final_receipt_leaf;
@@ -113,7 +113,7 @@ void install_transaction(const m70_host::HostLease& host, Read&& read) {
   need(commit.committed, "publish exact no-replace receipt", commit.code);
   Handle receipt(m70_io::opened(wrapper.value, m70_io::final_receipt_leaf, nt_open,
                                m70_io::file_reader, false, shared));
-  need(identical(pending_id, m70_io::admitted(receipt.value, user, wrapper_id, false)),
+  need(m70_host::identical(pending_id, m70_io::admitted(receipt.value, user, wrapper_id, false)),
        "committed receipt is the original measured pending object");
   qualify_wrapper(wrapper.value, wrapper_id, user);
 }
@@ -134,7 +134,7 @@ static void locate_transaction(const m70_host::HostLease& host) {
   tree.qualify_tree();
   const auto expected = make_record(wrapper_id, tree);
   need(read_exact(receipt.value, expected.size()) == expected &&
-       identical(before, m70_io::admitted(receipt.value, user, wrapper_id, false)),
+       m70_host::identical(before, m70_io::admitted(receipt.value, user, wrapper_id, false)),
        "cold receipt binds exact wrapper and independently rehashed M70 identities");
   qualify_wrapper(wrapper.value, wrapper_id, user);
 }

@@ -1,6 +1,7 @@
 #pragma once
+#include "../../windows-m70-native/transaction.hpp"
 
-// Full exact M70 archive only. No managed command or browser dispatch.
+// Harness only: stage reviewed input and run independent standard-user processes.
 namespace full_m70_fixture {
 constexpr auto spool_leaf = L"m70-reviewed.spool";
 constexpr std::uint64_t spool_size = 314696613;
