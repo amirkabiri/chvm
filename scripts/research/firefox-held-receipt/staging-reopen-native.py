@@ -72,11 +72,44 @@ def move_noreplace(parent, destination, name):
     return 0 if MOVE(parent, VERSION.encode(), destination, name.encode(), 1) == 0 else ctypes.get_errno()
 
 
+def admit_fixture_record(stage, name, live, detached):
+    """Read-only fixture gate; it cannot delete, rename, or resolve another target."""
+    record = json.loads(read_at(stage, name))
+    check(isinstance(record, list) and len(record) == 3
+          and all(type(part) is int and part > 0 for part in record), "Invalid fixture identity record")
+    check(identity(detached) == record and identity(live) != record, "Wrong post-move identity")
+    return record
+
+
+def check_refusals(stage, live, detached):
+    cases = (
+        ("missing-intent.json", FileNotFoundError, None),
+        ("truncated-intent.json", json.JSONDecodeError, None),
+        ("wrong-type-intent.json", RuntimeError, "Invalid fixture identity record"),
+        ("active-intent.json", RuntimeError, "Wrong post-move identity"),
+        ("foreign-mount-intent.json", RuntimeError, "Wrong post-move identity"),
+        ("linked-intent.json", OSError, errno.ELOOP),
+    )
+    for name, expected_error, detail in cases:
+        before = (identity(live), identity(detached), sorted(os.listdir(stage)))
+        try:
+            admit_fixture_record(stage, name, live, detached)
+        except expected_error as failure:
+            if isinstance(detail, int):
+                check(failure.errno == detail, "Unexpected link refusal result")
+            elif detail is not None:
+                check(str(failure) == detail, "Unexpected record refusal result")
+        else:
+            raise RuntimeError("Untrusted record unexpectedly admitted")
+        check((identity(live), identity(detached), sorted(os.listdir(stage))) == before,
+              "Record observation changed a fixture")
+
+
 def verify(root):
     with held(root, DIR) as base, held("provider", DIR, base) as parent, held("stage", DIR, base) as stage:
-        record = json.loads(read_at(stage, "intent.json"))
         with held(VERSION, DIR, parent) as live, held("detached", DIR, stage) as detached:
-            check(identity(detached) == record and identity(live) != record, "Wrong post-move identity")
+            admit_fixture_record(stage, "intent.json", live, detached)
+            check_refusals(stage, live, detached)
             check(read_at(live, "verified-artifact.json") == read_at(detached, "verified-artifact.json") == RECEIPT,
                   "Receipts must be byte-identical across old and fresh install")
         check(read_at(parent, "profile") == b"keep profile" and read_at(parent, "sibling") == b"keep sibling"
@@ -116,7 +149,15 @@ def main():
                 with held("detached", DIR, stage) as moved:
                     check(identity(moved) == old, "Staged wrapper changed identity")
                 candidate(parent, VERSION)
+                with held(VERSION, DIR, parent) as replacement:
+                    active = identity(replacement)
+                seed_at(stage, "truncated-intent.json", b"[1,")
+                seed_at(stage, "wrong-type-intent.json", json.dumps([old[0], str(old[1]), old[2]]).encode())
+                seed_at(stage, "active-intent.json", json.dumps(active).encode())
+                seed_at(stage, "foreign-mount-intent.json", json.dumps([old[0], old[1], old[2] + 1]).encode())
+                os.symlink("intent.json", "linked-intent.json", dir_fd=stage)
     subprocess.run([sys.executable, __file__, str(root)], check=True, timeout=5)
+    print("Fresh reader refused six missing, malformed, wrong-identity or linked transaction records.")
     print("Native inert no-replace move passed: collision refused, old identity moved, separate reader preserved new pin and sentinels.")
 
 
