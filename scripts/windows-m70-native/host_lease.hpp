@@ -145,7 +145,7 @@ static bool adequate(HANDLE handle, PSID owner, bool final_parent, size_t depth)
 
 constexpr ACCESS_MASK read_directory = FILE_TRAVERSE | FILE_LIST_DIRECTORY | READ_CONTROL | FILE_READ_ATTRIBUTES;
 constexpr DWORD hold_directory = FILE_SHARE_READ | FILE_SHARE_WRITE;
-constexpr ULONG nt_open = 1, nt_create = 2;
+constexpr ULONG nt_open = 1;
 constexpr ULONG nt_synchronous_nonalert = 0x20, nt_open_reparse = 0x00200000, nt_directory = 0x1;
 using OpenRelative = NTSTATUS (NTAPI *)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES,
   PIO_STATUS_BLOCK, PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
@@ -164,7 +164,7 @@ static bool single_leaf(const std::wstring& token) {
     token.back() != L'.' && token.back() != L' ' && token.find_first_of(L"\\/:\r\n") == std::wstring::npos;
 }
 
-static HANDLE open_relative(HANDLE parent, const std::wstring& leaf_name, ULONG disposition, PSECURITY_DESCRIPTOR acl = nullptr) {
+static HANDLE open_relative_ancestor(HANDLE parent, const std::wstring& leaf_name) {
   need(single_leaf(leaf_name), "bounded fixed relative leaf");
   const auto count = static_cast<USHORT>(leaf_name.size() * sizeof(wchar_t));
   UNICODE_STRING name{count, count, const_cast<PWSTR>(leaf_name.c_str())};
@@ -172,12 +172,11 @@ static HANDLE open_relative(HANDLE parent, const std::wstring& leaf_name, ULONG 
   attr.Length = sizeof(attr);
   attr.RootDirectory = parent;
   attr.ObjectName = &name;
-  attr.SecurityDescriptor = acl;
   attr.Attributes = 0x00000040;  // OBJ_CASE_INSENSITIVE
   IO_STATUS_BLOCK io{};
   HANDLE out = INVALID_HANDLE_VALUE;
   const auto status = nt_open_relative()(&out, read_directory | SYNCHRONIZE, &attr, &io, nullptr,
-    FILE_ATTRIBUTE_NORMAL, hold_directory, disposition, nt_synchronous_nonalert | nt_open_reparse | nt_directory,
+    FILE_ATTRIBUTE_NORMAL, hold_directory, nt_open, nt_synchronous_nonalert | nt_open_reparse | nt_directory,
     nullptr, 0);
   need(status >= 0 && out != INVALID_HANDLE_VALUE, "open single leaf by held ancestor", static_cast<DWORD>(status));
   return out;
@@ -247,7 +246,7 @@ static std::vector<std::unique_ptr<Handle>> admit_profile_path(const std::wstrin
     const auto split = path.find(L'\\', start);
     const bool last = split == std::wstring::npos;
     const auto part = path.substr(start, last ? path.size() - start : split - start);
-    auto next = std::make_unique<Handle>(open_relative(held.back()->value, part, nt_open));
+    auto next = std::make_unique<Handle>(open_relative_ancestor(held.back()->value, part));
     need(identity(next->value).VolumeSerialNumber == anchor.VolumeSerialNumber,
          "every profile segment stays on the same volume");
     need(adequate(next->value, user, last, held.size()), "stock ancestor ACL admitted");
