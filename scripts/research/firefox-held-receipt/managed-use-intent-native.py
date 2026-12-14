@@ -146,19 +146,20 @@ def reap(pid):
     raise AssertionError("inert worker did not exit normally")
 
 
+def inspect(parent, nonce, expected):
+    reader = spawn("preflight", (parent, nonce), (parent,), stdout=subprocess.PIPE)
+    output, _ = reader.communicate(timeout=10)
+    assert reader.returncode == 0 and output == f"exclusive-acquired:{expected}\n".encode("ascii")
+
+
 def scenario(root, abrupt):
     name = "abrupt" if abrupt else "orderly"
     os.mkdir(name, 0o700, dir_fd=root)
     parent = os.open(name, DIR, dir_fd=root)
     nonce = int.from_bytes(os.urandom(16), "big")
     make(parent, "lease", b"inert lease\n")
-    def inspect(expected, record_nonce=nonce):
-        reader = spawn("preflight", (parent, record_nonce), (parent,), stdout=subprocess.PIPE)
-        output, _ = reader.communicate(timeout=10)
-        assert reader.returncode == 0 and output == f"exclusive-acquired:{expected}\n".encode("ascii")
-
     # Even an absent record for this expected attempt is not completion.
-    inspect("refused-unverified-record")
+    inspect(parent, nonce, "refused-unverified-record")
     check_r, check_w = os.pipe()
     report_r, report_w = os.pipe()
     command_r, command_w = os.pipe()
@@ -179,25 +180,48 @@ def scenario(root, abrupt):
                 os.write(check_w, b"q")
                 assert get_state(report_r) == b"worker still alive\n"
                 if check == 0:
-                    inspect("refused-armed-intent")
+                    inspect(parent, nonce, "refused-armed-intent")
             assert read(parent, "completed") is None
             os.write(check_w, b"1")
             reap(pid)
-            inspect("refused-armed-intent")  # any later silence is not completion
+            inspect(parent, nonce, "refused-armed-intent")  # any later silence is not completion
         else:
             os.write(check_w, b"1")
             os.write(command_w, b"1")
             assert get_state(report_r) == b"supervisor reaped worker and recorded completion\n"
             assert supervisor.wait(timeout=10) == 0
-            inspect("orderly-control-complete")
-        inspect("refused-unverified-record", nonce + 1)
+            inspect(parent, nonce, "orderly-control-complete")
+        inspect(parent, nonce + 1, "refused-unverified-record")
         if abrupt:
             make(parent, "completed", b"malformed test-only completion\n")
-            inspect("refused-unverified-record")
+            inspect(parent, nonce, "refused-unverified-record")
         assert read(parent, "intent") == armed
     finally:
         for fd in (check_w, report_r, command_w, parent):
             os.close(fd)
+
+
+def wrong_completion(root):
+    """Exact intent plus canonical completion for a different attempt at the same slot."""
+    os.mkdir("wrong-completion", 0o700, dir_fd=root)
+    parent = os.open("wrong-completion", DIR, dir_fd=root)
+    try:
+        make(parent, "lease", b"inert lease\n")
+        lease = os.open("lease", READ, dir_fd=parent)
+        try:
+            nonce = int.from_bytes(os.urandom(16), "big")
+            intent = binding(parent, lease, nonce)
+            completed = binding(parent, lease, nonce ^ 1)
+        finally:
+            os.close(lease)
+        assert intent != completed and intent.rsplit(b":", 1)[0] == completed.rsplit(b":", 1)[0]
+        make(parent, "intent", intent)
+        make(parent, "completed", completed)
+        assert read(parent, "intent") == intent and read(parent, "completed") == completed
+        inspect(parent, nonce, "refused-unverified-record")
+        assert read(parent, "intent") == intent and read(parent, "completed") == completed
+    finally:
+        os.close(parent)
 
 
 def run(path):
@@ -214,10 +238,11 @@ def run(path):
     try:
         scenario(root, abrupt=True)
         scenario(root, abrupt=False)
+        wrong_completion(root)
     finally:
         os.close(root)
     print("EXT4_INTENT_PROOF: abrupt supervisor exit; worker alive on both sides of preflight; "
-          "free exclusive lease still refused; orderly completion distinguished; absent, malformed or mismatched evidence refused")
+          "free exclusive lease still refused; orderly completion distinguished; absent, malformed or mismatched evidence refused; wrong-attempt completion unchanged and refused")
 
 
 if __name__ == "__main__":
