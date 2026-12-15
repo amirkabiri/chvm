@@ -93,7 +93,6 @@ function marker(parent, name, base64, length) {
 }
 
 ObjC.bindFunction('fstatat', ['int', ['int', 'char *', 'void *', 'int']]);
-ObjC.bindFunction('read', ['long', ['int', 'void *', 'unsigned long']]);
 ObjC.bindFunction('readlinkat', ['long', ['int', 'char *', 'void *', 'unsigned long']]);
 ObjC.bindFunction('CC_SHA256_Init', ['int', ['void *']]);
 ObjC.bindFunction('CC_SHA256_Update', ['int', ['void *', 'void *', 'unsigned int']]);
@@ -237,14 +236,30 @@ function digestMember(fd, size, hash) {
   const ctx = $.calloc(1, 104), buf = $.calloc(1, 65536), digest = $.calloc(1, 32);
   try {
     need(ctx && buf && digest && $.CC_SHA256_Init(ctx) === 1, 'digest initialization refused');
-    let total = 0;
-    for (;;) {
-      const count = $.read(fd, buf, 65536);
-      need(Number.isSafeInteger(count) && count >= 0 && count <= 65536 && total + count <= size, 'read outside pin');
-      if (!count) break;
-      total += count;
-      need($.CC_SHA256_Update(ctx, buf, count) === 1, 'digest update refused');
+    const handle = $.NSFileHandle.alloc.initWithFileDescriptorCloseOnDealloc(fd, false);
+    need(handle, 'read outside pin');
+    function chunk(want, exact) {
+      let data;
+      try {
+        data = handle.readDataOfLength(want);
+      } catch {
+        throw Error('read outside pin');
+      }
+      need(data, 'read outside pin');
+      const reported = data.length;
+      need(reported != null && Number.isSafeInteger(Number(reported)) &&
+           Number(reported) === exact, 'read outside pin');
+      return data;
     }
+    let total = 0;
+    while (total < size) {
+      const want = Math.min(65536, size - total);
+      const data = chunk(want, want);
+      data.getBytesLength(buf, want);
+      need($.CC_SHA256_Update(ctx, buf, want) === 1, 'digest update refused');
+      total += want;
+    }
+    chunk(1, 0); // Only a successful, empty NSData establishes EOF at the pinned size.
     need(total === size && $.CC_SHA256_Final(digest, ctx) === 1 &&
          bytes(digest, 32).map(n => n.toString(16).padStart(2, '0')).join('') === hash, 'member digest refused');
   } finally {
