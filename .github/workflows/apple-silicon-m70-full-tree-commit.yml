@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   held-tree:
-    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/darwin-m70-native-inventory' && github.run_attempt == '1'
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/darwin-m70-native-inventory' && (github.run_attempt == '1' || github.run_attempt == '2')
     runs-on: macos-15
     timeout-minutes: 12
     steps:
