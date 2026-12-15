@@ -1,3 +1,9 @@
+## [1.21.2](https://github.com/amirkabiri/chvm/compare/v1.21.1...v1.21.2) (2026-12-15)
+
+### 🐛 Bug Fixes
+
+* **ls:** avoid creating storage when listing versions ([cb37c0d](https://github.com/amirkabiri/chvm/commit/cb37c0d294d786060e90e64fbbf749edff93c708))
+
 ## [1.21.1](https://github.com/amirkabiri/chvm/compare/v1.21.0...v1.21.1) (2026-12-15)
 
 ### 📚 Documentation
