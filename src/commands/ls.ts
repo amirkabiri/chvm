@@ -71,8 +71,8 @@ export async function lsCommand(options: LsCommandOptions): Promise<void> {
         console.log(chalk.yellow('No versions available. Run "chvm update" first.'));
       } else {
         console.log(chalk.bold('\nAvailable Chromium Versions:\n'));
-        const channelWidth = hostPreview ? 17 : 8;
-        console.log(chalk.gray(tableRow('VERSION', 'CATALOG REVISION', 'CHANNEL', 'STATUS', channelWidth)));
+        const channelWidth = hostPreview ? 17 : 15;
+        console.log(chalk.gray(tableRow('VERSION', 'CATALOG REVISION', 'CATALOG CHANNEL', 'STATUS', channelWidth)));
         console.log(chalk.gray('─'.repeat(56 + channelWidth)));
 
         for (const item of catalogRowsNewestFirst(available)) {
@@ -87,16 +87,16 @@ export async function lsCommand(options: LsCommandOptions): Promise<void> {
           console.log(tableRow(
             tableCell(item.version || '-'),
             catalogRevision ?? '-',
-            tableCell(hostPreview && item.channel === 'Stable' ? 'Stable (snapshot)' : item.channel || '-'),
+            tableCell(hostPreview && catalogRevision !== undefined && item.channel === 'Stable'
+              ? 'Stable (snapshot)' : item.channel || '-'),
             status,
             channelWidth
           ));
         }
         console.log();
-        if (hostPreview) {
-          console.log('Stable (snapshot) is a catalog label, not an official Chrome binary. Preview marks a fallback Chromium snapshot.');
-          console.log();
-        }
+        console.log('Catalog channel labels do not identify official Google Chrome binaries.');
+        if (hostPreview) console.log('Preview marks a fallback Chromium snapshot.');
+        console.log();
       }
 
       let printedHeading = false;
