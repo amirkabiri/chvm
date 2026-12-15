@@ -12,6 +12,8 @@ Testing a bug that only shows up in an older Chrome? Install and open that Chrom
 
 **Apple Silicon Mac · native arm64 Node.js 20+ · Rosetta · Python 3.11+**
 
+This Intel snapshot needs Rosetta, which [supports ordinary Intel apps through macOS 27, not macOS 28](https://support.apple.com/en-us/102527).
+
 ```sh
 npm install -g chvm
 preview_home="$(mktemp -d)" && export CHVM_HOME="$preview_home" && chvm eap
