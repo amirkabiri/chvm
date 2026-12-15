@@ -1,0 +1,36 @@
+name: Inert Apple Silicon in-interpreter ACL admission
+on:
+  pull_request:
+    types: [opened]
+    paths:
+      - '.github/workflows/apple-silicon-system-acl-fixture.yml'
+      - 'scripts/research/preview-homes/darwin-system-acl.mjs'
+      - 'scripts/research/preview-homes/darwin-filesec-abi.c'
+permissions:
+  contents: read
+jobs:
+  inherited-acl:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/darwin-system-descriptor-acl' && github.run_attempt == '1'
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - name: Measure the SDK ABI and exercise signed interpreter admission
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(uname -s):$(uname -m)" == Darwin:arm64 && "$(id -u)" != 0 ]]
+          [[ "$(sw_vers -productVersion)" == 15.* ]]
+          umask 077
+          scratch="$(mktemp -d "$RUNNER_TEMP/chvm-inert-acl.XXXXXXXX")"
+          /usr/bin/clang -std=c11 -D_DARWIN_C_SOURCE -Wall -Wextra -Werror \
+            "$GITHUB_WORKSPACE/scripts/research/preview-homes/darwin-filesec-abi.c" -o "$scratch/measure-abi"
+          runner_node="$(command -v node)"
+          cd -- "$scratch"
+          /usr/bin/env -i HOME="$scratch" PATH=/usr/bin:/bin LC_ALL=C "$runner_node" \
+            "$GITHUB_WORKSPACE/scripts/research/preview-homes/darwin-system-acl.mjs"
