@@ -1,0 +1,31 @@
+name: Inert Apple Silicon preview directory transaction
+on:
+  pull_request:
+    types: [opened]
+    paths:
+      - '.github/workflows/apple-silicon-inert-directory-transaction.yml'
+      - 'scripts/research/preview-homes/darwin-publish-pair.c'
+permissions:
+  contents: read
+jobs:
+  directory-transaction:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/darwin-inert-directory-transaction' && github.run_attempt == '1'
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - name: Compile and run only the native filesystem fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(uname -s):$(uname -m)" == Darwin:arm64 && "$(id -u)" != 0 ]]
+          [[ "$(sw_vers -productVersion)" == 15.* ]]
+          umask 077
+          fixture="$(mktemp -d "$RUNNER_TEMP/chvm-inert-directory-transaction.XXXXXXXX")"
+          /usr/bin/clang -std=c11 -D_DARWIN_C_SOURCE -Wall -Wextra -Werror \
+            "$GITHUB_WORKSPACE/scripts/research/preview-homes/darwin-publish-pair.c" -o "$fixture/fixture"
+          cd -- "$fixture"
+          # Only the fixed inert native test runs. Leave generated scratch to the runner teardown.
+          /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C ./fixture
