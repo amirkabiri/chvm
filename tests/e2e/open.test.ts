@@ -29,6 +29,59 @@ describe('chvm open (bundled CLI, offline)', () => {
     expect(existsSync(join(home, 'installed.json'))).toBe(false);
   });
 
+  it('keeps auto-install on the home selected by open', () => {
+    const alternate = createTestDir();
+    try {
+      const label = '138.0.7204.0';
+      const revision = 1465706;
+      const catalog = join(home, 'available.json');
+      writeFileSync(catalog, JSON.stringify([
+        { version: label, chromium_main_branch_position: revision, channel: 'Stable' },
+      ]));
+      const receipt = join(home, 'installed.json');
+      const original = JSON.stringify({
+        [label]: { path: join(home, 'installs', label), revision: String(revision - 1) },
+      });
+      writeFileSync(receipt, original);
+      const alternateCatalog = join(alternate, 'available.json');
+      writeFileSync(alternateCatalog, '[]');
+      const preload = join(home, 'change-home-after-catalog-open.cjs');
+      const marker = join(home, 'home-changed.txt');
+      writeFileSync(preload, [
+        "const fs = require('node:fs/promises');",
+        "const local = require('node:fs');",
+        "const child = require('node:child_process');",
+        "const open = fs.open;",
+        "fs.open = async (filename, ...args) => {",
+        "  const descriptor = await open(filename, ...args);",
+        "  if (filename === " + JSON.stringify(catalog) + " && !local.existsSync(" + JSON.stringify(marker) + ")) {",
+        "    process.env.CHVM_HOME = " + JSON.stringify(alternate) + ";",
+        "    local.writeFileSync(" + JSON.stringify(marker) + ", 'changed');",
+        "  }",
+        "  return descriptor;",
+        "};",
+        "child.execFile = child.spawn = () => { throw new Error('unexpected launch'); };",
+      ].join('\n'));
+      const cli = fileURLToPath(new URL('../../dist/cli.cjs', import.meta.url));
+      const result = spawnSync(process.execPath, ['--require', preload, cli, 'open', '138'], {
+        encoding: 'utf8',
+        env: { ...process.env, CHVM_HOME: home, NO_COLOR: '1' },
+        timeout: 10_000,
+      });
+      if (result.error) throw result.error;
+      expect(readFileSync(marker, 'utf8')).toBe('changed');
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('records a different revision; refusing to replace it');
+      expect(result.stdout).not.toContain('Opening Chromium');
+      expect(readFileSync(receipt, 'utf8')).toBe(original);
+      expect(readFileSync(alternateCatalog, 'utf8')).toBe('[]');
+      expect(existsSync(join(alternate, 'installed.json'))).toBe(false);
+      expect(existsSync(join(alternate, 'installs'))).toBe(false);
+    } finally {
+      cleanupTestDir(alternate);
+    }
+  });
+
   const version = '92.0.4515.159';
   const oldRevision = 885287;
   const newRevision = 885288;
