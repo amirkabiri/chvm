@@ -1,0 +1,129 @@
+name: Rehearse the #575 catalog package on stock macOS 26
+on:
+  pull_request:
+    types: [opened, synchronize]
+    paths:
+      - '.github/workflows/apple-silicon-catalog-575-macos26.yml'
+permissions:
+  contents: read
+jobs:
+  packed-catalog:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'test/chvm-575-macos26-packed-eap' &&
+      github.run_attempt == '1'
+    runs-on: macos-26
+    timeout-minutes: 12
+    env:
+      CHVM_TELEMETRY: 'off'
+      CHVM_DISABLE_UPDATE_CHECK: '1'
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          ref: '95297fd6083ee1bde6638d9b649990f4c594d52e'
+          persist-credentials: false
+      - uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061
+        with:
+          version: '10.14.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - name: Verify installed package catalog and PTY without a browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 95297fd6083ee1bde6638d9b649990f4c594d52e
+          test "$(git rev-parse 'HEAD^{tree}')" = 281766e770cb07a5cbe2c985221bfc73d6c5114a
+          [[ "$(sw_vers -productVersion)" == 26.* && "$(id -u)" != 0 ]]
+          test "$(node -p 'process.platform + "/" + process.arch')" = darwin/arm64
+          sw_vers
+          python="$(command -v python3)"
+          "$python" -I -B -c 'import sys; assert sys.version_info >= (3, 11)'
+          version="$(node -p 'require("./package.json").version')"
+          umask 077
+          scratch="$(mktemp -d "$RUNNER_TEMP/chvm-575-catalog.XXXXXXXX")"
+          trap 'rm -r -- "$scratch"' EXIT
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm run build
+          npm pack --offline --ignore-scripts --pack-destination "$scratch"
+          cd "$scratch"
+          printf '%s\n' '{"private":true}' > package.json
+          npm install --offline --ignore-scripts --no-save --no-package-lock --no-audit --no-fund "./chvm-$version.tgz"
+          shasum -a 256 "./chvm-$version.tgz"
+          cmp "$GITHUB_WORKSPACE/dist/cli.cjs" ./node_modules/chvm/dist/cli.cjs
+          cli="$scratch/node_modules/.bin/chvm"
+          test "$("$cli" --version)" = "$version"
+          cat > "$scratch/deny-catalog-network.cjs" <<'NET'
+          const fs = require('node:fs');
+          const net = require('node:net'), tls = require('node:tls'), dns = require('node:dns');
+          function deny() {
+            fs.appendFileSync(process.env.CATALOG_NETWORK_ATTEMPTS, 'unexpected request\n');
+            throw new Error('Catalog fixture prohibits live requests');
+          }
+          net.connect = net.createConnection = net.Socket.prototype.connect = tls.connect = dns.lookup = globalThis.fetch = deny;
+          NET
+          export CATALOG_NETWORK_ATTEMPTS="$scratch/network-attempts"
+          export NODE_OPTIONS="--require=$scratch/deny-catalog-network.cjs"
+          export CHVM_HOME="$scratch/pty-home"
+          "$python" -I -B "$GITHUB_WORKSPACE/scripts/check-packed-eap.py" "$cli"
+          node - "$cli" "$scratch" <<'NODE'
+          const assert = require('node:assert/strict');
+          const { spawnSync } = require('node:child_process');
+          const fs = require('node:fs');
+          const { join, dirname } = require('node:path');
+          const [cli, scratch] = process.argv.slice(2);
+          delete process.env.FORCE_COLOR;
+          const home = join(scratch, 'inert catalog home');
+          const newer = { version: '159.0.8150.0', channel: 'Canary', chromium_main_branch_position: 1701200 };
+          const mapped = { version: '158.0.8127.107', channel: 'Stable', chromium_main_branch_position: 1697500 };
+          const tied = { ...mapped, channel: 'Dev', chromium_main_branch_position: 1697499 };
+          const unmapped = { version: '158.0.8127.99', channel: 'Stable', chromium_main_branch_position: null };
+          const available = [unmapped, mapped, tied, newer];
+          const bundle = join(home, 'installs', mapped.version + '.app');
+          const executable = join(bundle, 'Contents', 'MacOS', 'Chromium');
+          const installed = { [mapped.version]: { revision: '1697500', path: bundle } };
+          fs.mkdirSync(dirname(executable), { recursive: true });
+          fs.writeFileSync(executable, 'Inert locator fixture, not a runnable browser.\n', { mode: 0o700 });
+          fs.writeFileSync(join(home, 'available.json'), JSON.stringify(available));
+          fs.writeFileSync(join(home, 'installed.json'), JSON.stringify(installed));
+          const run = (eap, args) => {
+            const result = spawnSync(cli, args, {
+              encoding: 'utf8', timeout: 10_000,
+              env: { ...process.env, CHVM_HOME: home, CHVM_APPLE_SILICON_PREVIEW: eap, NO_COLOR: '1' },
+            });
+            assert.equal(result.status, 0, result.error || result.stderr);
+            assert.equal(result.stderr, '');
+            return result.stdout;
+          };
+          const expected = [[newer.version, '1701200'], [mapped.version, '1697500'],
+            [tied.version, '1697499'], [unmapped.version, '-']];
+          for (const eap of ['0', '1']) {
+            const table = run(eap, ['ls']);
+            assert.match(table, /CATALOG CHANNEL/);
+            assert.match(table, /Catalog channel labels do not identify official Google Chrome binaries/);
+            const rows = table.split('\n').map(row => row.split(/\s+/));
+            assert.deepEqual(rows.filter(([label]) => available.some(item => item.version === label))
+              .map(fields => fields.slice(0, 2)), expected);
+            const json = JSON.parse(run(eap, ['ls', '--json']));
+            assert.deepEqual(json.installed, installed);
+            if (eap === '0') {
+              assert.match(table, /^158\.0\.8127\.107[ \t]+1697500[ \t]+Stable[ \t]+\* installed$/m);
+              assert.deepEqual(json.available, available);
+            } else {
+              assert.match(table, /^158\.0\.8127\.107[ \t]+1697500[ \t]+Stable \(snapshot\)[ \t]+\* installed$/m);
+              assert.match(table, /^158\.0\.8127\.99[ \t]+-[ \t]+Stable$/m);
+              assert.match(table, /^70\.0\.3538\.0[ \t]+587811[ \t]+Preview$/m);
+              assert.deepEqual(json.available.filter(item => available.some(row => row.version === item.version)),
+                [newer, unmapped, mapped, tied]);
+              assert.ok(json.available.some(item => item.version === '70.0.3538.0' &&
+                item.appleSiliconPreview === true && item.channel === 'Preview'));
+            }
+            for (const selected of ['1697500', mapped.version]) {
+              assert.equal(run(eap, ['which', selected]), fs.realpathSync(executable) + '\n');
+            }
+          }
+          console.log('Installed package: ordinary and EAP catalog, exact JSON, and inert revision/full-label selectors passed.');
+          NODE
+          test ! -e "$CATALOG_NETWORK_ATTEMPTS"
