@@ -1,6 +1,4 @@
 #include <CommonCrypto/CommonDigest.h>
-#include <dirent.h>
-#include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <unistd.h>
@@ -23,11 +21,25 @@ _Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "stat decoding endiann
 _Static_assert(offsetof(struct stat, st_mtimespec) == 48 && offsetof(struct stat, st_ctimespec) == 64,
                "stat timestamps ABI");
 _Static_assert(offsetof(struct stat, st_size) == 96 && sizeof(((struct stat *)0)->st_size) == 8, "stat size ABI");
-_Static_assert(offsetof(struct dirent, d_reclen) == 16 && sizeof(((struct dirent *)0)->d_reclen) == 2, "record length ABI");
-_Static_assert(offsetof(struct dirent, d_namlen) == 18 && sizeof(((struct dirent *)0)->d_namlen) == 2, "name length ABI");
-_Static_assert(offsetof(struct dirent, d_name) == 21 && sizeof(struct dirent) == 1048, "directory ABI");
 _Static_assert(AT_SYMLINK_NOFOLLOW == 0x20 && (S_IFLNK | 0777) == 0xa1ff, "link stat ABI");
 _Static_assert((O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_SYMLINK) == 0x01200104, "held link ABI");
 _Static_assert(sizeof(CC_SHA256_CTX) == 104 && CC_SHA256_DIGEST_LENGTH == 32, "digest ABI");
-_Static_assert(sizeof(int) == 4, "errno ABI");
+#include <sys/attr.h>
+#include <sys/vnode.h>
+_Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "bulk byte order");
+_Static_assert(ATTR_BIT_MAP_COUNT == 5 && sizeof(struct attrlist) == 24 &&
+               offsetof(struct attrlist, bitmapcount) == 0 &&
+               offsetof(struct attrlist, commonattr) == 4 &&
+               offsetof(struct attrlist, volattr) == 8 &&
+               offsetof(struct attrlist, dirattr) == 12 &&
+               offsetof(struct attrlist, fileattr) == 16 &&
+               offsetof(struct attrlist, forkattr) == 20, "bulk request ABI");
+_Static_assert(sizeof(attribute_set_t) == 20 &&
+               offsetof(attribute_set_t, commonattr) == 0, "bulk returned mask ABI");
+_Static_assert(sizeof(attrreference_t) == 8 &&
+               offsetof(attrreference_t, attr_dataoffset) == 0 &&
+               offsetof(attrreference_t, attr_length) == 4, "bulk reference ABI");
+_Static_assert(ATTR_CMN_RETURNED_ATTRS == 0x80000000 && ATTR_CMN_ERROR == 0x20000000 &&
+               ATTR_CMN_NAME == 1 && ATTR_CMN_OBJTYPE == 8, "bulk mask ABI");
+_Static_assert(VREG == 1 && VDIR == 2 && VLNK == 5 && sizeof(fsobj_type_t) == 4, "bulk type ABI");
 int main(void) { return 0; }

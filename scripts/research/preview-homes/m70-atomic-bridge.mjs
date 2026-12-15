@@ -5,6 +5,9 @@ import { fstatSync, readFileSync, realpathSync } from 'node:fs';
 import { basename } from 'node:path';
 
 const reasons = [
+  ['bulk syscall or cardinality refused','bulk-call'],
+  ['bulk wrong returned attrs','bulk-protocol'],
+  ['bulk ', 'bulk-record'],
   ['postcommit state uncertain; do not retry', 'postcommit-uncertain'],
   ['member ACL refused', 'member-acl'],
   ['extended or unknown ACL refused', 'root-acl'],
@@ -64,14 +67,14 @@ function run() {
   phase = 'script-digest';
   const input = readFileSync(new URL('./m70-atomic-transaction.js', import.meta.url));
   assert.equal(createHash('sha256').update(input).digest('hex'),
-    '62931dfdb93b4652912f3fb38116ccd5173b7bde1003d4c4c89e7cddcbe817ce');
+    '375c1addbb17376eade6619e7e2201aff8fac4170dc5099f1edbf9d85df664bc');
   phase = 'interpreter-spawn';
   const r = spawnSync(interpreter, ['-l', 'JavaScript', '-'], {
     ...options, input, stdio: ['pipe', 'pipe', 'pipe', ...fds, 'pipe'],
   });
   if (r.error) return r.error.code === 'ETIMEDOUT' ? 'timeout' : 'spawn-error';
   if (r.signal) {
-    const phases = ["loaded","fdopendir","errno","readdir","dirent","digest","link","rename"];
+    const phases = ["loaded","bulk","bulk-parse","fdopendir","errno","readdir","dirent","digest","link","rename"];
     const last = String(r.output?.[6] ?? '').trimEnd().split(/\r?\n|\\n/).filter(Boolean).at(-1);
     const label = phases.find(value => last === 'phase:' + value) ?? 'no-phase';
     const signal = ['SIGSEGV','SIGBUS','SIGABRT','SIGKILL'].includes(r.signal) ? r.signal.toLowerCase() : 'other';

@@ -93,10 +93,6 @@ function marker(parent, name, base64, length) {
 }
 
 ObjC.bindFunction('fstatat', ['int', ['int', 'char *', 'void *', 'int']]);
-ObjC.bindFunction('fdopendir', ['void *', ['int']]);
-ObjC.bindFunction('readdir', ['void *', ['void *']]);
-ObjC.bindFunction('closedir', ['int', ['void *']]);
-ObjC.bindFunction('__error', ['void *', []]);
 ObjC.bindFunction('read', ['long', ['int', 'void *', 'unsigned long']]);
 ObjC.bindFunction('readlinkat', ['long', ['int', 'char *', 'void *', 'unsigned long']]);
 ObjC.bindFunction('CC_SHA256_Init', ['int', ['void *']]);
@@ -154,52 +150,85 @@ function member(parent, name, flags, fn) {
   try { return fn(fd); } finally { need($.close(fd) === 0, 'member close refused'); }
 }
 
-function enumeration(fd, wanted, device) {
-  // A fresh directory file description avoids changing the retained fd's directory offset.
-  const own = $.openat(fd, '.', directoryOpen);
-  need(Number.isSafeInteger(own) && own >= 6, 'directory enumeration open refused');
-  let stream = null;
-  try {
-    need(same(inspect(fd, 0x41c0), inspect(own, 0x41c0)), 'enumeration directory identity changed');
-    trace('fdopendir');
-    stream = $.fdopendir(own);
-    need(stream, 'fdopendir refused');
-    const names = Object.create(null);
-    trace('errno');
-    const er = $.__error();
-    need(er, 'errno unavailable');
-    let counted = 0, dots = 0;
-    for (;;) {
-      $.memset(er, 0, 4);
-      trace('readdir');
-      const record = $.readdir(stream);
-      if (!record) {
-        need(encoded(er, 4) === 'AAAAAA==', 'directory enumeration error');
-        break;
-      }
-      trace('dirent');
-      const head = bytes(record, 21);
-      const len = head[18] | (head[19] << 8), reclen = head[16] | (head[17] << 8);
-      need((len >= 1 && len <= 255 && reclen >= 22 + len && reclen <= 1048) &&
-           ++counted <= Object.keys(wanted).length + 2, 'malformed or excess directory record');
-      const body = bytes(record, 22 + len);
-      const ascii = body.slice(21, 21 + len);
-      need(body[21 + len] === 0 && ascii.every(n => n >= 32 && n < 127 && n !== 47 && n !== 92),
-           'malformed directory member');
-      const name = String.fromCharCode.apply(null, ascii);
-      if (name === '.' || name === '..') {
-        const bit = name === '.' ? 1 : 2;
-        need(!(dots & bit), 'repeated dot entry');
-        dots |= bit;
-        continue;
-      }
-      need(Object.prototype.hasOwnProperty.call(wanted, name) && !names[name], 'unexpected or duplicate member');
-      names[name] = true;
+
+function bulkNames(data, count, wanted, seen) {
+  const allow = 0xa0000009;
+  const required = 0x00000009;
+  const u32 = i => (data[i] | data[i+1]<<8 | data[i+2]<<16 | data[i+3]<<24) >>> 0;
+  need(Number.isSafeInteger(count) && count >= 1 && count <= Object.keys(wanted).length, 'bulk bad entry count');
+  let pos = 0;
+  for (let i=0; i<count; i++) {
+    need((pos & 7) === 0 && data.length - pos >= 40, 'bulk incomplete record');
+    const size = u32(pos);
+    need(size >= 40 && (size & 7) === 0 && size <= data.length - pos, 'bulk bad record size');
+    const mask = u32(pos+4);
+    need((mask & ~allow) === 0 && (mask & required) === required &&
+      [pos+8,pos+12,pos+16,pos+20].every(p => u32(p) === 0), 'bulk wrong returned attrs');
+    let cur = pos + 24;
+    if (mask & 0x20000000) {
+      need(u32(cur) === 0, 'bulk entry error');
+      cur += 4;
     }
-    need(Object.keys(names).length === Object.keys(wanted).length, 'missing member');
+    need(pos + size - cur >= 12, 'bulk incomplete fixed fields');
+    const off = u32(cur) | 0;
+    const n = u32(cur+4);
+    const type = u32(cur+8);
+    const start = cur + off;
+    need(start >= cur + 12 && n >= 2 && n <= 256 && start <= pos + size - n &&
+      data[start+n-1] === 0, 'bulk invalid name span');
+    const ascii = data.slice(start, start+n-1);
+    need(ascii.every(x => x >= 32 && x < 127 && x !== 47 && x !== 92), 'bulk invalid name bytes');
+    const name = String.fromCharCode.apply(null, ascii);
+    need(name !== '.' && name !== '..' && Object.prototype.hasOwnProperty.call(wanted,name) &&
+      !Object.prototype.hasOwnProperty.call(seen,name), 'bulk unknown/repeated member');
+    const kind = wanted[name][0];
+    need((kind === 'file' && type === 1) || (kind === 'directory' && type === 2) ||
+      (kind === 'link' && type === 5), 'bulk dirent type mismatch');
+    seen[name] = true;
+    pos += size;
+  }
+  return pos;
+}
+
+ObjC.bindFunction('getattrlistbulk', ['int',['int','void *','void *','unsigned long','unsigned long long']]);
+
+function enumeration(fd, wanted) {
+  const names = Object.create(null);
+  const n = Object.keys(wanted).length;
+  const own = $.openat(fd, '.', directoryOpen);
+  need(Number.isSafeInteger(own) && own >= 7, 'bulk scan open refused');
+  let input = null, buffer = null;
+  try {
+    need(same(inspect(fd, 0x41c0), inspect(own,0x41c0)), 'bulk scan identity changed');
+    const request = 'BQAAAAkAAKAAAAAAAAAAAAAAAAAAAAAA';
+    const seed = $.NSData.alloc.initWithBase64EncodedStringOptions($(request),0);
+    input = $.calloc(1,24);
+    const cap = 8192;
+    buffer = $.calloc(1,cap);
+    need(seed && input && buffer && Number(seed.length) === 24, 'bulk allocate refused');
+    seed.getBytesLength(input,24);
+    // Both buffers passed to the kernel are caller-owned.
+    need(encoded(input,24) === request, 'bulk request ABI mismatch');
+    let total = 0;
+    for (let batch=0; batch<=n; batch++) {
+      $.memset(buffer,255,cap);
+      trace('bulk');
+      const count = $.getattrlistbulk(own,input,buffer,cap,0);
+      need(Number.isSafeInteger(count) && count >= 0 && count <= n - total, 'bulk syscall or cardinality refused');
+      if (count === 0) {
+        need(total === n && Object.keys(names).length === n &&
+          same(inspect(fd,0x41c0),inspect(own,0x41c0)), 'bulk incomplete or moved');
+        return;
+      }
+      trace('bulk-parse');
+      bulkNames(bytes(buffer,cap),count,wanted,names);
+      total += count;
+    }
+    throw Error('bulk finite scan exhausted');
   } finally {
-    if (stream) need($.closedir(stream) === 0, 'closedir refused');
-    else need($.close(own) === 0, 'enumeration close refused');
+    if (buffer) $.free(buffer);
+    if (input) $.free(input);
+    need($.close(own) === 0, 'bulk scan close refused');
   }
 }
 
