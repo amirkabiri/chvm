@@ -1,0 +1,32 @@
+name: Verify loaded Apple interpreter before delivering inert script
+on:
+  pull_request:
+    types: [opened, synchronize]
+    paths:
+      - '.github/workflows/apple-silicon-loaded-interpreter.yml'
+      - 'scripts/research/darwin-m70-interpreter/**'
+permissions:
+  contents: read
+jobs:
+  identity:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/darwin-m70-loaded-interpreter' && github.run_attempt == '1'
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - name: Gate stdin on dynamic Apple signature verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(uname -s):$(uname -m)" == Darwin:arm64 && "$(id -u)" != 0 ]]
+          [[ "$(sw_vers -productVersion)" == 15.* ]]
+          umask 077
+          scratch="$(mktemp -d "$RUNNER_TEMP/chvm-m70-loaded.XXXXXXXX")"
+          runner_node="$(command -v node)"
+          cd -- "$scratch"
+          /usr/bin/env -i HOME="$scratch" PATH=/usr/bin:/bin LC_ALL=C "$runner_node"             "$GITHUB_WORKSPACE/scripts/research/darwin-m70-interpreter/verify.mjs"
