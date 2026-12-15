@@ -10,7 +10,7 @@ permissions:
 jobs:
   installed-identity:
     if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/firefox-inert-installed-helper' && github.run_attempt == '1'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 4
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
@@ -21,6 +21,9 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(uname -s):$(uname -m)" == Linux:x86_64 && "$(id -u)" != 0 ]]
+          . /etc/os-release
+          [[ "$ID" == ubuntu && "$VERSION_ID" == 26.04 ]]
+          printf 'Stock OS: %s; kernel: %s; image: %s\n' "$PRETTY_NAME" "$(uname -r)" "${ImageVersion:-unknown}"
           umask 077
           scratch="$(mktemp -d "$RUNNER_TEMP/chvm-inert-helper.XXXXXXXX")"
           trap 'rm -r -- "$scratch"' EXIT
