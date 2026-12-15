@@ -1,3 +1,15 @@
+## [1.21.1](https://github.com/amirkabiri/chvm/compare/v1.21.0...v1.21.1) (2026-12-15)
+
+### 📚 Documentation
+
+* label the exact Chromium build in the terminal video ([8bcec5a](https://github.com/amirkabiri/chvm/commit/8bcec5a9d4bc0a311427e8cb8525550eeafdbcd6))
+* record the Windows GUI proof for chvm 1.16.1 ([3edadad](https://github.com/amirkabiri/chvm/commit/3edadad1b98d43ffbdb9b340db85e9b15207744f))
+* show a real chvm terminal and Chromium launch video ([e38f3ff](https://github.com/amirkabiri/chvm/commit/e38f3ff07016507afcb29d65b3bd650cc64db669))
+
+### ♻️ Code Refactoring
+
+* preserve selected storage through snapshot auto-install ([fbd4479](https://github.com/amirkabiri/chvm/commit/fbd4479153df92f7ae18bbccb0140067a3f5f738))
+
 ## [1.21.0](https://github.com/amirkabiri/chvm/compare/v1.20.5...v1.21.0) (2026-12-15)
 
 ### ✨ Features
