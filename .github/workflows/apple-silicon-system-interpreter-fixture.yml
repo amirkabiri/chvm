@@ -1,0 +1,35 @@
+name: Apple Silicon system interpreter fixture
+on:
+  pull_request:
+    types: [opened]
+    paths:
+      - '.github/workflows/apple-silicon-system-interpreter-fixture.yml'
+      - 'scripts/research/preview-homes/darwin-system-interpreter.mjs'
+permissions:
+  contents: read
+jobs:
+  inherited-fixture:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/darwin-system-interpreter-fixture' && github.run_attempt == '1'
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - name: Verify and exercise the built-in interpreter on an inert descriptor
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(uname -s):$(uname -m)" == Darwin:arm64 && "$(id -u)" != 0 ]]
+          [[ "$(sw_vers -productVersion)" == 15.* ]]
+          [[ -f /usr/bin/osascript && ! -L /usr/bin/osascript ]]
+          /usr/bin/codesign --verify --strict --all-architectures -R='anchor apple' /usr/bin/osascript
+          umask 077
+          scratch="$(mktemp -d "$RUNNER_TEMP/chvm-darwin-interpreter.XXXXXXXX")"
+          runner_node="$(command -v node)"
+          cd -- "$scratch"
+          /usr/bin/env -i HOME="$scratch" PATH=/usr/bin:/bin LC_ALL=C "$runner_node" \
+            "$GITHUB_WORKSPACE/scripts/research/preview-homes/darwin-system-interpreter.mjs"
