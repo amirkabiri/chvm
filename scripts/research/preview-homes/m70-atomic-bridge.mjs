@@ -72,7 +72,7 @@ function run() {
   if (r.error) return r.error.code === 'ETIMEDOUT' ? 'timeout' : 'spawn-error';
   if (r.signal) {
     const phases = ["loaded","fdopendir","errno","readdir","dirent","digest","link","rename"];
-    const last = String(r.output?.[6] ?? '').trimEnd().split('\n').at(-1);
+    const last = String(r.output?.[6] ?? '').trimEnd().split(/\r?\n|\\n/).filter(Boolean).at(-1);
     const label = phases.find(value => last === 'phase:' + value) ?? 'no-phase';
     const signal = ['SIGSEGV','SIGBUS','SIGABRT','SIGKILL'].includes(r.signal) ? r.signal.toLowerCase() : 'other';
     return 'interpreter-' + signal + '-' + label;
