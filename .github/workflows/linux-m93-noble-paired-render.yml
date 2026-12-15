@@ -1,0 +1,102 @@
+name: Paired stock Noble Chromium renderer proof
+
+on:
+  pull_request:
+    types: [opened]
+    paths:
+      - '.github/workflows/linux-m93-noble-paired-render.yml'
+      - 'scripts/research/linux-render-readiness/m93-noble-pair.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  paired-render:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/linux-m93-noble-paired-render' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - name: Inert trace and process identity checks
+        run: |
+          node scripts/research/linux-render-readiness/stock-control.mjs --self-test
+          node scripts/research/linux-render-readiness/m93-noble-pair.mjs --self-test
+      - name: Read installed stock Chrome identity and stage the exact M93 archive without launch
+        shell: bash
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          test "$ID $VERSION_ID" = 'ubuntu 24.04'
+          test -n "${ImageVersion:-}"
+          test "$(uname -m)" = 'x86_64'
+          test "$(id -u)" -ne 0
+          test -x /usr/bin/xvfb-run
+          printf 'Observed stock runner image: %s\n' "$ImageVersion"
+          pkg=google-chrome-stable
+          version="$(dpkg-query -W -f='${Version}' "$pkg")"
+          test "$(dpkg-query -W -f='${Status} ${Architecture}' "$pkg")" = 'install ok installed amd64'
+          test "$(dpkg-query -S /opt/google/chrome/chrome)" = 'google-chrome-stable: /opt/google/chrome/chrome'
+          test "$(dpkg-query -S /opt/google/chrome/google-chrome)" = 'google-chrome-stable: /opt/google/chrome/google-chrome'
+          test "$(readlink -f /usr/bin/google-chrome)" = /opt/google/chrome/google-chrome
+          [[ "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)-[0-9]+$ ]]
+          exact="${BASH_REMATCH[1]}"
+          digest="$(sha256sum /opt/google/chrome/chrome | cut -d ' ' -f 1)"
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          printf 'Stock package %s, executable SHA-256 %s\n' "$version" "$digest"
+          lab="$(mktemp -d "$RUNNER_TEMP/chvm-noble-pair.XXXXXXXX")"
+          mkdir -m 700 "$lab/control"
+          printf 'PAIR_LAB=%s\nSTOCK_VERSION=%s\nSTOCK_DIGEST=%s\n' "$lab" "$exact" "$digest" >> "$GITHUB_ENV"
+          stage() {
+            local slot=$1 object=$2 generation=$3 bytes=$4 sha=$5 binary=$6
+            local root="$lab/$slot"
+            mkdir -m 700 "$root"
+            curl --fail --silent --show-error --max-time 75 --proto '=https' \
+              --header 'Accept-Encoding: identity' --dump-header "$root/headers" \
+              --output "$root/browser.zip" "https://storage.googleapis.com/download/storage/v1/b/$object?alt=media&generation=$generation"
+            tr -d '\r' < "$root/headers" | grep -iq "^x-goog-generation: $generation$"
+            test "$(stat -c '%s' "$root/browser.zip")" = "$bytes"
+            printf '%s  %s\n' "$sha" "$root/browser.zip" | sha256sum --check --status
+            unzip -q "$root/browser.zip" -d "$root"
+            test -x "$root/$binary"
+            test ! -L "$root/$binary"
+            /usr/bin/python3 -I - "$root/$binary" <<'PY'
+          import stat
+          import struct
+          import sys
+          p = sys.argv[1]
+          with open(p, "rb") as f:
+              import os
+              st = os.fstat(f.fileno())
+              assert stat.S_ISREG(st.st_mode) and not st.st_mode & 0o6000
+              h = f.read(20)
+          assert h.startswith(b"\x7fELF\x02\x01") and struct.unpack_from("<H", h, 18)[0] == 62
+          PY
+            printf '%s\n' "Verified $slot generation, size, SHA-256 and x86-64 ELF"
+          }
+          stage candidate 'chromium-browser-snapshots/o/Linux_x64%2F888991%2Fchrome-linux.zip' \
+            '1622756222334857' '146202363' 'bb92dd89f02b7d9fcafadebf07994706555c96ccf9fe949572be04e4fa1ddaa2' 'chrome-linux/chrome'
+      - name: Prove the stock renderer before M93 on the same disconnected display
+        shell: bash
+        run: |
+          set -euo pipefail
+          host_net="$(readlink /proc/self/ns/net)"
+          node_bin="$(readlink -f "$(command -v node)")"
+          sudo --non-interactive unshare --net -- /bin/bash -ceu '
+            /usr/sbin/ip link set lo up
+            exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$2" \
+              /usr/bin/xvfb-run -a --server-args="-screen 0 1024x768x24 -nolisten tcp" \
+              /bin/bash -ceu '"'"'
+                "$1" "$2" "$3/control" "$4" "$5" "$6" gui
+                exec "$1" "$7" "$3" "$4"
+              '"'"' sh "$3" "$4" "$2" "$5" "$6" "$7" "$8"
+          ' sh "$(id -un)" "$PAIR_LAB" "$node_bin" "$GITHUB_WORKSPACE/scripts/research/linux-render-readiness/stock-control.mjs" \
+            "$host_net" "$STOCK_VERSION" "$STOCK_DIGEST" "$GITHUB_WORKSPACE/scripts/research/linux-render-readiness/m93-noble-pair.mjs"
+      - name: Remove disposable artifacts
+        if: always() && env.PAIR_LAB != ''
+        shell: bash
+        run: rm -rf -- "$PAIR_LAB"
