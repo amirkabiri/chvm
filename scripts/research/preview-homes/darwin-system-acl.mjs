@@ -27,7 +27,6 @@ ObjC.import('Foundation');
 ObjC.bindFunction('calloc', ['void *', ['unsigned long', 'unsigned long']]);
 ObjC.bindFunction('free', ['void', ['void *']]);
 ObjC.bindFunction('memset', ['void *', ['void *', 'int', 'unsigned long']]);
-ObjC.bindFunction('memcmp', ['int', ['void *', 'void *', 'unsigned long']]);
 ObjC.bindFunction('filesec_init', ['void *', []]);
 ObjC.bindFunction('filesec_free', ['void', ['void *']]);
 ObjC.bindFunction('fstatx_np', ['int', ['int', 'void *', 'void *']]);
@@ -35,15 +34,15 @@ ObjC.bindFunction('filesec_get_property', ['int', ['void *', 'int', 'void *']]);
 ObjC.bindFunction('filesec_query_property', ['int', ['void *', 'int', 'void *']]);
 
 function need(ok, why) { if (!ok) throw Error(why); }
-function bytes(base64, length) {
-  const object = $.NSData.alloc.initWithBase64EncodedStringOptions(base64, 0);
-  need(object.length === length, 'ABI reference invalid');
-  return object;
+function bytesMatch(ptr, count, expected) {
+  const object = $.NSData.dataWithBytesLength(ptr, count);
+  need(object, 'ABI observation buffer unavailable');
+  return ObjC.unwrap(object.base64EncodedStringWithOptions(0)) === expected;
 }
-// Fixed values independently measured by the runner SDK. Never interpolate source.
-const expectedMode = bytes('wEE=', 2);        // little-endian S_IFDIR | 0700
-const absentACL = bytes('AAAAAA==', 4); // SDK int 0
-const presentACL = bytes('AQAAAA==', 4); // SDK int 1
+// Compare only fixed, SDK-measured buffer sizes; no Objective-C numeric conversion.
+const expectedMode = 'wEE=';
+const absentACL = 'AAAAAA==';
+const presentACL = 'AQAAAA==';
 const statBuf = $.calloc(1, 144);
 const modeBuf = $.calloc(1, 2);
 const aclFlag = $.calloc(1, 4);
@@ -62,14 +61,14 @@ function inspect(fd, label) {
     need(result === 0, label + ' descriptor unreadable');
     $.memset(modeBuf, 0, 2);
     need($.filesec_get_property(fileSec, 4, modeBuf) === 0 &&
-         $.memcmp(modeBuf, expectedMode.bytes, 2) === 0, label + ' mode refused');
+         bytesMatch(modeBuf, 2, expectedMode), label + ' mode refused');
     // A successful native query must explicitly write zero to the checked out-parameter.
     $.memset(aclFlag, 255, 4);
     const resultAcl = $.filesec_query_property(fileSec, 5, aclFlag);
-    if (resultAcl === 0 && $.memcmp(aclFlag, presentACL.bytes, 4) === 0) {
+    if (resultAcl === 0 && bytesMatch(aclFlag, 4, presentACL)) {
       throw Error(label + ' extended ACL refused');
     }
-    need(resultAcl === 0 && $.memcmp(aclFlag, absentACL.bytes, 4) === 0,
+    need(resultAcl === 0 && bytesMatch(aclFlag, 4, absentACL),
          label + ' unknown ACL outcome refused');
   } finally {
     $.filesec_free(fileSec);
@@ -150,7 +149,7 @@ function trial(label, test, error) {
     });
     assert.ifError(r.error);
     assert.equal(r.signal, null);
-    const knownReasons = ['ABI reference invalid', 'ABI allocation refused', 'invalid descriptor ABI refused',
+    const knownReasons = ['ABI observation buffer unavailable', 'ABI allocation refused', 'invalid descriptor ABI refused',
       'filesec allocation refused', 'preview descriptor unreadable', 'stage descriptor unreadable',
       'preview mode refused', 'stage mode refused', 'preview extended ACL refused', 'stage extended ACL refused',
       'preview unknown ACL outcome refused', 'stage unknown ACL outcome refused', 'ordinary descriptor bytes refused'];
