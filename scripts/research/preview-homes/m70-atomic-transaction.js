@@ -21,6 +21,14 @@ const stageName = 'stage-m70';
 const finalName = 'chromium-70.0.3538.0-r587811';
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const held = [];
+const phases = new Set();
+const diagnostics = $.NSFileHandle.alloc.initWithFileDescriptorCloseOnDealloc(6, false);
+function trace(name) {
+  if (phases.has(name)) return;
+  phases.add(name);
+  diagnostics.writeData($("phase:" + name + "\\n").dataUsingEncoding($.NSUTF8StringEncoding));
+}
+trace('loaded');
 const uid = $.getuid();
 function need(ok, reason) { if (!ok) throw Error(reason); }
 function encoded(ptr, length) {
@@ -153,19 +161,23 @@ function enumeration(fd, wanted, device) {
   let stream = null;
   try {
     need(same(inspect(fd, 0x41c0), inspect(own, 0x41c0)), 'enumeration directory identity changed');
+    trace('fdopendir');
     stream = $.fdopendir(own);
     need(stream, 'fdopendir refused');
     const names = Object.create(null);
+    trace('errno');
     const er = $.__error();
     need(er, 'errno unavailable');
     let counted = 0, dots = 0;
     for (;;) {
       $.memset(er, 0, 4);
+      trace('readdir');
       const record = $.readdir(stream);
       if (!record) {
         need(encoded(er, 4) === 'AAAAAA==', 'directory enumeration error');
         break;
       }
+      trace('dirent');
       const head = bytes(record, 21);
       const len = head[18] | (head[19] << 8), reclen = head[16] | (head[17] << 8);
       need((len >= 1 && len <= 255 && reclen >= 22 + len && reclen <= 1048) &&
@@ -192,6 +204,7 @@ function enumeration(fd, wanted, device) {
 }
 
 function digestMember(fd, size, hash) {
+  trace('digest');
   const ctx = $.calloc(1, 104), buf = $.calloc(1, 65536), digest = $.calloc(1, 32);
   try {
     need(ctx && buf && digest && $.CC_SHA256_Init(ctx) === 1, 'digest initialization refused');
@@ -213,6 +226,7 @@ function digestMember(fd, size, hash) {
 }
 
 function linkTarget(parent, name, text) {
+  trace('link');
   const b = $.calloc(1, 129);
   try {
     need(b && text.length > 0 && text.length <= 128, 'link target pin refused');
@@ -270,6 +284,7 @@ function commit() {
   // A one-shot name re-open detects observable substitution before the only write.
   const recheck = inside(previewFd, stageName, directoryOpen);
   need(same(stage, inspect(recheck, 0x41c0)), 'staged entry changed');
+  trace('rename');
   need($.renameatx_np(previewFd, stageName, previewFd, finalName, 4) === 0,
        'atomic no-replace commit refused');
   const committed = inside(previewFd, finalName, directoryOpen);

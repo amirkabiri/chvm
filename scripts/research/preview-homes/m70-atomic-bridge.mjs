@@ -64,13 +64,19 @@ function run() {
   phase = 'script-digest';
   const input = readFileSync(new URL('./m70-atomic-transaction.js', import.meta.url));
   assert.equal(createHash('sha256').update(input).digest('hex'),
-    'c117b1dc87e0402d95c196e7ed0e01120955e7915967ca335e4268652f1dd4dd');
+    '62931dfdb93b4652912f3fb38116ccd5173b7bde1003d4c4c89e7cddcbe817ce');
   phase = 'interpreter-spawn';
   const r = spawnSync(interpreter, ['-l', 'JavaScript', '-'], {
-    ...options, input, stdio: ['pipe', 'pipe', 'pipe', ...fds],
+    ...options, input, stdio: ['pipe', 'pipe', 'pipe', ...fds, 'pipe'],
   });
   if (r.error) return r.error.code === 'ETIMEDOUT' ? 'timeout' : 'spawn-error';
-  if (r.signal) return 'interpreter-signal';
+  if (r.signal) {
+    const phases = ["loaded","fdopendir","errno","readdir","dirent","digest","link","rename"];
+    const last = String(r.output?.[6] ?? '').trimEnd().split('\n').at(-1);
+    const label = phases.find(value => last === 'phase:' + value) ?? 'no-phase';
+    const signal = ['SIGSEGV','SIGBUS','SIGABRT','SIGKILL'].includes(r.signal) ? r.signal.toLowerCase() : 'other';
+    return 'interpreter-' + signal + '-' + label;
+  }
   phase = jxaReason(r.stderr) ?? 'interpreter-result';
   if (operation === 'commit') {
     assert.equal(r.status, 0, r.stderr.trim());
