@@ -1,3 +1,31 @@
+## [1.21.0](https://github.com/amirkabiri/chvm/compare/v1.20.5...v1.21.0) (2026-12-15)
+
+### ✨ Features
+
+* **linux:** add an opt-in Chromium 93 preview on Ubuntu ([#541](https://github.com/amirkabiri/chvm/issues/541)) ([f7f424a](https://github.com/amirkabiri/chvm/commit/f7f424a81008ebcdf99cd00e2169e783901e011f))
+
+### 📚 Documentation
+
+* define the Firefox cleanup release gate ([#522](https://github.com/amirkabiri/chvm/issues/522)) ([7b487fa](https://github.com/amirkabiri/chvm/commit/7b487fae9a93d13306ef4e208f20061ed8039b8e))
+* define the unresolved Firefox launch guard ([#527](https://github.com/amirkabiri/chvm/issues/527)) ([2bdbb2c](https://github.com/amirkabiri/chvm/commit/2bdbb2ce74701a2883e73fbe2f7be2d1e02f1daf))
+* lead the desktop quickstart with Chromium 70 ([#519](https://github.com/amirkabiri/chvm/issues/519)) ([e86d4dd](https://github.com/amirkabiri/chvm/commit/e86d4dd9a002a5666e54f7ec30fafa492fc1b779))
+* make the 15-second README demo click-to-play ([#513](https://github.com/amirkabiri/chvm/issues/513)) ([4432d61](https://github.com/amirkabiri/chvm/commit/4432d615b8341f86ff4f272aa0f041ac492e15cf))
+* record Chromium 70 evidence on Apple Silicon ([#526](https://github.com/amirkabiri/chvm/issues/526)) ([9330d6a](https://github.com/amirkabiri/chvm/commit/9330d6a0039889147bdd669a1832622b86dbebba))
+* record the exact Linux Firefox uninstall inventory ([#508](https://github.com/amirkabiri/chvm/issues/508)) ([33c5234](https://github.com/amirkabiri/chvm/commit/33c5234e77292e085f8ed4fb12589596b7b4839b)), references [#484](https://github.com/amirkabiri/chvm/issues/484)
+* show exact Chromium launches with a 15-second demo ([#510](https://github.com/amirkabiri/chvm/issues/510)) ([7fa2b48](https://github.com/amirkabiri/chvm/commit/7fa2b48c12e5f0a92443ac3e13fc76abdd4eb353))
+
+### ✅ Tests
+
+* bind staged Firefox receipts to the reviewed inventory ([#517](https://github.com/amirkabiri/chvm/issues/517)) ([e8bbfdd](https://github.com/amirkabiri/chvm/commit/e8bbfddcd125257908b557252945c33933b0240b)), references [#484](https://github.com/amirkabiri/chvm/issues/484)
+* qualify the exact installed Linux Firefox tree ([#520](https://github.com/amirkabiri/chvm/issues/520)) ([788197d](https://github.com/amirkabiri/chvm/commit/788197ded70a49a38da06d0d60ce2b0745b6d547)), references [#484](https://github.com/amirkabiri/chvm/issues/484)
+* verify one exact staged Firefox removal boundary ([#518](https://github.com/amirkabiri/chvm/issues/518)) ([fc5d69d](https://github.com/amirkabiri/chvm/commit/fc5d69d767336175a0638a5126742b8c8ed70ddb)), references [#484](https://github.com/amirkabiri/chvm/issues/484)
+* verify staged Firefox inventory under the provider lock ([#515](https://github.com/amirkabiri/chvm/issues/515)) ([5fd4519](https://github.com/amirkabiri/chvm/commit/5fd45196528a955695452038d1694d5f2b3755ac)), references [#484](https://github.com/amirkabiri/chvm/issues/484)
+
+### 👷 CI/CD
+
+* run full macOS CLI and sealed package checks on one runner ([8a6a4f2](https://github.com/amirkabiri/chvm/commit/8a6a4f2203a3be063094064241d912e039663e5d))
+* use stock macOS 15 ARM for the sealed package check ([#547](https://github.com/amirkabiri/chvm/issues/547)) ([ed05f5b](https://github.com/amirkabiri/chvm/commit/ed05f5b9fb79da05b4960a648bdb887b01ce9c43))
+
 ## [1.20.5](https://github.com/amirkabiri/chvm/compare/v1.20.4...v1.20.5) (2026-12-14)
 
 ### 🐛 Bug Fixes
