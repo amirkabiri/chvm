@@ -42,7 +42,8 @@ function bytesMatch(ptr, count, expected) {
 // Compare only fixed, SDK-measured buffer sizes; no Objective-C numeric conversion.
 const expectedMode = 'wEE=';
 const absentACL = 'AAAAAA==';
-const presentACL = 'AQAAAA==';
+// Darwin libc may return the FILESEC_ACL presence bit (32), not a normalized 1.
+const presentACL = ['AQAAAA==', 'IAAAAA=='];
 const statBuf = $.calloc(1, 144);
 const modeBuf = $.calloc(1, 2);
 const aclFlag = $.calloc(1, 4);
@@ -65,7 +66,7 @@ function inspect(fd, label) {
     // A successful native query must explicitly write zero to the checked out-parameter.
     $.memset(aclFlag, 255, 4);
     const resultAcl = $.filesec_query_property(fileSec, 5, aclFlag);
-    if (resultAcl === 0 && bytesMatch(aclFlag, 4, presentACL)) {
+    if (resultAcl === 0 && presentACL.some(flag => bytesMatch(aclFlag, 4, flag))) {
       throw Error(label + ' extended ACL refused');
     }
     need(resultAcl === 0 && bytesMatch(aclFlag, 4, absentACL),
