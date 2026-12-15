@@ -29,6 +29,7 @@ body:
       label: Browser provider
       options:
         - Chromium snapshot
+        - Linux Chromium 93 preview (chromium-linux-preview)
         - Chrome for Testing
         - Firefox Mozilla
         - System Edge or Safari (detection only)
@@ -38,9 +39,9 @@ body:
   - type: input
     id: requested-pin
     attributes:
-      label: Requested version or Chromium revision
-      description: Enter only the exact value you requested, or N/A for system-browser detection.
-      placeholder: "1048383"
+      label: Requested version or revision
+      description: Enter exactly what you passed to chvm, such as a major version, full version, or revision. Use N/A for system-browser detection.
+      placeholder: "93"
     validations:
       required: true
   - type: input
@@ -53,7 +54,7 @@ body:
     id: host
     attributes:
       label: Host OS version and architecture
-      description: Indicate native or emulated if known. No machine name or local path.
+      description: Indicate native or emulated if known. For Linux GUI launches, include the display session (such as X11 or Wayland) if known. No machine name or local path.
       placeholder: "Windows 11 x64, native"
     validations:
       required: true
