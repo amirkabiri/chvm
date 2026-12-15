@@ -26,7 +26,7 @@ function inspect(target, requirement, onDisk = false) {
   });
   assert.ifError(r.error);
   assert.equal(r.signal, null);
-  assert.ok(r.status === 0 || r.status === 1, 'unrecognized signature verifier exit status');
+  assert.ok(r.status === 0 || r.status === 3, 'unrecognized signature verifier exit status');
   return r;
 }
 assert.equal(inspect(codesign, 'anchor apple', true).status, 0);
@@ -57,7 +57,7 @@ async function trial(command, args, requirement, admitted) {
     assert.equal(child.exitCode, null);
     assert.equal(child.signalCode, null);
     assert.equal(output[0].length, 0);
-    assert.equal(check.status, admitted ? 0 : 1, check.stderr.trim());
+    assert.equal(check.status, admitted ? 0 : 3, check.stderr.trim());
     if (admitted) child.stdin.end(payload);
     else {
       assert.match(check.stderr, /requirement/i);
