@@ -122,9 +122,9 @@ async function findStagedApp(extractPath: string): Promise<string> {
 
 export async function installChromium(
   version: string,
-  options: InstallCommandOptions
+  options: InstallCommandOptions,
+  chvmHome: string
 ): Promise<InstalledBrowser> {
-  const chvmHome = getChvmHome();
   await fs.mkdir(chvmHome, { recursive: true });
 
   return withLock(
@@ -309,7 +309,7 @@ export async function installCommand(
     if (provider !== snapshotProvider) {
       throw new Error('Unsupported provider. Use chromium-snapshot, chrome-for-testing, firefox-mozilla, or chromium-linux-preview.');
     }
-    await installChromium(version, options);
+    await installChromium(version, options, getChvmHome());
   } catch (error) {
     console.error(chalk.red(`Error: ${(error as Error).message}`));
     const report = reportCliError(error, 'install');
