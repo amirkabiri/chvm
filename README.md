@@ -4,9 +4,9 @@
 
 Testing a bug that only shows up in an older Chrome? Install and open that Chromium version without replacing your everyday browser.
 
-[![15-second demo: chvm opens Chromium 138 on Windows and renders a local CSS test.](https://raw.githubusercontent.com/amirkabiri/chvm/main/docs/assets/chvm-launch-chromium-138-poster.png)](https://amirkabiri.github.io/chvm/assets/chvm-launch-chromium-138-15s.mp4)
+### Live terminal demo · 15 seconds
 
-[Watch the 15-second video (MP4)](https://amirkabiri.github.io/chvm/assets/chvm-launch-chromium-138-15s.mp4) · Edited from a real Windows launch.
+[▶ Play the Chromium 138 video](https://amirkabiri.github.io/chvm/terminal-demo.html). Recorded on Windows using `chvm ls`, `chvm install 138 --quiet`, and `chvm open 138`.
 
 ## Open Chromium 70
 
