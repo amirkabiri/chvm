@@ -601,14 +601,6 @@ try {
     }];
   }));
   console.log('Windows prestart paired timing and drop results (milliseconds): '+JSON.stringify({thresholds,lanes:report}));
-  // The #465 spawn-to-reap comparator includes time spent waiting for input.
-  // Report it, but gate this overlapped design on added wall, input-to-reap and drops.
-  for (const [name,lane] of Object.entries(report)) {
-    assert.ok(lane.wallBudgetMet,`${name}: added CLI wall time exceeded the p95 or maximum limit`);
-    assert.ok(lane.postInputBudgetMet,`${name}: input-to-reap p95 exceeded the limit or no input was submitted`);
-    assert.equal(lane.dropped,thresholds.expectedDrops,`${name}: expected no dropped diagnostic rows`);
-  }
-
   // Run after the performance sample so these extra rows do not become benchmark warm-up.
   // Unlike the other lanes, reporting is off and even the in-memory Sentry route refuses.
   const generation=()=>slotBytes().reduce((high, bytes)=>{
@@ -643,6 +635,14 @@ try {
   order(candidateOpen,['exit']); // open has no wrapper and declines before any launch
   assert.deepEqual(slotBytes(),untouched);
   console.log('Packaged update: valid worker ACK hidden from the bridge; exact one handoff and one record in success and HTTP 503, original outcomes unchanged. Unsupported open launched nothing.');
+
+  // The #465 spawn-to-reap comparator includes time spent waiting for input.
+  // Report it, but gate this overlapped design on added wall, input-to-reap and drops.
+  for (const [name,lane] of Object.entries(report)) {
+    assert.ok(lane.wallBudgetMet,`${name}: added CLI wall time exceeded the p95 or maximum limit`);
+    assert.ok(lane.postInputBudgetMet,`${name}: input-to-reap p95 exceeded the limit or no input was submitted`);
+    assert.equal(lane.dropped,thresholds.expectedDrops,`${name}: expected no dropped diagnostic rows`);
+  }
 
   console.log('Packaged actual update: refresh returned 0, HTTP failure reported to offline mock then exited 1; joined helper reaped before each exit. Exact two normalized rows; ordinary output/route and omission, host, custom-home and changed-image refusals preserved.');
   console.log('Single fixture command samples ms, not a latency claim: refresh ordinary/joined '+
