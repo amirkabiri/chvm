@@ -2,7 +2,7 @@ name: Paired stock Noble Chromium renderer proof
 
 on:
   pull_request:
-    types: [opened]
+    types: [opened, synchronize]
     paths:
       - '.github/workflows/linux-m93-noble-paired-render.yml'
       - 'scripts/research/linux-render-readiness/m93-noble-pair.mjs'
@@ -88,7 +88,7 @@ jobs:
           node_bin="$(readlink -f "$(command -v node)")"
           sudo --non-interactive unshare --net -- /bin/bash -ceu '
             /usr/sbin/ip link set lo up
-            exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$2" \
+            exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$2" TMPDIR="$2/control" \
               /usr/bin/xvfb-run -a --server-args="-screen 0 1024x768x24 -nolisten tcp" \
               /bin/bash -ceu '"'"'
                 "$1" "$2" "$3/control" "$4" "$5" "$6" gui
