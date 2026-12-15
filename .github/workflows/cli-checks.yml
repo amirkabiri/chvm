@@ -3,6 +3,11 @@ name: CLI checks
 on:
   pull_request:
   workflow_call:
+    inputs:
+      run_macos:
+        description: Run the standalone full macOS lane
+        type: boolean
+        default: true
   workflow_dispatch:
 
 permissions:
@@ -14,15 +19,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
+        os: ${{ (github.event_name == 'push' && !inputs.run_macos) && fromJSON('["ubuntu-latest","windows-latest"]') || fromJSON('["ubuntu-latest","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Verify the macOS CLI runner
-        if: matrix.os == 'macos-15'
-        shell: bash
-        run: |
-          test "$(uname -m)" = arm64
-          [[ "$(sw_vers -productVersion)" == 15.* ]]
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -33,26 +32,41 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
+      - name: Run the full offline CLI suite on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash scripts/run-offline-cli-macos.sh
       - run: pnpm install --frozen-lockfile
+        if: runner.os != 'macOS'
       - name: Check release classification without writes
+        if: runner.os != 'macOS'
         run: node --test scripts/release/release-classification.test.mjs
       - name: Check read-only beta source evidence
+        if: runner.os != 'macOS'
         run: node --test scripts/npm-preview/beta-source-evidence.test.mjs
       - name: Check read-only preview home sibling evidence
+        if: runner.os != 'macOS'
         run: node --test scripts/research/preview-homes/preview-home-siblings.test.mjs
       - name: Check native helper handoff fixtures
+        if: runner.os != 'macOS'
         run: node --test scripts/release/mac-diagnostics-artifact.test.mjs
       - name: Type-check production code
+        if: runner.os != 'macOS'
         run: pnpm exec tsc --noEmit --noUnusedLocals --noUnusedParameters
       - name: Type-check storage, download, and archive boundaries
+        if: runner.os != 'macOS'
         run: pnpm exec tsc -p tsconfig.boundaries.json
       - name: Type-check tests
+        if: runner.os != 'macOS'
         run: pnpm exec tsc -p tsconfig.test.json --noEmit
       - run: pnpm build
+        if: runner.os != 'macOS'
       - run: npm run test:pack
+        if: runner.os != 'macOS'
         env:
           CHVM_CHECK_PACKED_UPDATE_CONTRACT: '1'
       - name: Check Apple Silicon offline trial catalog and dispatch without browser execution
+        if: runner.os != 'macOS'
         run: node --import tsx --test tests/eap-menu.test.mts tests/apple-silicon-trial-pin.test.mts tests/apple-silicon-host-catalog.test.mts tests/experimental-mac-fetch.test.mts tests/experimental-mac-launch.test.mts tests/experimental-mac-stage-path.test.mts tests/experimental-mac-packaged-cli.test.mjs
       # The configured Jest discovery covers the offline suite, not browser runtime.
       - name: Run offline Jest suites on Linux with loopback only
@@ -60,11 +74,11 @@ jobs:
         run: bash scripts/run-jest-isolated-linux.sh
         env:
           CHVM_INSTALL_EXPECT_HOST: linux/x64
-      - name: Run offline Jest suites
-        if: runner.os != 'Linux'
+      - name: Run offline Jest suites on Windows
+        if: runner.os == 'Windows'
         run: pnpm test --runInBand
         env:
-          CHVM_INSTALL_EXPECT_HOST: ${{ matrix.os == 'macos-15' && 'darwin/arm64' || matrix.os == 'windows-latest' && 'win32/x64' || 'linux/x64' }}
+          CHVM_INSTALL_EXPECT_HOST: win32/x64
       - uses: actions/setup-node@v4
         if: runner.os == 'Linux'
         with:

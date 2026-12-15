@@ -109,12 +109,12 @@ jobs:
 
   smoke:
     needs: plan
-    if: needs.plan.outputs.outcome == 'candidate'
+    if: needs.plan.outputs.outcome == 'candidate' || (github.event_name == 'push' && needs.plan.outputs.outcome == 'none')
     strategy:
       fail-fast: false
       matrix:
-        # Keep latest-macOS runtime coverage in cli-checks; use a distinct stock ARM image for this sealed-package test.
-        os: [ubuntu-latest, macos-15, windows-2025]
+        # Combine the macOS full CLI and sealed-package gates on one stock ARM runner.
+        os: ${{ needs.plan.outputs.outcome == 'candidate' && fromJSON('["ubuntu-latest","macos-15","windows-2025"]') || fromJSON('["macos-15"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
@@ -130,18 +130,39 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           [[ "$(sw_vers -productVersion)" == 15.* ]]
+      - uses: pnpm/action-setup@v3
+        if: matrix.os == 'macos-15'
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        if: matrix.os == 'macos-15'
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Run the full offline macOS CLI suite before package acceptance
+        if: matrix.os == 'macos-15'
+        shell: bash
+        run: bash scripts/run-offline-cli-macos.sh
+      - uses: actions/setup-node@v4
+        if: matrix.os == 'macos-15'
+        with:
+          node-version: '22.24.0'
       - run: npm install --global npm@11.6.2
+        if: needs.plan.outputs.outcome == 'candidate'
       - name: Require one immutable artifact ID
+        if: needs.plan.outputs.outcome == 'candidate'
         shell: bash
         env:
           ARTIFACT_ID: ${{ needs.plan.outputs.artifact_id }}
         run: '[[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
       - uses: actions/download-artifact@v4
+        if: needs.plan.outputs.outcome == 'candidate'
         with:
           artifact-ids: ${{ needs.plan.outputs.artifact_id }}
           merge-multiple: true
           path: ${{ runner.temp }}/release-shadow
       - name: Smoke-test the exact real-history candidate offline
+        if: needs.plan.outputs.outcome == 'candidate'
         shell: pwsh
         env:
           VERSION: ${{ needs.plan.outputs.version }}
@@ -188,11 +209,13 @@ jobs:
           PLAN_RESULT: ${{ needs.plan.result }}
           OUTCOME: ${{ needs.plan.outputs.outcome }}
           SMOKE_RESULT: ${{ needs.smoke.result }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           test "$PLAN_RESULT" = success
           case "$OUTCOME:$SMOKE_RESULT" in
-            candidate:success) echo 'The staged archive passed all three installer checks and the Windows x64 install-only historical pilot.' ;;
-            none:skipped) echo 'Staging found no candidate and produced no archive. This workflow cannot publish.' ;;
+            candidate:success) echo 'The staged archive passed all three installer checks, the macOS full CLI suite, and the Windows x64 install-only historical pilot.' ;;
+            none:success) test "$EVENT_NAME" = push; echo 'No candidate. Full macOS CLI checks passed; nothing to publish.' ;;
+            none:skipped) test "$EVENT_NAME" != push; echo 'Staging found no candidate and produced no archive. This workflow cannot publish.' ;;
             *) printf 'Unexpected staging status: %s:%s\n' "$OUTCOME" "$SMOKE_RESULT" >&2; exit 1 ;;
           esac
