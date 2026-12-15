@@ -127,8 +127,10 @@ function atstat(parent, name, fd, row, device) {
     const mode = (b[4] | (b[5] << 8));
     const want = row[0] === 'file' ? 0x8000 | row[1] : row[0] === 'directory' ? 0x41c0 : 0xa1ff;
     const owner = (b[16] | (b[17] << 8) | (b[18] << 16) | (b[19] << 24)) >>> 0;
-    need(owner === uid && (mode === want) && b.slice(0, 4).join(',') === device &&
-         b.slice(8, 16).some(x => x !== 0), 'member owner/mode/device refused');
+    need(owner === uid, 'member owner refused');
+    need(mode === want, 'member mode refused');
+    need(b.slice(0, 4).join(',') === device, 'member device refused');
+    need(b.slice(8, 16).some(x => x !== 0), 'member inode refused');
     if (row[0] !== 'directory') need(b[6] === 1 && b[7] === 0, 'hardlink refused');
     if (row[0] === 'file') {
       const size = (b[96] | (b[97] << 8) | (b[98] << 16) | (b[99] << 24)) >>> 0;
