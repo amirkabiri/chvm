@@ -1,4 +1,4 @@
-name: Apple Silicon exact M70 scratch commit
+name: Verify full M70 inventory in the signed Apple interpreter
 on:
   pull_request:
     types: [opened, synchronize]
@@ -10,9 +10,9 @@ permissions:
   contents: read
 jobs:
   held-tree:
-    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/darwin-m70-full-tree-commit' && github.run_attempt == '1'
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/darwin-m70-native-inventory' && github.run_attempt == '1'
     runs-on: macos-15
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
         with:

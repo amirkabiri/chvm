@@ -21,13 +21,13 @@ for (const fd of fds) {
   assert.ok(st.isDirectory() && st.uid === BigInt(uid) && (st.mode & 0o7777n) === 0o700n);
 }
 const env = { HOME: scratch, PATH: '/usr/bin:/bin', LC_ALL: 'C' };
-const options = { encoding: 'utf8', env, timeout: 8_000, maxBuffer: 8192 };
+const options = { encoding: 'utf8', env, timeout: 90_000, maxBuffer: 8192 };
 const interpreter = '/usr/bin/osascript';
 assert.equal(realpathSync(interpreter), interpreter);
 execFileSync('/usr/bin/codesign', ['--verify', '--strict', '--all-architectures', '-R=anchor apple', interpreter], options);
 const input = readFileSync(new URL('./m70-atomic-transaction.js', import.meta.url));
 assert.equal(createHash('sha256').update(input).digest('hex'),
-  '091437d839b0adcafdb23193fe37980a08a760c5a34aea041576745ac1cd9158');
+  'c117b1dc87e0402d95c196e7ed0e01120955e7915967ca335e4268652f1dd4dd');
 const r = spawnSync(interpreter, ['-l', 'JavaScript', '-'], {
   ...options, input, stdio: ['pipe', 'pipe', 'pipe', ...fds],
 });
@@ -35,7 +35,7 @@ assert.ifError(r.error);
 assert.equal(r.signal, null);
 if (operation === 'commit') {
   assert.equal(r.status, 0, r.stderr.trim());
-  assert.equal(r.stdout.trim(), 'inert M70 pair committed');
+  assert.equal(r.stdout.trim(), 'inert M70 full tree committed');
   assert.equal(r.stderr, '');
 } else {
   assert.equal(r.status, 1);

@@ -336,7 +336,7 @@ def exercise_transaction(anchor, generated, expected, acl, repo, node, scratch):
             def call(operation):
                 fds = (anchor, preview, staged)
                 run = subprocess.run([str(node), str(bridge), operation, *(str(fd) for fd in fds)],
-                                     pass_fds=fds, cwd=scratch, timeout=30, text=True, capture_output=True,
+                                     pass_fds=fds, cwd=scratch, timeout=120, text=True, capture_output=True,
                                      check=True, env={"HOME": str(scratch), "PATH": "/usr/bin:/bin", "LC_ALL": "C"})
                 check(run.stderr == "" and run.stdout == operation + "\n", "unexpected bridge response")
 
