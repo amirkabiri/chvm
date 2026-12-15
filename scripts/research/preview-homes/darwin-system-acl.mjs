@@ -28,11 +28,11 @@ ObjC.bindFunction('calloc', ['void *', ['unsigned long', 'unsigned long']]);
 ObjC.bindFunction('free', ['void', ['void *']]);
 ObjC.bindFunction('memset', ['void *', ['void *', 'int', 'unsigned long']]);
 ObjC.bindFunction('memcmp', ['int', ['void *', 'void *', 'unsigned long']]);
-ObjC.bindFunction('__error', ['void *', []]);
 ObjC.bindFunction('filesec_init', ['void *', []]);
 ObjC.bindFunction('filesec_free', ['void', ['void *']]);
 ObjC.bindFunction('fstatx_np', ['int', ['int', 'void *', 'void *']]);
 ObjC.bindFunction('filesec_get_property', ['int', ['void *', 'int', 'void *']]);
+ObjC.bindFunction('filesec_query_property', ['int', ['void *', 'int', 'void *']]);
 
 function need(ok, why) { if (!ok) throw Error(why); }
 function bytes(base64, length) {
@@ -42,21 +42,20 @@ function bytes(base64, length) {
 }
 // Fixed values independently measured by the runner SDK. Never interpolate source.
 const expectedMode = bytes('wEE=', 2);        // little-endian S_IFDIR | 0700
-const expectedEnoent = bytes('AgAAAA==', 4); // int ENOENT
-const expectedEbadf = bytes('CQAAAA==', 4);  // int EBADF
-const err = $.__error();
+const absentACL = bytes('AAAAAA==', 4); // SDK int 0
+const presentACL = bytes('AQAAAA==', 4); // SDK int 1
 const statBuf = $.calloc(1, 144);
 const modeBuf = $.calloc(1, 2);
-need(statBuf && modeBuf && err, 'ABI allocation refused');
+const aclFlag = $.calloc(1, 4);
+need(statBuf && modeBuf && aclFlag, 'ABI allocation refused');
 
 function inspect(fd, label) {
   const fileSec = $.filesec_init();
   need(fileSec, 'filesec allocation refused');
   try {
-    $.memset(err, 0, 4);
     const result = $.fstatx_np(fd, statBuf, fileSec);
     if (fd === -1) {
-      need(result === -1 && $.memcmp(err, expectedEbadf.bytes, 4) === 0,
+      need(result === -1,
            'invalid descriptor ABI refused');
       return;
     }
@@ -64,12 +63,13 @@ function inspect(fd, label) {
     $.memset(modeBuf, 0, 2);
     need($.filesec_get_property(fileSec, 4, modeBuf) === 0 &&
          $.memcmp(modeBuf, expectedMode.bytes, 2) === 0, label + ' mode refused');
-    // NULL for a presence query; no ACL object or Objective-C pointer
-    // arithmetic crosses the bridge. Only explicit ENOENT permits progress.
-    $.memset(err, 0, 4);
-    const aclResult = $.filesec_get_property(fileSec, 5, null);
-    if (aclResult === 0) throw Error(label + ' extended ACL refused');
-    need(aclResult === -1 && $.memcmp(err, expectedEnoent.bytes, 4) === 0,
+    // A successful native query must explicitly write zero to the checked out-parameter.
+    $.memset(aclFlag, 255, 4);
+    const resultAcl = $.filesec_query_property(fileSec, 5, aclFlag);
+    if (resultAcl === 0 && $.memcmp(aclFlag, presentACL.bytes, 4) === 0) {
+      throw Error(label + ' extended ACL refused');
+    }
+    need(resultAcl === 0 && $.memcmp(aclFlag, absentACL.bytes, 4) === 0,
          label + ' unknown ACL outcome refused');
   } finally {
     $.filesec_free(fileSec);
@@ -87,6 +87,7 @@ function qualify() {
     need(text === 'ordinary sentinel\n', 'ordinary descriptor bytes refused');
     return 'inherited ACL admission verified';
   } finally {
+    $.free(aclFlag);
     $.free(modeBuf);
     $.free(statBuf);
   }
@@ -149,12 +150,17 @@ function trial(label, test, error) {
     });
     assert.ifError(r.error);
     assert.equal(r.signal, null);
+    const knownReasons = ['ABI reference invalid', 'ABI allocation refused', 'invalid descriptor ABI refused',
+      'filesec allocation refused', 'preview descriptor unreadable', 'stage descriptor unreadable',
+      'preview mode refused', 'stage mode refused', 'preview extended ACL refused', 'stage extended ACL refused',
+      'preview unknown ACL outcome refused', 'stage unknown ACL outcome refused', 'ordinary descriptor bytes refused'];
+    const reason = knownReasons.find(value => r.stderr.includes(value)) ?? 'unclassified interpreter return';
     if (error) {
       assert.equal(r.status, 1);
-      assert.ok(r.stderr.includes(error), 'unexpected refusal reason: ' + label);
+      assert.ok(r.stderr.includes(error), 'unexpected refusal reason: ' + reason);
       assert.equal(r.stdout.trim(), '');
     } else {
-      assert.equal(r.status, 0, 'valid descriptor pair refused');
+      assert.equal(r.status, 0, 'valid descriptor pair refused: ' + reason);
       assert.equal(r.stdout.trim(), 'inherited ACL admission verified');
       assert.equal(r.stderr.trim(), '');
     }

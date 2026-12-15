@@ -1,7 +1,7 @@
 name: Inert Apple Silicon in-interpreter ACL admission
 on:
   pull_request:
-    types: [opened]
+    types: [opened, synchronize]
     paths:
       - '.github/workflows/apple-silicon-system-acl-fixture.yml'
       - 'scripts/research/preview-homes/darwin-system-acl.mjs'
