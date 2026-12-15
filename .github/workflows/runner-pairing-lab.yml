@@ -1,0 +1,62 @@
+name: Runner pairing lab
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/runner-pairing-lab.yml'
+      - 'scripts/runner-lab/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runner-pairing-lab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pairing:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    name: Ubuntu x64 / ${{ matrix.tool }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [playwright, cypress]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.0'
+      - name: Run against pinned Chrome for Testing and a local fixture
+        shell: bash
+        env:
+          LAB_TOOL: ${{ matrix.tool }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" -ne 0
+          lab="$(mktemp -d "${RUNNER_TEMP}/chvm-runner-lab.XXXXXXXX")"
+          trap 'rm -rf -- "$lab"' EXIT
+          cp scripts/runner-lab/* "$lab/"
+          cd "$lab"
+          printf '{"private":true}\n' > package.json
+          curl --proto '=https' --tlsv1.2 -fsS --retry 3 --connect-timeout 15 \
+            https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/linux64/chrome-linux64.zip \
+            -o chrome.zip
+          printf '%s  chrome.zip\n' '6cd5523dce2a8fe69e1578f36602afcee2ddda3d89ca8030abe25d60929353f7' | sha256sum -c -
+          unzip -q chrome.zip
+          export LAB_CHROME="$lab/chrome-linux64/chrome"
+          export XDG_CONFIG_HOME="$lab/xdg-config" XDG_CACHE_HOME="$lab/xdg-cache"
+          mkdir "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+          if [[ "$LAB_TOOL" == playwright ]]; then
+            npm install --ignore-scripts --no-save --no-package-lock --no-audit --no-fund playwright@1.65.0
+          else
+            export CYPRESS_CACHE_FOLDER="$lab/cypress-cache"
+            npm install --ignore-scripts --no-save --no-package-lock --no-audit --no-fund cypress@16.5.0
+            node node_modules/cypress/bin/cypress install
+          fi
+          node run.mjs "$LAB_TOOL"
