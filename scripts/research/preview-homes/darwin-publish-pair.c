@@ -26,11 +26,19 @@ static void need(bool ok, const char *why) {
 }
 
 static bool no_acl(int fd) {
-  acl_t acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED);
-  if (acl == NULL) return false;
-  int trivial = 0;
-  bool ok = acl_is_trivial_np(acl, &trivial) == 0 && trivial != 0;
-  acl_free(acl);
+  filesec_t sec = filesec_init();
+  if (sec == NULL) return false;
+  struct stat attributes;
+  acl_t acl = NULL;
+  bool ok = false;
+  if (fstatx_np(fd, &attributes, sec) == 0) {
+    errno = 0;
+    int rc = filesec_get_property(sec, FILESEC_ACL, &acl);
+    /* A successful descriptor read must report that the ACL property is absent. */
+    ok = rc == -1 && errno == ENOENT;
+  }
+  if (acl != NULL) acl_free(acl);
+  filesec_free(sec);
   return ok;
 }
 

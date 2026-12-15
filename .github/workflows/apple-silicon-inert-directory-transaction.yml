@@ -1,7 +1,7 @@
 name: Inert Apple Silicon preview directory transaction
 on:
   pull_request:
-    types: [opened]
+    types: [opened, synchronize]
     paths:
       - '.github/workflows/apple-silicon-inert-directory-transaction.yml'
       - 'scripts/research/preview-homes/darwin-publish-pair.c'
