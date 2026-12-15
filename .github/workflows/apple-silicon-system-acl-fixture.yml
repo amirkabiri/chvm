@@ -36,7 +36,7 @@ jobs:
           cd -- "$scratch"
           /usr/bin/env -i HOME="$scratch" PATH=/usr/bin:/bin LC_ALL=C "$runner_node" \
             "$GITHUB_WORKSPACE/scripts/research/preview-homes/darwin-system-acl.mjs"
-          /usr/bin/clang -std=c17 -Wall -Wextra -Wpedantic -Werror \
+          /usr/bin/clang -std=c17 -D_DARWIN_C_SOURCE -Wall -Wextra -Wpedantic -Werror \
             "$GITHUB_WORKSPACE/scripts/research/preview-homes/held-root-walk.c" -o "$scratch/held-root-walk"
           /usr/bin/env -i HOME="$scratch" PATH=/usr/bin:/bin LC_ALL=C "$runner_node" --test \
             "$GITHUB_WORKSPACE/scripts/research/preview-homes/held-root-walk.test.mjs"
