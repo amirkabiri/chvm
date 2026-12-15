@@ -29,7 +29,8 @@ jobs:
     with:
       # Ordinary candidates run the complete Mac CLI gate in the required stage job.
       # Keep the standalone Mac gate for legacy recovery jobs that do not depend on stage.
-      run_macos: ${{ startsWith(github.event.head_commit.message, 'chore: recover sealed stable 1.16.3') || startsWith(github.event.head_commit.message, 'chore: finalize sealed stable 1.16.3') }}
+      run_macos: >-
+        ${{ startsWith(github.event.head_commit.message, 'chore: recover sealed stable 1.16.3') || startsWith(github.event.head_commit.message, 'chore: finalize sealed stable 1.16.3') }}
 
   stage:
     name: Read-only exact release staging
