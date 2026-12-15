@@ -1,0 +1,52 @@
+name: Windows diagnostics post-flush worker exit proof
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+    paths:
+      - '.github/workflows/research-windows-diagnostics-commit-ack.yml'
+      - 'scripts/research/windows-diagnostics-commit-ack/**'
+
+permissions:
+  contents: read
+
+jobs:
+  fixture:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/windows-diagnostics-post-flush-ack' && github.run_attempt == '1'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 93c7201fddafd047f8ac836b63fc824e5dc5dfb5
+          path: qualified-windows-input
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - name: Verify completed flush survived worker exit before reply
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne [System.Runtime.InteropServices.Architecture]::X64) { throw 'Windows x64 required' }
+          $env:CHVM_PROOF_KNOWN_LOCAL = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+          if (-not $env:CHVM_PROOF_KNOWN_LOCAL) { throw 'Known LocalAppData unavailable' }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $msvc = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $msvc) { throw 'MSVC missing' }
+          $env:CHVM_TEST_VCVARS = Join-Path $msvc 'VC\Auxiliary\Build\vcvars64.bat'
+          $slot = Join-Path $env:RUNNER_TEMP ('chvm post flush proof ' + [Guid]::NewGuid().ToString('N'))
+          New-Item -Path $slot -ItemType Directory | Out-Null
+          $env:CHVM_TEST_SLOT = $slot
+          try {
+            cmd.exe /d /c qualified-windows-input\scripts\research\windows-diagnostics-private-package\compile.cmd
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned fixture build failed' }
+            $proofRoot = (Resolve-Path qualified-windows-input).Path
+            node scripts/research/windows-diagnostics-commit-ack/verify.mjs $slot $proofRoot (Join-Path $slot 'history-win-x64.exe')
+            if ($LASTEXITCODE -ne 0) { throw 'Post-flush command proof failed' }
+          } finally {
+            Remove-Item -LiteralPath $slot -Recurse -Force
+          }
