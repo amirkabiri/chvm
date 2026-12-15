@@ -24,6 +24,10 @@ D = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 F = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
+PHASE = "bootstrap"
+BRIDGE_CODES = frozenset(["postcommit-uncertain","member-acl","root-acl","member-metadata","member-fstatx","member-fstatat","member-open","member-digest","member-read","digest-init","digest-update","link-target","member-identity","member-changed","fdopendir","errno-pointer","readdir","dirent-record","dirent-name","dirent-extra","dirent-missing","abi-bytes","abi-length","exclusive-rename","bridge-input","interpreter-path","interpreter-signature","script-digest","interpreter-spawn","timeout","spawn-error","interpreter-signal","interpreter-result","bridge-symbol"])
+
+
 class Refused(Exception):
     pass
 
@@ -307,6 +311,8 @@ def absent(parent, name):
 
 
 def exercise_transaction(anchor, generated, expected, acl, repo, node, scratch):
+    global PHASE
+    PHASE = "transaction-prepare"
     bridge = repo / FIXTURE / "m70-atomic-bridge.mjs"
     os.mkdir("ordinary", 0o700, dir_fd=anchor)
     os.mkdir("preview", 0o700, dir_fd=anchor)
@@ -334,25 +340,36 @@ def exercise_transaction(anchor, generated, expected, acl, repo, node, scratch):
                 full[name] = Entry("file", 0o600, len(content), hashlib.sha256(content).hexdigest())
 
             def call(operation):
+                global PHASE
+                PHASE = "bridge-" + operation
                 fds = (anchor, preview, staged)
                 run = subprocess.run([str(node), str(bridge), operation, *(str(fd) for fd in fds)],
                                      pass_fds=fds, cwd=scratch, timeout=120, text=True, capture_output=True,
-                                     check=True, env={"HOME": str(scratch), "PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+                                     check=False, env={"HOME": str(scratch), "PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+                if run.returncode != 0:
+                    code = run.stderr.removeprefix("bridge:").removesuffix("\n")
+                    if code not in BRIDGE_CODES or run.stderr != "bridge:" + code + "\n":
+                        code = "unclassified-child"
+                    raise Refused(PHASE + ":" + code)
                 check(run.stderr == "" and run.stdout == operation + "\n", "unexpected bridge response")
 
             os.mkdir(DEST, 0o700, dir_fd=preview)
             with opened(DEST, D, preview) as occupied:
                 occ = os.fstat(occupied)
+                PHASE = "occupied-before"
                 pre = verify(preview, STAGE, full, acl, stage_fd=staged)
                 call("occupied")
+                PHASE = "occupied-after"
                 same(preview, DEST, occ)
                 check(not os.listdir(occupied), "occupied target changed")
                 check(verify(preview, STAGE, full, acl, stage_fd=staged) == pre, "refusal changed stage")
             same(preview, DEST, occ)
             os.rmdir(DEST, dir_fd=preview)  # only the synthetic control the fixture created
             check(absent(preview, DEST), "fixed destination preflight differed")
+            PHASE = "commit-before"
             before = verify(preview, STAGE, full, acl, stage_fd=staged)
             call("commit")
+            PHASE = "commit-after"
             # Unknown completion is fatal, never retried or rolled forward.
             check(absent(preview, STAGE), "old staging entry remains")
             after = verify(preview, DEST, full, acl, stage_fd=staged)
@@ -366,6 +383,7 @@ def exercise_transaction(anchor, generated, expected, acl, repo, node, scratch):
 
 
 def main():
+    global PHASE
     check(sys.platform == "darwin" and platform.machine() == "arm64" and
           sys.version_info >= (3, 11) and 0 < os.getuid() == os.geteuid(), "native non-root fixture")
     check(len(sys.argv) == 3, "expected checkout and Node paths only")
@@ -385,13 +403,16 @@ def main():
         top = os.fstat(root)
         check(stat.S_IMODE(top.st_mode) == 0o700 and top.st_uid == os.getuid() and
               acl.trivial(root), "scratch mode/owner/ACL")
+        PHASE = "inert-controls"
         inert_controls(root, acl)
+        PHASE = "archive-observer"
         with opened("browser.zip", F, root) as source:
             src = os.fstat(source)
             check(stat.S_ISREG(src.st_mode) and src.st_uid == os.getuid() and src.st_nlink == 1 and
                   src.st_dev == top.st_dev and acl.trivial(source), "source descriptor metadata")
             expected = expected_zip(source, pin["inventory"]["links"])
             same(root, "browser.zip", src)
+        PHASE = "archive-stager"
         # Use the unchanged source injected by the existing bundler and the same fixed argv.
         script = (repo / "scripts/stage-mac-arm-historical-archive.py").read_text()
         run = subprocess.run([sys.executable, "-I", "-B", "-c", script,
@@ -418,4 +439,4 @@ if __name__ == "__main__":
     except Refused as refusal:
         raise SystemExit("M70 fixture refused: " + str(refusal)) from None
     except (OSError, subprocess.SubprocessError, ValueError, KeyError):
-        raise SystemExit("M70 fixture refused: archive, staging, or descriptor failure") from None
+        raise SystemExit("M70 fixture refused at " + PHASE + ": archive, staging, or descriptor failure") from None
