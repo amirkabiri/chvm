@@ -1,0 +1,329 @@
+"""Test-only evidence: exact M70 archive versus independently opened staged tree."""
+from __future__ import annotations
+
+from collections import Counter
+from contextlib import contextmanager
+import ctypes as C
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import platform
+import re
+import stat
+import subprocess
+import sys
+import zipfile
+
+REVISION = "587811"
+SHA256 = "2878816a49e2eeaac4f9e689d05668eb51d0e5e0d1c071756d3a4dfcf35cfcd0"
+ZIP_SIZE = 86_617_705
+APP = "chrome-mac/Chromium.app"
+D = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+F = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+class Refused(Exception):
+    pass
+
+
+def check(ok, reason):
+    if not ok:
+        raise Refused(reason)
+
+
+@dataclass(frozen=True)
+class Entry:
+    kind: str
+    mode: int = 0
+    size: int = 0
+    value: str = ""
+
+
+def hash_stream(stream):
+    return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+@contextmanager
+def opened(name, flags, parent=None):
+    fd = os.open(name, flags, 0o600, dir_fd=parent)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def nofollow_stat(parent, name):
+    return os.stat(name, dir_fd=parent, follow_symlinks=False)
+
+
+def identity(st):
+    return st.st_dev, st.st_ino, stat.S_IFMT(st.st_mode)
+
+
+def same(parent, name, st):
+    check(identity(nofollow_stat(parent, name)) == identity(st), "visible name identity changed")
+
+
+class DarwinACL:
+    # Apple Libc include/sys/acl.h: EXTENDED=0x100; ALLOW=1; LIST_DIRECTORY=1<<1.
+    EXTENDED = 0x100
+
+    def __init__(self):
+        self.lib = C.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+        self.read_acl = C.CDLL(str(Path.cwd() / "acl-fixture.dylib")).chvm_fixture_no_acl
+        self.read_acl.restype = C.c_int
+        self.read_acl.argtypes = [C.c_int]
+        ptr = C.c_void_p
+        integer = C.c_int
+        ref = C.POINTER(ptr)
+        for name, result, args in (
+            ("acl_free", integer, [ptr]),
+            ("acl_init", ptr, [integer]),
+            ("acl_create_entry", integer, [ref, ref]),
+            ("acl_set_tag_type", integer, [ptr, integer]),
+            ("acl_set_qualifier", integer, [ptr, ptr]),
+            ("acl_get_permset", integer, [ptr, ref]),
+            ("acl_add_perm", integer, [ptr, integer]),
+            ("acl_set_permset", integer, [ptr, ptr]),
+            ("acl_set_fd_np", integer, [integer, ptr, integer]),
+            ("mbr_uid_to_uuid", integer, [C.c_uint32, ptr]),
+        ):
+            f = getattr(self.lib, name)
+            f.restype = result
+            f.argtypes = args
+
+    def trivial(self, fd):
+        return self.read_acl(fd) == 1
+
+    def add_owner_only_test_acl(self, fd):
+        acl = C.c_void_p(self.lib.acl_init(1))
+        entry, perms = C.c_void_p(), C.c_void_p()
+        uid = (C.c_ubyte * 16)()
+        check(acl.value, "test ACL allocation")
+        try:
+            check(self.lib.mbr_uid_to_uuid(os.getuid(), C.byref(uid)) == 0 and
+                  self.lib.acl_create_entry(C.byref(acl), C.byref(entry)) == 0 and
+                  self.lib.acl_set_tag_type(entry, 1) == 0 and
+                  self.lib.acl_set_qualifier(entry, C.byref(uid)) == 0 and
+                  self.lib.acl_get_permset(entry, C.byref(perms)) == 0 and
+                  self.lib.acl_add_perm(perms, 1 << 1) == 0 and
+                  self.lib.acl_set_permset(entry, perms) == 0 and
+                  self.lib.acl_set_fd_np(fd, acl, self.EXTENDED) == 0,
+                  "test ACL setup")
+        finally:
+            self.lib.acl_free(acl)
+
+
+def expected_zip(archive_fd, known_links):
+    check(os.fstat(archive_fd).st_size == ZIP_SIZE, 'archive size does not match exact M70')
+    with os.fdopen(os.dup(archive_fd), 'rb') as stream:
+        return expected_stream(stream, known_links)
+
+
+def expected_stream(stream, known_links):
+    check(hash_stream(stream) == SHA256, 'archive bytes do not match exact M70')
+    stream.seek(0)
+    with zipfile.ZipFile(stream) as archive:
+        members = archive.infolist()
+        check(len(members) == 293 and sum(m.file_size for m in members) == 195_470_589
+              and max(m.file_size for m in members) == 136_948_580, "archive limits")
+        table, folded = {}, set()
+        for m in members:
+            n = m.filename.removesuffix("/")
+            parts = n.split("/")
+            check(m.orig_filename == m.filename and n and "\\" not in n and
+                  all(p not in ("", ".", "..") for p in parts) and
+                  (n in ("chrome-mac", APP) or n.startswith(APP + "/")) and
+                  all(32 <= ord(ch) < 127 for ch in n) and n.casefold() not in folded,
+                  "invalid archive member name")
+            folded.add(n.casefold())
+            raw = m.external_attr >> 16
+            kind, mode = stat.S_IFMT(raw), stat.S_IMODE(raw)
+            if kind == stat.S_IFDIR:
+                check(m.is_dir() and m.file_size == 0, "invalid archived directory")
+                # The unchanged stager explicitly gives every staged directory 0700.
+                entry = Entry("directory", 0o700)
+            elif kind == stat.S_IFREG:
+                check(not m.is_dir() and mode in (0o644, 0o755), "invalid archived file mode")
+                with archive.open(m) as inner:
+                    entry = Entry("file", mode, m.file_size, hash_stream(inner))
+            elif kind == stat.S_IFLNK:
+                check(not m.is_dir() and m.file_size <= 128 and n in known_links,
+                      "unexpected archive link")
+                target = archive.read(m).decode("ascii")
+                check(target == known_links[n], "unexpected archive link target")
+                entry = Entry("link", value=target)
+            else:
+                raise Refused("unsupported archived member type")
+            table[n] = entry
+    check(Counter(e.kind for e in table.values()) ==
+          {"file": 151, "link": 7, "directory": 135}, "exact inventory counts")
+    check({n: e.value for n, e in table.items() if e.kind == "link"} == known_links,
+          "exact link set")
+    for n in table:
+        parent = str(PurePosixPath(n).parent)
+        check(parent == "." or parent in table and table[parent].kind == "directory",
+              "archive missing explicit parent")
+    return table
+
+
+def verify(root, name, expected, acl, previsit=None):
+    """Observer only: same-device identity and closed contents at observation points."""
+    tree = {}
+    for n in expected:
+        key = PurePosixPath(n)
+        tree.setdefault(str(key.parent), {})[key.name] = n
+    dev = os.fstat(root).st_dev
+
+    def safe(fd, kind, mode):
+        st = os.fstat(fd)
+        check(st.st_dev == dev and st.st_uid == os.getuid() and
+              stat.S_IMODE(st.st_mode) == mode and
+              (stat.S_ISDIR(st.st_mode) if kind == "directory" else
+               stat.S_ISREG(st.st_mode) and st.st_nlink == 1), "unsafe descriptor metadata")
+        check(acl.trivial(fd), "nontrivial descriptor ACL")
+        return st
+
+    def visit(directory, prefix):
+        wanted = tree.get(prefix, {})
+        check(set(os.listdir(directory)) == set(wanted), "missing or extra member")
+        for child, rel in sorted(wanted.items()):
+            row = expected[rel]
+            seen = nofollow_stat(directory, child)
+            check(seen.st_uid == os.getuid() and seen.st_dev == dev, "foreign member")
+            if previsit is not None:
+                previsit(directory, child, rel)
+            same(directory, child, seen)
+            if row.kind == "link":
+                check(stat.S_ISLNK(seen.st_mode) and seen.st_nlink == 1 and
+                      os.readlink(child, dir_fd=directory) == row.value, "unexpected link")
+            else:
+                with opened(child, D if row.kind == "directory" else F, directory) as fd:
+                    held = safe(fd, row.kind, row.mode)
+                    check(identity(held) == identity(seen), "held member identity changed")
+                    if row.kind == "directory":
+                        visit(fd, rel)
+                    else:
+                        check(held.st_size == row.size, "file size differs")
+                        with os.fdopen(os.dup(fd), "rb") as member:
+                            check(hash_stream(member) == row.value, "file bytes differ")
+                        after = os.fstat(fd)
+                        check((held.st_size, held.st_mtime_ns, held.st_ctime_ns) ==
+                              (after.st_size, after.st_mtime_ns, after.st_ctime_ns), "file changed while held")
+                    check(identity(safe(fd, row.kind, row.mode)) == identity(held),
+                          "checked descriptor identity changed")
+            same(directory, child, seen)
+
+    seen = nofollow_stat(root, name)
+    if previsit is not None:
+        previsit(root, name, ".")
+    with opened(name, D, root) as candidate:
+        held = safe(candidate, "directory", 0o700)
+        check(identity(held) == identity(seen), "held stage identity changed")
+        visit(candidate, ".")
+        same(root, name, held)
+
+
+def inert_controls(root, acl):
+    fixture = {
+        "data": Entry("directory", 0o700),
+        "data/file": Entry("file", 0o600, 2, hashlib.sha256(b"ok").hexdigest()),
+        "alias": Entry("link", value="data/file"),
+    }
+
+    def expect(name, reason, configure=None, previsit=None, success=False):
+        os.mkdir(name, 0o700, dir_fd=root)
+        with opened(name, D, root) as candidate:
+            os.mkdir("data", 0o700, dir_fd=candidate)
+            os.symlink("data/file", "alias", dir_fd=candidate)
+            with opened("data", D, candidate) as data:
+                with opened("file", os.O_WRONLY | os.O_EXCL | os.O_CREAT | os.O_NOFOLLOW, data) as fd:
+                    check(os.write(fd, b"ok") == 2, "create synthetic file")
+                if configure is not None:
+                    configure(candidate, data)
+        try:
+            verify(root, name, fixture, acl, previsit)
+        except Refused as ex:
+            check(not success and str(ex) == reason, "wrong synthetic refusal")
+        else:
+            check(success, "synthetic case unexpectedly accepted")
+
+    def mode(_, data):
+        os.fchmod(data, 0o750)
+
+    def content(_, data):
+        with opened("file", os.O_WRONLY | os.O_NOFOLLOW, data) as fd:
+            check(os.write(fd, b"NO") == 2, "change synthetic contents")
+
+    def substitute(parent, name, rel):
+        if rel == "data":
+            os.rename(name, "replaced-data", src_dir_fd=parent, dst_dir_fd=parent)
+            os.mkdir(name, 0o700, dir_fd=parent)
+
+    def extra(_, data):
+        with opened("extra", os.O_WRONLY | os.O_EXCL | os.O_CREAT | os.O_NOFOLLOW, data):
+            pass
+
+    expect("control-good", None, success=True)
+    expect("control-missing", "missing or extra member", lambda _, data: os.unlink("file", dir_fd=data))
+    expect("control-extra", "missing or extra member", extra)
+    expect("control-bytes", "file bytes differ", content)
+    expect("control-mode", "unsafe descriptor metadata", mode)
+    expect("control-acl", "nontrivial descriptor ACL", lambda _, data: acl.add_owner_only_test_acl(data))
+    expect("control-swap", "visible name identity changed", previsit=substitute)
+
+
+def main():
+    check(sys.platform == "darwin" and platform.machine() == "arm64" and
+          sys.version_info >= (3, 11) and 0 < os.getuid() == os.geteuid(), "native non-root fixture")
+    check(len(sys.argv) == 2, "expected checkout path only")
+    repo = Path(sys.argv[1]).resolve(strict=True)
+    scratch = Path.cwd()
+    check(re.fullmatch(r"chvm-m70-held\.[A-Za-z0-9]{8}", scratch.name), "fixed scratch only")
+    os.umask(0o077)
+    acl = DarwinACL()
+    rows = json.loads((repo / "src/lib/apple-silicon-trial-pins.json").read_text())
+    (pin,) = [r for r in rows if r["milestone"] == 70]
+    check(pin["pin"]["name"] == f"Mac/{REVISION}/chrome-mac.zip" and
+          pin["inventory"]["sha256"] == SHA256 and not pin["inventory"]["writableFiles"] and
+          not pin["inventory"]["implicitDirectories"], "M70 pin identity")
+    with opened(".", D) as root:
+        top = os.fstat(root)
+        check(stat.S_IMODE(top.st_mode) == 0o700 and top.st_uid == os.getuid() and
+              acl.trivial(root), "scratch mode/owner/ACL")
+        inert_controls(root, acl)
+        with opened("browser.zip", F, root) as source:
+            src = os.fstat(source)
+            check(stat.S_ISREG(src.st_mode) and src.st_uid == os.getuid() and src.st_nlink == 1 and
+                  src.st_dev == top.st_dev and acl.trivial(source), "source descriptor metadata")
+            expected = expected_zip(source, pin["inventory"]["links"])
+            same(root, "browser.zip", src)
+        # Use the unchanged source injected by the existing bundler and the same fixed argv.
+        script = (repo / "scripts/stage-mac-arm-historical-archive.py").read_text()
+        run = subprocess.run([sys.executable, "-I", "-B", "-c", script,
+                              "--reviewed-pin-from-stdin", "--keep-staged", str(scratch / "browser.zip")],
+                             input=json.dumps(pin), text=True, capture_output=True, check=True,
+                             timeout=160, cwd="/",
+                             env={"TMPDIR": str(scratch), "PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+        check(len(run.stdout) <= 8192, "unexpected stage report length")
+        report = json.loads(run.stdout)
+        check(report["archive"] == f"Mac/{REVISION}" and report["browserExecuted"] is False and
+              report["files"] == 151 and report["links"] == 7 and
+              report["mainAndFrameworkArchitectures"] == [["x86_64"], ["x86_64"]], "unexpected stage report")
+        seen = [n for n in os.listdir(root) if re.fullmatch(r"chvm-mac-historical-owned-[A-Za-z0-9_-]{6,32}", n)]
+        check(len(seen) == 1 and report["stagedBundle"] == str(scratch / seen[0] / APP),
+              "stage report escaped fixed scratch or ambiguous output")
+        same(root, "browser.zip", src)
+        verify(root, seen[0], expected, acl)
+    print("M70 held readback: 151 files, 135 directories, seven reviewed links; six inert negative controls; no browser or publication.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Refused as refusal:
+        raise SystemExit("M70 fixture refused: " + str(refusal)) from None
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        raise SystemExit("M70 fixture refused: archive, staging, or descriptor failure") from None
