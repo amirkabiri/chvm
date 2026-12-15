@@ -1,0 +1,20 @@
+name: Windows held image identity without a browser
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/research-windows-held-image-identity.yml'
+      - 'scripts/research/windows-held-image-identity/**'
+permissions:
+  contents: read
+jobs:
+  owned-inert-suspended-image:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/windows-held-image-identity'
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - name: Validate an inert mapped image before admitting its suspended initial thread
+        shell: pwsh
+        run: ./scripts/research/windows-held-image-identity/run.ps1
