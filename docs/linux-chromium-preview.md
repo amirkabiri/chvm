@@ -5,11 +5,15 @@ This is one exact Chromium snapshot, **93.0.4532.0 (revision 888991)**, for non-
 Start from an empty, private, separate `CHVM_HOME` so the snapshot and profiles do not mix with everyday browser data:
 
 ```sh
-export CHVM_HOME="$(mktemp -d)"
-chvm install 93 --provider chromium-linux-preview
-chvm which 93 --provider chromium-linux-preview
-chvm open 93 --provider chromium-linux-preview
+preview_home="$(mktemp -d)" &&
+  test -n "$preview_home" &&
+  export CHVM_HOME="$preview_home" &&
+  chvm install 93 --provider chromium-linux-preview &&
+  chvm which 93 --provider chromium-linux-preview &&
+  chvm open 93 --provider chromium-linux-preview
 ```
+
+If the temporary directory setup fails, stop. Don't run the commands individually against your usual home.
 
 `open` uses a fresh private profile and opens `about:blank`; it never installs automatically. Keep the normal browser sandbox and use only trusted local compatibility test pages, preferably in a disconnected test session. The CLI does not block external network routes for you. This is an old browser, not an everyday browser.
 
