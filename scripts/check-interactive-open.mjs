@@ -6,6 +6,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
@@ -22,6 +23,16 @@ const { versionLabel, browserVersion } = snapshot;
 const mac = process.platform === 'darwin' && process.arch === 'arm64';
 const windows = process.platform === 'win32' && process.arch === 'x64';
 const call = promisify(execFile);
+const guideControl = process.env.CHVM_GUIDE_GUI_CONTROL;
+const guide = Boolean(guideControl);
+if (guide) {
+  assert.ok(windows && installedHome);
+  assert.equal(process.env.GITHUB_REPOSITORY, 'amirkabiri/chvm');
+  assert.equal(process.env.GITHUB_HEAD_REF, 'test/windows-guide-contained-gui');
+  assert.equal(process.env.GITHUB_RUN_ATTEMPT, '1');
+  const admission = await realpath(guideControl);
+  assert.equal(admission, join(await realpath(installedHome), '..', 'inert-network-control.exe'));
+}
 assert.ok(mac || windows);
 assert.equal(process.env.RUNNER_ARCH, mac ? 'ARM64' : 'X64');
 const powershell = windows
@@ -51,11 +62,11 @@ const winProcessFilter = [
   '  [String]::Equals($_.Path, $expected, [StringComparison]::OrdinalIgnoreCase)',
   '}',
 ];
-function runWinProbe(executable, terminalCommand) {
+function runWinProbe(executable, terminalCommand, extraEnv = {}) {
   return execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command',
     [...winProcessFilter, terminalCommand].join('\n')], {
     encoding: 'utf8', timeout: 8000,
-    env: { ...process.env, CHVM_INTERACTIVE_EXE: executable },
+    env: { ...process.env, ...extraEnv, CHVM_INTERACTIVE_EXE: executable },
   }).trim();
 }
 
@@ -99,6 +110,7 @@ function stopOwnedBrowser(executable, profile) {
 
 const packageInfo = JSON.parse(await readFile(join(pkg, 'package.json'), 'utf8'));
 assert.equal(packageInfo.name, 'chvm');
+if (guide) assert.equal(packageInfo.version, '1.16.1');
 const bin = resolve(pkg, 'dist', 'cli.cjs');
 const scratch = await realpath(await mkdtemp(join(process.env.RUNNER_TEMP || tmpdir(), 'chvm interactive ')));
 // For a published-package replay the workflow owns this independently provisioned
@@ -111,6 +123,7 @@ if (installedHome) {
 const profile = join(home, 'profiles', versionLabel);
 const launchLog = join(scratch, 'launch.json');
 const nonce = randomBytes(20).toString('hex');
+const windowTitle = 'chvm interactive fixture' + (guide ? ' ' + nonce : '');
 const denyProxy = net.createServer(socket => socket.destroy());
 let acceptEvidence;
 let rejectEvidence;
@@ -123,7 +136,9 @@ const evidence = new Promise((accept, reject) => {
   rejectEvidence = reject;
 });
 const web = http.createServer((request, response) => {
-  if (request.method === 'GET' && request.url === '/fixture/' + nonce) {
+  if (guide && request.method === 'GET' && request.url === '/control/' + nonce) {
+    response.writeHead(204).end();
+  } else if (request.method === 'GET' && request.url === '/fixture/' + nonce) {
     fixtureGets++;
     response.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
@@ -132,7 +147,7 @@ const web = http.createServer((request, response) => {
         "'; style-src 'nonce-" + nonce + "'; connect-src 'self'",
     });
     response.end([
-      '<!doctype html><meta charset="utf-8"><title>chvm interactive fixture</title>',
+      '<!doctype html><meta charset="utf-8"><title>' + windowTitle + '</title>',
       '<style nonce="' + nonce + '">#probe { width: 141px; }',
       colorMixStyles,
       '</style><div id="probe"></div>',
@@ -200,6 +215,11 @@ try {
   }
   const proxyPort = await listen(denyProxy);
   const pagePort = await listen(web);
+  if (guide) {
+    await call(guideControl, ['--silent', '--output', 'NUL', '--fail', '--max-time', '6', '--noproxy', '*',
+      'http://127.0.0.1:' + pagePort + '/control/' + nonce], { timeout: 8000, windowsHide: true });
+    console.log('Inert loopback control passed before legacy image launch.');
+  }
   const expectedArgs = mac
     ? ['-n', '-a', await realpath(app), '--args', '--user-data-dir=' + profile]
     : ['--user-data-dir=' + profile];
@@ -214,7 +234,7 @@ try {
   // Observe the real argv, then append fixture setup. The CLI has no test-only
   // flags and we do not alter its bundle/binary, profile, shell, or sandbox choice.
   const config = {
-    expectedArgs, runtime, launchLog, expectedFile: mac ? '/usr/bin/open' : executable,
+    expectedArgs, runtime, launchLog, guide, expectedFile: mac ? '/usr/bin/open' : executable,
     expectedMetadata: mac ? join(await realpath(app), 'Contents', 'Info.plist') : null,
   };
   await writeFile(preload, [
@@ -241,7 +261,9 @@ try {
     "} else {",
     "  const original = child.spawn;",
     "  child.spawn = (file, args, options) => {",
-    "    check(file, args, options); return original(file, args.concat(config.runtime), options);",
+    "    check(file, args, options); const launched = original(file, args.concat(config.runtime), options);",
+    "    if (config.guide) fs.writeFileSync(config.launchLog, JSON.stringify({ file, args, pid: launched.pid }));",
+    "    return launched;",
     "  };",
     "}",
   ].join('\n'));
@@ -277,6 +299,32 @@ try {
     if (!visible) await delay(500);
   }
   assert.ok(visible > 0, 'Fixture rendered but no visible window was confirmed for the managed browser.');
+  if (guide) {
+    const dispatched = JSON.parse(await readFile(launchLog,'utf8'));
+    assert.ok(Number.isSafeInteger(dispatched.pid) && dispatched.pid > 0);
+    const verifyWindow = () => runWinProbe(executable, [
+      '$matching = @($owned | Where-Object { $_.Id -eq [int]$env:CHVM_GUIDE_PID -and',
+      '  $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle.StartsWith($env:CHVM_GUIDE_TITLE,[StringComparison]::Ordinal) })',
+      'if ($matching.Count -eq 1) { "owned" }',
+    ].join('\n'), { CHVM_GUIDE_PID: String(dispatched.pid), CHVM_GUIDE_TITLE: windowTitle });
+    let found = false;
+    for (let attempt = 0; attempt < 8 && !found; attempt++) {
+      found = verifyWindow() === 'owned';
+      if (!found) await delay(300);
+    }
+    assert.ok(found, 'Expected nonce window belonging to the exact dispatched PID.');
+    const observer = fileURLToPath(new URL('./fixtures/windows-guide-renderer-token.ps1', import.meta.url));
+    const pwsh = join(process.env.ProgramFiles, 'PowerShell', '7', 'pwsh.exe');
+    const { stdout } = await call(pwsh, ['-NoProfile', '-NonInteractive', '-File', observer,
+      '-BrowserPid', String(dispatched.pid), '-BrowserPath', executable,
+      '-ProfilePath', profile, '-Mode', 'graphical'], { timeout: 30000, windowsHide: true });
+    const token = JSON.parse(stdout);
+    assert.equal(token.status, 'observed-restricted-renderer');
+    assert.equal(token.browserPid, dispatched.pid);
+    assert.ok(token.rendererIntegrityRid < token.browserIntegrityRid);
+    assert.ok(token.rendererRestrictedSidCount > token.browserRestrictedSidCount);
+    assert.equal(verifyWindow(), 'owned');
+  }
   const message = 'Packaged chvm ' + packageInfo.version + ' open ' + revision + ' launched Chromium ' +
     browserVersion + ' (' + process.platform + '/' + process.arch +
     ') with a visible native window and rendered the loopback fixture.'

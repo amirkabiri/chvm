@@ -1,0 +1,35 @@
+name: Exact pinned Windows guide GUI qualification
+on:
+  pull_request:
+    types: [opened]
+    paths:
+      - '.github/workflows/windows-contained-guide-gui.yml'
+      - 'scripts/fixtures/windows-contained-guide-gui.ps1'
+permissions:
+  contents: read
+jobs:
+  windows-guide:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/windows-guide-contained-gui' && github.run_attempt == '1'
+    runs-on: windows-2025
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '20.20.2'
+      - name: Parse the exact Windows fixture before native operations
+        shell: pwsh
+        run: |
+          foreach ($path in @('scripts/fixtures/windows-contained-guide-gui.ps1', 'scripts/fixtures/windows-guide-renderer-token.ps1')) {
+            $tokens = $null
+            $errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $path).Path, [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { throw "Fixture syntax rejected: $path" }
+          }
+          node --check scripts/check-interactive-open.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Observer syntax rejected.' }
+      - name: Verify sealed guide bytes and qualify visible loopback renders
+        shell: pwsh
+        run: ./scripts/fixtures/windows-contained-guide-gui.ps1
