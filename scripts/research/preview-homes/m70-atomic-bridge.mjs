@@ -70,7 +70,7 @@ function run() {
   phase = 'script-digest';
   const input = readFileSync(new URL('./m70-atomic-transaction.js', import.meta.url));
   assert.equal(createHash('sha256').update(input).digest('hex'),
-    'e28244d3d837c3d4912fa95d096b5e6254907e7717a51da385eb60da8ee9048c');
+    '787af9aea0099a1b47eb250959512eb330380311e0b2d4af15ed142b13992781');
   phase = 'interpreter-spawn';
   const r = spawnSync(interpreter, ['-l', 'JavaScript', '-'], {
     ...options, input, stdio: ['pipe', 'pipe', 'pipe', ...fds, 'pipe'],
