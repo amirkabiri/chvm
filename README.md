@@ -14,10 +14,10 @@ Testing a bug that only shows up in an older Chrome? Install and open that Chrom
 
 ```sh
 npm install -g chvm
-chvm eap
+preview_home="$(mktemp -d)" && export CHVM_HOME="$preview_home" && chvm eap
 ```
 
-Use Space to enable **Historical Chromium on Apple Silicon**, then Enter to save.
+Run this in a fresh terminal so preview files stay separate. In `chvm eap`, use Space to enable **Historical Chromium on Apple Silicon**, then Enter to save. If setup fails, stop before installing.
 
 ```sh
 chvm install 70
