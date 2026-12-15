@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createTestDir, cleanupTestDir } from '../helpers/test-utils.js';
 import { runBuiltCli } from '../helpers/run-built-cli.js';
@@ -21,6 +21,23 @@ describe('chvm ls (bundled CLI)', () => {
     const result = runBuiltCli(['ls'], home);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('Run "chvm update" first.');
+  });
+
+  it.each([false, true])('does not create storage while listing (json=%s)', (json) => {
+    const options = json ? ['--json'] : [];
+    const missing = join(home, 'missing', 'home');
+    for (const target of [home, missing]) {
+      const result = runBuiltCli(['ls', ...options], target);
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe('');
+      if (json) {
+        expect(JSON.parse(result.stdout)).toEqual({ available: [], installed: {} });
+      } else {
+        expect(result.stdout).toContain('Run "chvm update" first.');
+      }
+      expect(readdirSync(home)).toEqual([]);
+      expect(existsSync(join(home, 'missing'))).toBe(false);
+    }
   });
 
   it('lists recorded Chromium installs when the catalog cache is absent', () => {

@@ -10,7 +10,6 @@ import { appleSiliconPreviewForHome, catalogRowsNewestFirst, withAppleSiliconPre
 import { isMacOSArm } from '../lib/platform-check.js';
 import {
   getChvmHome,
-  ensureChvmDir,
   readAvailableVersions,
   readInstalledRegistry,
 } from '../lib/storage.js';
@@ -59,7 +58,6 @@ async function readListRegistry(home: string): Promise<Record<string, unknown>> 
 export async function lsCommand(options: LsCommandOptions): Promise<void> {
   try {
     const chvmHome = getChvmHome();
-    await ensureChvmDir(chvmHome);
 
     const hostPreview = await appleSiliconPreviewForHome(isMacOSArm(), chvmHome);
     const available = withAppleSiliconPreview(await readAvailableVersions(chvmHome), hostPreview);
