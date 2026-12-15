@@ -1,6 +1,14 @@
 # Apple Silicon Chromium compatibility preview
 
-On an Apple Silicon Mac with native ARM64 Node, run `chvm eap` and highlight **Historical Chromium on Apple Silicon**, press Space to toggle it, then Enter to save. The choice is saved for your current chvm home. Use the normal commands to list and install a reviewed build:
+On an Apple Silicon Mac with native ARM64 Node, start in a fresh terminal. For a disposable test that leaves your regular browser folder alone, use a new private chvm home first:
+
+```sh
+export CHVM_HOME="$(mktemp -d)"
+```
+
+The preview toggle uses the same home as the rest of chvm; it does not switch folders by itself. Keep this temporary setting in the test terminal only.
+
+Run `chvm eap` and highlight **Historical Chromium on Apple Silicon**, press Space to toggle it, then Enter to save. The choice is saved for your current chvm home. Use the normal commands to list and install a reviewed build:
 
 ```sh
 chvm ls
