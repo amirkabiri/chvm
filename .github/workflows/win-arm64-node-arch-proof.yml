@@ -1,0 +1,96 @@
+name: Windows ARM64 Node architecture proof
+on:
+  push:
+    branches:
+      - test/win-arm64-node-architecture-proof
+permissions:
+  contents: read
+jobs:
+  architecture-only:
+    runs-on: windows-11-vs2026-arm
+    timeout-minutes: 8
+    steps:
+      - name: Verify pinned release bytes and native host machine without running chvm or a browser
+        shell: pwsh
+        run: |
+          @'
+          import ctypes as C
+          from ctypes import wintypes as W
+          import hashlib, json, os, struct, subprocess, tempfile, urllib.request
+          from pathlib import Path
+          
+          assert os.name == 'nt'
+          kernel = C.WinDLL("kernel32", use_last_error=True)
+          kernel.GetCurrentProcess.restype = W.HANDLE
+          kernel.OpenProcess.argtypes = [W.DWORD, W.BOOL, W.DWORD]
+          kernel.OpenProcess.restype = W.HANDLE
+          kernel.CloseHandle.argtypes = [W.HANDLE]
+          kernel.CloseHandle.restype = W.BOOL
+          kernel.IsWow64Process2.argtypes = [W.HANDLE, C.POINTER(W.USHORT), C.POINTER(W.USHORT)]
+          kernel.IsWow64Process2.restype = W.BOOL
+          
+          def machine(handle):
+              current = W.USHORT()
+              native = W.USHORT()
+              if not kernel.IsWow64Process2(handle, C.byref(current), C.byref(native)):
+                  raise C.WinError(C.get_last_error())
+              return current.value, native.value
+          
+          controller = machine(kernel.GetCurrentProcess())
+          assert controller == (0, 0xAA64), controller
+          
+          def pe_machine(path):
+              with path.open('rb') as binary:
+                  header = binary.read(64)
+                  assert header[:2] == b'MZ'
+                  offset = struct.unpack_from('<I', header, 60)[0]
+                  assert 64 <= offset < 1024 * 1024
+                  binary.seek(offset)
+                  pe = binary.read(6)
+                  assert pe[:4] == b'PE\0\0'
+                  return struct.unpack_from('<H', pe, 4)[0]
+          
+          pins = {
+              'arm64': (0xAA64, 'a6c4adc2ea22256b5d2df57a981f1538d56d44fc845646a8bdbf66740ac1e948'),
+              'x64': (0x8664, '56c1520ee33b801e8bdb92fb321cf2e98529735b6d12bd4a2a6dec0ac0bab937'),
+          }
+          with tempfile.TemporaryDirectory(prefix='node-arch-proof-', dir=os.environ['RUNNER_TEMP']) as scratch:
+              for arch, (expected_pe, digest) in pins.items():
+                  url = f'https://nodejs.org/dist/v20.20.2/win-{arch}/node.exe'
+                  binary = Path(scratch) / f'node-{arch}.exe'
+                  sha = hashlib.sha256()
+                  size = 0
+                  with urllib.request.urlopen(url, timeout=30) as reply, binary.open('xb') as f:
+                      assert reply.geturl() == url and reply.status == 200
+                      while chunk := reply.read(1024 * 1024):
+                          size += len(chunk)
+                          assert size <= 100 * 1024 * 1024
+                          sha.update(chunk)
+                          f.write(chunk)
+                  assert sha.hexdigest() == digest
+                  assert pe_machine(binary) == expected_pe
+                  inert = "console.log(JSON.stringify({version:process.version,arch:process.arch,machine:require('node:os').machine()}));process.stdin.resume();"
+                  env = {k:v for k,v in os.environ.items() if k.upper() not in ('NODE_OPTIONS', 'NODE_PATH')}
+                  with subprocess.Popen([str(binary), '-e', inert], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, text=True, env=env, cwd=scratch) as proc:
+                      try:
+                          handle = kernel.OpenProcess(0x1000, False, proc.pid)
+                          if not handle:
+                              raise C.WinError(C.get_last_error())
+                          try:
+                              reported, host = machine(handle)
+                          finally:
+                              kernel.CloseHandle(handle)
+                          output, err = proc.communicate(timeout=15)
+                          assert proc.returncode == 0 and not err
+                      except BaseException:
+                          if proc.poll() is None:
+                              proc.kill()
+                          proc.communicate()
+                          raise
+                  parsed = json.loads(output)
+                  assert parsed['version'] == 'v20.20.2' and parsed['arch'] == arch and host == 0xAA64
+                  print(json.dumps({'binary': arch, 'bytes': size, 'sha256': digest, 'peMachine': hex(expected_pe),
+                                    'processMachine': hex(reported), 'nativeMachine': hex(host), 'node': parsed}))
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
