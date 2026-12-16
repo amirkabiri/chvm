@@ -146,7 +146,7 @@ Object.defineProperty(process, 'arch', {value:'${arch}'});
     (process.platform === 'darwin' && process.arch === 'arm64') ||
     (process.platform === 'win32' && process.arch === 'x64');
 
-  it('retains the cache on HTTP 200 with no versions only on managed hosts', () => {
+  it('reports an empty download only on metadata-only hosts', () => {
     const original = JSON.stringify([version]);
     writeFileSync(cache, original);
     const result = runUpdate('async () => Response.json([])', '--force');
@@ -154,23 +154,28 @@ Object.defineProperty(process, 'arch', {value:'${arch}'});
     if (expectedNonEmpty) {
       expect(result.status).toBe(1);
       expect(result.stderr).toContain('Empty Chromium version manifest');
+      expect(result.stderr).not.toContain('No Chromium versions are available in this catalog.');
       expect(readFileSync(cache, 'utf8')).toBe(original);
     } else {
       expect(result.status).toBe(0);
+      expect(result.stderr).toContain('No Chromium versions are available in this catalog.');
+      expect(result.stderr).not.toContain('Updated!');
       expect(JSON.parse(readFileSync(cache, 'utf8'))).toEqual([]);
     }
   });
 
-  it('refreshes a fresh empty cache on managed hosts only', () => {
-    writeFileSync(cache, '[]');
-    const result = runUpdate(refresh);
+  it('refreshes a fresh empty cache only on managed hosts', () => {
+    const original = ' [ ]\n';
+    writeFileSync(cache, original);
+    const result = runUpdate(expectedNonEmpty ? refresh : 'async () => { throw new Error("unexpected fetch"); }');
     expect(result.status).toBe(0);
 
     if (expectedNonEmpty) {
       expect(JSON.parse(readFileSync(cache, 'utf8'))).toEqual([updatedVersion]);
     } else {
-      expect(result.stdout).toContain('Using cached list (0 versions)');
-      expect(JSON.parse(readFileSync(cache, 'utf8'))).toEqual([]);
+      expect(result.stdout).toContain('Using cached list. No Chromium versions are available in this catalog.');
+      expect(result.stdout).toContain('Use --force to refresh.');
+      expect(readFileSync(cache, 'utf8')).toBe(original);
     }
   });
 
@@ -394,7 +399,13 @@ Object.defineProperty(process, 'arch', {value:'${arch}'});
     const scoped = join(home, 'available.mac.json');
     writeFileSync(legacy, JSON.stringify([version]));
     const list = ['ls', '--json'];
-    expect(runFixture(sampleManifest('mac', []), ['update'], 'x64').status).toBe(0);
+    const empty = runFixture(sampleManifest('mac', []), ['update'], 'x64');
+    expect(empty.status).toBe(0);
+    expect(empty.stderr).toContain('No Chromium versions are available in this catalog.');
+    expect(empty.stderr).not.toContain('Updated!');
+    const cached = runFixture(noFetch, ['update'], 'x64');
+    expect(cached.status).toBe(0);
+    expect(cached.stdout).toContain('Using cached list. No Chromium versions are available in this catalog.');
     expect(JSON.parse(runFixture(noFetch, list, 'x64').stdout)).toEqual({ available: [], installed: {} });
     writeFileSync(scoped, 'not JSON');
     const corrupt = runFixture(noFetch, list, 'x64');
