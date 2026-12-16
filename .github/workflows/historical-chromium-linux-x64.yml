@@ -1,0 +1,50 @@
+name: Historical Chromium Linux x64 qualification
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/historical-chromium-linux-x64.yml'
+      - 'tests/smoke/legacy_chromium_linux.py'
+
+permissions:
+  contents: read
+
+jobs:
+  local-render:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-22.04
+    name: ${{ matrix.case }} Chromium on stock Jammy with private D-Bus
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [legacy, control]
+    env:
+      TEST_CASE: ${{ matrix.case }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - name: Identify host and stage verified legacy archive (legacy lane only)
+        run: |
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" -ne 0
+          . /etc/os-release
+          printf 'Runner: %s; image: %s; kernel: %s\n' "$PRETTY_NAME" "${ImageVersion:-unknown}" "$(uname -r)"
+          case_dir="$(mktemp -d "$RUNNER_TEMP/chvm-linux-legacy.XXXXXXXX")"
+          printf 'CASE_DIR=%s\n' "$case_dir" >> "$GITHUB_ENV"
+          if [ "$TEST_CASE" = legacy ]; then
+            /usr/bin/python3 tests/smoke/legacy_chromium_linux.py stage 70 "$case_dir"
+          fi
+      - name: Require the same isolated local render and renderer sandbox in both cases
+        run: |
+          test -x /usr/bin/Xvfb
+          test -x /usr/bin/dbus-run-session
+          host_net="$(readlink /proc/self/ns/net)"
+          sudo --non-interactive unshare --net -- /bin/bash -ceu '
+            /usr/sbin/ip link set lo up
+            exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$2" \
+              /usr/bin/dbus-run-session -- /usr/bin/python3 "$3" probe 70 "$2" "$4" "$5"
+          ' sh "$(id -un)" "$CASE_DIR" "$GITHUB_WORKSPACE/tests/smoke/legacy_chromium_linux.py" "$host_net" "$TEST_CASE"
