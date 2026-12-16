@@ -1,4 +1,4 @@
-name: Linux M50 dependency-gated X11 comparison
+name: Linux M50 bounded startup diagnostic
 
 on:
   push:
@@ -24,7 +24,7 @@ jobs:
           . /etc/os-release
           test "$ID $VERSION_ID" = 'ubuntu 22.04'
           case "${ImageVersion:-}" in
-            20261207.385.1|20261213.390.1) ;;
+            20261213.390.1) ;;
             *) echo 'Unqualified Ubuntu runner image.' >&2; exit 1 ;;
           esac
           test "$(uname -m)" = x86_64

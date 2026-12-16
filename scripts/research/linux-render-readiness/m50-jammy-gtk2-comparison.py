@@ -434,6 +434,17 @@ def navigation_target(lane, body, nonce, handler, server_fault):
             assert not worker.is_alive(), "fixture-server-not-clean"
 
 
+def bounded_fatal_site(fragment):
+    """Emit a public source basename and line number, not stderr text or a path."""
+    import re
+    match = re.search(
+        rb'\bFATAL:(?:[A-Za-z0-9._-]{1,48}/){0,8}([A-Za-z0-9_-]{1,64}\.(?:cc|c|h|mm))\(([1-9][0-9]{0,4})\)\]',
+        fragment)
+    if match is None:
+        return None
+    return {"file": match[1].decode("ascii"), "line": int(match[2])}
+
+
 def observe(work, version, ua_version, expected, profile, exe, identity, lane, fixture):
     broker = 0
     start = None
@@ -487,6 +498,8 @@ def observe(work, version, ua_version, expected, profile, exe, identity, lane, f
         before = runtime_snapshot(namespace)
         phase = "dispatch"
         diag = []
+        fatal_site = []
+        capture_done = None
         try:
             st = expected.lstat()
             assert (st.st_dev, st.st_ino) == identity
@@ -502,20 +515,26 @@ def observe(work, version, ua_version, expected, profile, exe, identity, lane, f
             except ProcessLookupError:
                 assert child.poll() is not None
                 raise RuntimeError("broker-exited-before-pidfd")
+            capture_done = threading.Event()
             def capture():
                 import re
                 fragment = b""
                 categories = ((b"No usable sandbox", "no-usable-sandbox"), (b"ZygoteHostImpl", "zygote"),
                               (b"error while loading shared libraries", "missing-library"),
-                              (b"FATAL:", "other-fatal"), (b"Check failed", "check-failed"))
-                while data := child.stderr.read1(1024):
-                    fragment += data
-                    if not diag:
-                        for pattern, label in categories:
-                            if re.search(pattern, fragment, re.IGNORECASE):
-                                diag.append(label)
-                                break
-                    fragment = fragment[-256:]
+                              (b"Check failed", "check-failed"), (b"FATAL:", "other-fatal"))
+                try:
+                    while data := child.stderr.read1(1024):
+                        fragment += data
+                        if not fatal_site and (site := bounded_fatal_site(fragment)):
+                            fatal_site.append(site)
+                        if not diag:
+                            for pattern, label in categories:
+                                if re.search(pattern, fragment, re.IGNORECASE):
+                                    diag.append(label)
+                                    break
+                        fragment = fragment[-256:]
+                finally:
+                    capture_done.set()
             threading.Thread(target=capture, daemon=True).start()
             broker = child.pid
             start = proc_start(broker)
@@ -569,8 +588,11 @@ def observe(work, version, ua_version, expected, profile, exe, identity, lane, f
             assert not server_fault.is_set(), "fixture-server-failed"
         except Exception:
             # No raw output, URL/nonce, profile, inherited settings, or stack from the browser.
+            if child is not None and child.poll() is not None and capture_done is not None:
+                capture_done.wait(timeout=0.5)
             print(json.dumps({"version": version, "lane": lane, "navigation": "startup-url",
                               "stoppedAt": phase, "diagnostic": next(iter(diag), None),
+                              "fatalSite": next(iter(fatal_site), None),
                               "browserExit": child.poll() if child else None, "observed": observed}), flush=True)
             raise SystemExit("native observation failed; no further browser will start") from None
         finally:
@@ -596,6 +618,10 @@ def comparison(run_lane):
 
 
 def self_test():
+    assert bounded_fatal_site(b"[FATAL:base/threading/example.cc(271)] confidential") == {"file": "example.cc", "line": 271}
+    assert bounded_fatal_site(b"[FATAL:/private/home/path/example.cc(42)]") is None
+    assert bounded_fatal_site(b"[FATAL:example.cc(123456)]") is None
+    assert bounded_fatal_site(b"[ERROR:example.cc(42)]") is None
     assert renderer_role([b"chrome", b"--type=renderer"])
     assert renderer_role([b"chrome --type=renderer --lang=en"])
     assert not renderer_role([b"chrome --type=renderer-fake", b"prefix--type=renderer"])
