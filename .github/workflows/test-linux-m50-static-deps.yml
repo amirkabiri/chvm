@@ -1,0 +1,82 @@
+name: Linux Chromium 50 static dependency proof
+on:
+  push:
+    branches:
+      - test/linux-m50-static-dependency-proof
+permissions:
+  contents: read
+jobs:
+  jammy-loader-cache:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - name: Read exact archived ELF and simulate the package resolver without installing
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, stat, subprocess, tempfile, zipfile
+          from pathlib import Path
+          
+          assert os.geteuid() != 0
+          assert os.uname().machine == 'x86_64'
+          assert 'VERSION_ID="22.04"' in Path('/etc/os-release').read_text().splitlines()
+          print(json.dumps(dict(os='Ubuntu 22.04', architecture=os.uname().machine,
+                                kernel=os.uname().release, image=os.getenv('ImageVersion','unknown'))))
+          expected_sha = 'c732edd71ee32f5396e52f4fa68b0b93809c739b5b23edbccc4daeb25c9b1d4f'
+          expected_size = 81793872
+          url = 'https://storage.googleapis.com/chromium-browser-snapshots/Linux_x64/378083/chrome-linux.zip?generation=1456540849047000'
+          old_umask = os.umask(0o077)
+          try:
+              with tempfile.TemporaryDirectory(prefix='m50-static-', dir=os.environ['RUNNER_TEMP']) as scratch:
+                  path = Path(scratch)
+                  archive = path / 'archive.zip'
+                  subprocess.run(["/usr/bin/curl", "--fail", "--silent", "--show-error", "--proto", "=https",
+                                  "--max-time", "100", "--max-filesize", str(expected_size), "--output",
+                                  str(archive), url], check=True)
+                  assert archive.stat().st_size == expected_size
+                  with archive.open('rb') as f:
+                      dig = hashlib.sha256()
+                      for chunk in iter(lambda: f.read(1024 * 1024), b''):
+                          dig.update(chunk)
+                      assert dig.hexdigest() == expected_sha
+                  binary = path / 'readelf-input'
+                  with zipfile.ZipFile(archive) as z:
+                      entries = z.infolist()
+                      assert len(entries) <= 512 and sum(i.file_size for i in entries) <= 350_000_000
+                      match = [i for i in entries if i.filename == 'chrome-linux/chrome']
+                      assert len(match) == 1
+                      item, = match
+                      assert not item.is_dir() and stat.S_ISREG(item.external_attr >> 16)
+                      assert 20 <= item.file_size <= 200_000_000
+                      with z.open(item) as f, binary.open('xb') as out:
+                          size = 0
+                          while chunk := f.read(1024 * 1024):
+                              size += len(chunk)
+                              assert size <= item.file_size
+                              out.write(chunk)
+                      assert size == item.file_size
+                  assert binary.stat().st_mode & 0o777 == 0o600
+                  with binary.open('rb') as f:
+                      header = f.read(20)
+                  assert header[:6] == b'\x7fELF\x02\x01' and header[18:20] == b'\x3e\x00'
+                  env = dict(os.environ, LC_ALL='C')
+                  dyn = subprocess.check_output(['/usr/bin/readelf','--dynamic',str(binary)], env=env, text=True)
+                  needed = sorted(set(re.findall(r'\(NEEDED\).*?\[([^\]]+)\]', dyn)))
+                  assert needed and len(needed) < 70
+                  assert all(re.fullmatch(r'[A-Za-z0-9._+-]{1,80}', n) for n in needed)
+                  cache = subprocess.check_output(['/sbin/ldconfig','-p'], env=env, text=True)
+                  available = set(re.findall(r'^\s*([A-Za-z0-9._+-]+)\s+\([^\n]*x86-64[^\n]*\)\s+=>', cache, re.M))
+                  assert 'libc.so.6' in available
+                  missing = [n for n in needed if n not in available]
+                  print(json.dumps(dict(revision=378083, archiveSha256=expected_sha, elfBytes=size, directNeeded=len(needed),
+                                        missingFromX64LoaderCache=missing, browserExecuted=False)))
+                  target = ['libgtk2.0-0', 'libgconf-2-4']
+                  sim = subprocess.run(['/usr/bin/apt-get','--simulate','--no-install-recommends',
+                                        '--no-remove','install',*target], env=env, text=True, capture_output=True)
+                  out = sim.stdout + '\n' + sim.stderr
+                  rows = [line for line in out.splitlines() if re.match(r'^(?:Inst |Remv |E: |[0-9]+ upgraded)',line)]
+                  assert len(rows) < 90
+                  print(json.dumps(dict(aptSimulationExit=sim.returncode, packages=target, installPlan=rows, packagesInstalled=False)))
+          finally:
+              os.umask(old_umask)
+          PY
