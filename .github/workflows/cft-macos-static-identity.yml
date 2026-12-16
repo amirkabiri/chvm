@@ -1,0 +1,25 @@
+name: Chrome for Testing macOS static identity
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/cft-macos-static-identity.yml
+      - scripts/inspect-cft-macos-identity.py
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify signed ARM64 app and intact official archive layout without launch
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+          LC_ALL: C
+        run: python3 scripts/inspect-cft-macos-identity.py
