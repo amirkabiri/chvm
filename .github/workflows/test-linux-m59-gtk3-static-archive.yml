@@ -2,7 +2,7 @@ name: Linux Chromium 59 archive and ELF preflight
 on:
   push:
     branches:
-      - test/linux-m59-static-archive-proof
+      - test/linux-m59-gtk3-static-proof
 permissions:
   contents: read
 jobs:
