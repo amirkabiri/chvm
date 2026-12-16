@@ -1,30 +1,35 @@
 # Apple Silicon Chromium compatibility preview
 
-On an Apple Silicon Mac with native ARM64 Node, start in a fresh terminal. For a disposable test that leaves your regular browser folder alone, use a new private chvm home first:
+On an Apple Silicon Mac with native ARM64 Node, run all the blocks in the same terminal. This uses a new private chvm home without changing your regular browser storage. If you previously exported `CHVM_APPLE_SILICON_PREVIEW`, unset it before saving the preview choice.
 
 ```sh
-preview_home="$(mktemp -d)" && export CHVM_HOME="$preview_home"
+preview_home=
+new_home="$(mktemp -d)" && test -n "$new_home" &&
+  CHVM_HOME="$new_home" chvm eap && preview_home="$new_home"
 ```
 
-If this command fails, stop before enabling Early Access. The preview toggle uses the same home as the rest of chvm; it does not switch folders by itself. Keep this temporary setting in the test terminal only.
-
-Run `chvm eap` and highlight **Historical Chromium on Apple Silicon**, press Space to toggle it, then Enter to save. The choice is saved for your current chvm home. Use the normal commands to list and install a reviewed build:
+In `chvm eap`, highlight **Historical Chromium on Apple Silicon**, press Space to enable it, then Enter to save. If setup fails or you cancel, stop before installing. The toggle is saved only for the temporary home.
 
 ```sh
-chvm ls
-chvm install 50
+CHVM_HOME="${preview_home:?Run the preview setup first}" chvm ls
+CHVM_HOME="${preview_home:?Run the preview setup first}" chvm install 50
 ```
 
-Installing Chromium 50 does not mean it opens: it showed a blank window on the tested M1. For a local launch comparison, Chromium 70 opened on that Mac. Use a fresh profile with trusted local test content only:
+Installing Chromium 50 does not mean it opens: it showed a blank window on the tested M1. Chromium 70 opened on that Mac. Install it first:
 
 ```sh
-chvm install 70
-chvm open 70
+CHVM_HOME="${preview_home:?Run the preview setup first}" chvm install 70
 ```
 
-Run `chvm eap` again to turn it off. For a one-command override, use `CHVM_APPLE_SILICON_PREVIEW=1 chvm ls`; `0` turns it off for that invocation. Unset any existing override before changing the saved choice.
+Disconnect from the internet before opening Chromium 70. Use trusted local test content only:
 
-The preview makes reviewed Chromium builds from milestone 50 onward available through the normal commands, without a VM. The table sorts by version, newest first, not by channel. If you only see Preview rows, run `chvm update` to load the ordinary catalog, then run `chvm ls` again.
+```sh
+CHVM_HOME="${preview_home:?Run the preview setup first}" chvm open 70
+```
+
+The temporary preview setting does not affect other chvm homes. To turn it off in this home, run `CHVM_HOME="${preview_home:?Run the preview setup first}" chvm eap` again.
+
+The preview makes reviewed Chromium builds from milestone 50 onward available through the normal commands, without a VM. The table sorts by version, newest first, not by channel. If you only see Preview rows, run `CHVM_HOME="${preview_home:?Run the preview setup first}" chvm update` to load the ordinary catalog, then rerun the scoped `ls` command above.
 
 - **Stable (snapshot)** means the ordinary catalog marks that row Stable. chvm installs a Chromium snapshot at the listed revision, not the official Google Chrome Stable application.
 - **Preview** means a reviewed Chromium snapshot fills a milestone missing from the ordinary catalog. It is not a Chrome release channel. Canary is a separate upstream channel, not a more stable form of Preview.
