@@ -1,0 +1,45 @@
+name: Windows live PTY and Chromium 138 recording
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-chromium-138-live-pty.yml'
+      - 'scripts/fixtures/live-pty-chromium/**'
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: >-
+      github.repository == 'amirkabiri/chvm' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'test/chvm-minimal-terminal-capture' &&
+      github.run_attempt == '1'
+    runs-on: windows-2025
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.24.0'
+      - name: Prove containment and capture only the owned fixture window
+        shell: pwsh
+        run: ./scripts/fixtures/live-pty-chromium/run.ps1
+      - name: Seal verified owned-window frames for private review
+        shell: pwsh
+        run: |
+          $frames = @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/chvm-m138-demo-evidence" -File |
+            Where-Object Name -Match '^(?:terminal-(?:ls|install|progress|installed|open)-\d{3}\.jpg|browser-\d{3}\.png)$')
+          if ($frames.Count -ne 58) { throw 'Unexpected frame inventory.' }
+          $zip = Join-Path $env:RUNNER_TEMP 'chvm-verified-frames.zip'
+          Compress-Archive -LiteralPath $frames.FullName -DestinationPath $zip
+          node ./scripts/fixtures/live-pty-chromium/seal.mjs $zip (Join-Path $env:RUNNER_TEMP 'chvm-frames.sealed.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not seal private capture.' }
+          Remove-Item -LiteralPath $zip
+      - name: Upload only encrypted capture
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: minimal-chvm-sealed-frames
+          path: ${{ runner.temp }}/chvm-frames.sealed.json
+          retention-days: 1
+          if-no-files-found: error

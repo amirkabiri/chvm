@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import { constants, createCipheriv, publicEncrypt, randomBytes } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+const [source, target] = process.argv.slice(2);
+assert.ok(source && target);
+const archive = readFileSync(source);
+assert.ok(archive.length > 10_000 && archive.length < 20_000_000);
+const publicKey = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsGEIBFuEVfMFWEK2QT4J\nXA6hq+59HM2B4skLgrD9/aR6BFJBVQXYrfE1IWy8UzGUuGivVHCLUoVbuFYROIco\njvrNWltF9M0afYX83cvR/j4DezY0rvtbxlP9tP8OAKzypojY6Sz8y4INc0b9ysHn\n8xGPZKk8V4HyxC2nxR3iSad2AWE5X/E47IrnhnA+3XOCgSCXrYO+/No34Gi2B9Sx\nOj3jewImUqqZLUCMRANXoVX/Wxei00Qvg56R395KjhLoSWlj4ES/zTxMQibEWFes\nEdPqm+ampr1HnjCxguTHzrnJ/wwlBVkJqeUHpUzdlH18qp3RIwr19rWNN9xpC8ho\nVQIDAQAB\n-----END PUBLIC KEY-----";
+const key = randomBytes(32);
+const iv = randomBytes(12);
+const cipher = createCipheriv('aes-256-gcm', key, iv);
+const body = Buffer.concat([cipher.update(archive), cipher.final()]);
+const b64 = b => b.toString('base64');
+const sealed = { version: 1, key: b64(publicEncrypt({key:publicKey,padding:constants.RSA_PKCS1_OAEP_PADDING,oaepHash:'sha256'},key)), iv:b64(iv), tag:b64(cipher.getAuthTag()), body:b64(body) };
+writeFileSync(target,JSON.stringify(sealed),{flag:'wx'});
