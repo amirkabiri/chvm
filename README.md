@@ -16,19 +16,21 @@ This Intel snapshot needs Rosetta, which [supports ordinary Intel apps through m
 
 ```sh
 npm install -g chvm
-preview_home="$(mktemp -d)" && export CHVM_HOME="$preview_home" && chvm eap
+preview_home=
+new_home="$(mktemp -d)" && test -n "$new_home" &&
+  CHVM_HOME="$new_home" chvm eap && preview_home="$new_home"
 ```
 
-Run this in a fresh terminal so preview files stay separate. In `chvm eap`, use Space to enable **Historical Chromium on Apple Silicon**, then Enter to save. If setup fails, stop before installing.
+Run all three blocks in the same terminal. In `chvm eap`, use Space to enable **Historical Chromium on Apple Silicon**, then Enter to save. If setup fails or you cancel, stop before installing.
 
 ```sh
-chvm install 70
+CHVM_HOME="${preview_home:?Run the preview setup first}" chvm install 70
 ```
 
 Disconnect from the internet before opening the historical build. Use trusted local test pages only.
 
 ```sh
-chvm open 70
+CHVM_HOME="${preview_home:?Run the preview setup first}" chvm open 70
 ```
 
 Use `chvm ls` to find other versions. This example uses an early-access Chromium snapshot, not branded Google Chrome. See [supported versions by OS](https://github.com/amirkabiri/chvm/blob/main/docs/verified-browser-coverage.md) before choosing a build.
