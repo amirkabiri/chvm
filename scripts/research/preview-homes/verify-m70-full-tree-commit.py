@@ -239,6 +239,13 @@ def verify(root, name, expected, acl, previsit=None, *, stage_fd=None):
     return observations
 
 
+def report_link_modes(label, observations):
+    # Independent descriptor-relative no-follow stat from verify(); expose no names.
+    modes = Counter(row[3] for row in observations.values() if row[2] == stat.S_IFLNK)
+    summary = ",".join(f"{mode:06o}x{count}" for mode, count in sorted(modes.items()))
+    print(f"Independent symlink modes ({label}): {summary}", flush=True)
+
+
 def inert_controls(root, acl):
     fixture = {
         "data": Entry("directory", 0o700),
@@ -257,11 +264,12 @@ def inert_controls(root, acl):
                 if configure is not None:
                     configure(candidate, data)
         try:
-            verify(root, name, fixture, acl, previsit)
+            observations = verify(root, name, fixture, acl, previsit)
         except Refused as ex:
             check(not success and str(ex) == reason, "wrong synthetic refusal")
         else:
             check(success, "synthetic case unexpectedly accepted")
+            report_link_modes("synthetic control", observations)
 
     def mode(_, data):
         os.fchmod(data, 0o750)
@@ -359,6 +367,7 @@ def exercise_transaction(anchor, generated, expected, acl, repo, node, scratch):
                 occ = os.fstat(occupied)
                 PHASE = "occupied-before"
                 pre = verify(preview, STAGE, full, acl, stage_fd=staged)
+                report_link_modes("M70 staged", pre)
                 call("occupied")
                 PHASE = "occupied-after"
                 same(preview, DEST, occ)
