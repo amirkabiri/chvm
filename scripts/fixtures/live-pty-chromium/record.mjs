@@ -141,7 +141,7 @@ try {
   await recordPhase('install',t=>t.includes('$ chvm install 138')&&!t.includes('* installed'),8,6000);
   await recordPhase('progress',t=>t.includes('$ chvm install 138')&&/(Resolving|Downloading|Extracting|Verifying installation)/.test(t)&&!/[A-Za-z]:[\\/]/.test(t),4,65000);
   phase='clear-between-commands';
-  assert.equal(await poll(async()=>readFile(join(scratch,'install-output-done'),'utf8'),65000),'done');
+  assert.equal(await poll(async()=>readFile(join(scratch,'install-output-done'),'utf8').catch(()=>false),125000),'done');
   const cleared=await cdp('Runtime.evaluate',{expression:'window.clearBetweenCommands?.()',returnByValue:true});
   assert.equal(cleared?.result?.value,true);
   await writeFile(join(scratch,'gate-next-list'),'ok',{flag:'wx'});
@@ -153,7 +153,9 @@ try {
 } catch(error) {
   const p=await readFile(join(scratch,'shell-preflight.txt'),'utf8').catch(()=>null);
   const safePreflight=p && /^inputRedirected=(?:True|False);outputRedirected=(?:True|False)$/.test(p) ? p : 'missing or invalid';
-  console.error('Viewer refusal facts: '+JSON.stringify({phase,served,childExit,streamBytes,safePreflight}));
+  const began=await readFile(join(scratch,'install-child-started'),'utf8').catch(()=>null);
+  const code=await readFile(join(scratch,'install-child-status'),'utf8').catch(()=>null);
+  console.error('Viewer refusal facts: '+JSON.stringify({phase,served,childExit,streamBytes,safePreflight,installChildStarted:began==='yes',installChildStatus:typeof code==='string'&&/^-?\d{1,10}$/.test(code)?code:null}));
   throw error;
 } finally {
   ws?.close();

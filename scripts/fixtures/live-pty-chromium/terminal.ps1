@@ -45,9 +45,18 @@ Await-CaptureGate 'ls-end'
 
 Write-Host '$ chvm install 138' -ForegroundColor Cyan
 Await-CaptureGate 'install-end'
-$env:NO_COLOR = $null
-$env:FORCE_COLOR = '1'
-chvm install 138
+# The command receives EOF, not the unused ConPTY input handle. Its
+# ordinary stdout/stderr still go directly to the real terminal.
+$plain = [Diagnostics.ProcessStartInfo]::new((Get-Command node.exe -CommandType Application | Select-Object -First 1).Source)
+$plain.UseShellExecute = $false
+$plain.RedirectStandardInput = $true
+$plain.Arguments = '"' + $env:CHVM_DEMO_CLI + '" install 138'
+$installChild = [Diagnostics.Process]::Start($plain)
+$installChild.StandardInput.Close()
+[IO.File]::WriteAllText((Join-Path $root 'install-child-started'), 'yes')
+if (-not $installChild.WaitForExit(115000)) { $installChild.Kill(); throw 'Plain install exceeded the recording window.' }
+[IO.File]::WriteAllText((Join-Path $root 'install-child-status'), $installChild.ExitCode.ToString([Globalization.CultureInfo]::InvariantCulture))
+if ($installChild.ExitCode -ne 0) { throw 'Plain install failed.' }
 Await-CaptureGate 'progress-end'
 [IO.File]::WriteAllText((Join-Path $root 'install-output-done'), 'done')
 Await-CaptureGate 'next-list'
