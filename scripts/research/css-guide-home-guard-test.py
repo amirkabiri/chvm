@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory(prefix="chvm guide test ") as test:
         for row, name in zip(got, calls):
             home, args = row.split("|", 1)
             used.add(home)
-            assert Path(home).parent == tmp and Path(home).name.startswith("chvm-css-"), (case, row)
+            assert Path(home).parent.samefile(tmp) and Path(home).name.startswith("chvm-css-"), (case, row)
             exp = ("--offline " if name == "open" else "") + "--yes chvm@1.16.1 " + name
             assert args == exp + (" " + revision if name != "update" else ""), (case, row)
         assert len(used) == (1 if calls else 0), (case, got)
