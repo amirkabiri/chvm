@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   static-qualification:
-    if: github.repository == 'amirkabiri/chvm' && github.ref == 'refs/heads/test/windows-arm64-r1773903-static' && github.event.created == true && github.event.deleted == false && github.run_attempt == '1'
+    if: github.repository == 'amirkabiri/chvm' && github.ref == 'refs/heads/test/windows-arm64-r1773903-static' && github.event.created == false && github.event.before == 'b2853dc00fe9edc1adbb542f2c1cd9b239a81ce1' && github.event.deleted == false && github.run_attempt == '1'
     runs-on: windows-11-vs2026-arm
     timeout-minutes: 8
     steps:
