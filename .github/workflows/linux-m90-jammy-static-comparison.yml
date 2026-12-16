@@ -1,0 +1,111 @@
+name: Linux M90 static X11 comparison
+
+on:
+  pull_request:
+    types: [opened]
+    paths:
+      - '.github/workflows/linux-m90-jammy-static-comparison.yml'
+      - 'scripts/research/linux-render-readiness/m90-jammy-static-comparison.py'
+
+permissions:
+  contents: read
+
+jobs:
+  paired-native-window:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/linux-m90-jammy-static-comparison' && github.run_attempt == '1'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Admit only the previously qualified runner and run inert controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          test "$ID $VERSION_ID" = 'ubuntu 22.04'
+          test "${ImageVersion:-}" = '20261207.385.1'
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" -ne 0
+          printf 'Admitted stock image %s / %s\n' "$ImageVersion" "$(uname -r)"
+          /usr/bin/python3 -I scripts/research/linux-render-readiness/m90-jammy-static-comparison.py --self-test
+          test "$(dpkg-query -W -f='${Version}' xvfb)" = '2:21.1.4-2ubuntu1.7~22.04.16'
+          test "$(dpkg-query -W -f='${Version}' xauth)" = '1:1.1-1build2'
+          pins=(
+            openbox=3.6.1-10 xdotool=1:3.20160805.1-4
+            libid3tag0=0.15.1b-14 libimlib2=1.7.4-1build1
+            libobt2v5=3.6.1-10 libobrender32v5=3.6.1-10
+            libpangoft2-1.0-0=1.50.6+ds-2ubuntu1.1 libpango-1.0-0=1.50.6+ds-2ubuntu1.1
+            libpangocairo-1.0-0=1.50.6+ds-2ubuntu1.1 libpangoxft-1.0-0=1.50.6+ds-2ubuntu1.1
+            libxcb-util1=0.4.0-1build2 libstartup-notification0=0.12-6build2 libxdo3=1:3.20160805.1-4
+          )
+          exact_ui() {
+            local pin
+            for pin in "${pins[@]}"; do
+              [[ "$(dpkg-query -W -f='${Version}' "${pin%=*}" 2>/dev/null)" == "${pin#*=}" ]] || return 1
+            done
+          }
+          if ! exact_ui; then
+            # #541 used stock APT to add these packages; only signed Ubuntu sources
+            # and that passing job's exact transaction are permitted here.
+            sources="$(mktemp --suffix=.list "$RUNNER_TEMP/m90-ui.XXXXXXXX")"
+            trap 'rm -f -- "$sources"' EXIT
+            chmod 0644 "$sources"
+            printf '%s\n' \
+              'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu jammy main universe' \
+              'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu jammy-security main universe' \
+              > "$sources"
+            apt=(apt-get -o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=-)
+            timeout 55s sudo "${apt[@]}" update -q
+            plan="$(timeout 20s "${apt[@]}" -s install --no-install-recommends --no-remove "${pins[@]}")"
+            while read -r name; do
+              [[ -n "$name" ]] || continue
+              printf '%s\n' "${pins[@]%=*}" | grep -Fxq -- "${name%:amd64}"
+            done < <(awk '$1=="Inst"{print $2}' <<<"$plan")
+            timeout 60s sudo "${apt[@]}" install -q -y --no-install-recommends --no-remove "${pins[@]}"
+          fi
+          exact_ui
+          /usr/bin/python3 -I -c 'import ctypes; ctypes.CDLL("libX11.so.6")'
+          for path in /usr/bin/xauth /usr/bin/xvfb-run /usr/bin/Xvfb /usr/bin/openbox /usr/bin/xdotool; do
+            test -x "$path"
+          done
+      - name: Stage two exact first-party objects (no executable launch)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          lab="$(mktemp -d "$RUNNER_TEMP/m90-jammy-gui.XXXXXXXX")"
+          printf 'M90_LAB=%s\n' "$lab" >> "$GITHUB_ENV"
+          stage() {
+            local slot=$1 bucket=$2 object=$3 generation=$4 bytes=$5
+            mkdir -m 700 "$lab/$slot"
+            curl --fail --silent --show-error --max-time 70 --max-filesize "$bytes" --proto '=https' \
+              --header 'Accept-Encoding: identity' --dump-header "$lab/$slot/headers" \
+              --output "$lab/$slot/browser.zip" \
+              "https://storage.googleapis.com/download/storage/v1/b/$bucket/o/$object?alt=media&generation=$generation"
+            tr -d '\r' < "$lab/$slot/headers" | grep -iq "^x-goog-generation: $generation$"
+          }
+          stage control 'chrome-for-testing-public' '159.0.8154.59%2Flinux64%2Fchrome-linux64.zip' '1796174843618660' '208943154'
+          stage candidate 'chromium-browser-snapshots' 'Linux_x64%2F857949%2Fchrome-linux.zip' '1614303515285625' '147142234'
+          /usr/bin/python3 -I scripts/research/linux-render-readiness/m90-jammy-static-comparison.py --stage "$lab"
+      - name: Run the maintained control before M90 in one disconnected X11 session
+        shell: bash
+        run: |
+          set -euo pipefail
+          host_net="$(readlink /proc/self/ns/net)"
+          sudo --non-interactive unshare --net -- /bin/bash -ceu '
+            /usr/sbin/ip link set lo up
+            exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i HOME="$2" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+              /usr/bin/xvfb-run -a --server-args="-screen 0 1024x768x24 -nolisten tcp" /bin/bash -ceu '"'"'
+                /usr/bin/openbox --sm-disable >"$1/openbox.log" 2>&1 &
+                wm=$!
+                trap "kill $wm 2>/dev/null || :" EXIT
+                /usr/bin/env -i HOME="$1" PATH=/usr/bin:/bin LANG=C.UTF-8 DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
+                  /usr/bin/python3 -I "$2" --isolated "$1" "$3"
+              '"'"' sh "$2" "$3" "$4"
+          ' sh "$(id -un)" "$M90_LAB" "$GITHUB_WORKSPACE/scripts/research/linux-render-readiness/m90-jammy-static-comparison.py" "$host_net"
+      - name: Remove disposable session and archives
+        if: always() && env.M90_LAB != ''
+        shell: bash
+        run: rm -rf -- "$M90_LAB"
