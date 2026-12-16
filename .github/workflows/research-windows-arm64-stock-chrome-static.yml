@@ -1,0 +1,41 @@
+name: Windows ARM64 stock Chrome static preflight
+
+on:
+  push:
+    branches: ['test/windows-arm64-stock-chrome-static']
+    paths:
+      - '.github/workflows/research-windows-arm64-stock-chrome-static.yml'
+      - 'scripts/research/windows-arm64-stock-chrome-static.py'
+
+permissions:
+  contents: read
+
+jobs:
+  static-preflight:
+    if: github.repository == 'amirkabiri/chvm' && github.ref == 'refs/heads/test/windows-arm64-stock-chrome-static' && github.event.created == false && github.event.before == 'b3566fbe478bfee9abdfa3c6b52c6fda20f91aba' && github.event.deleted == false && github.run_attempt == '1'
+    runs-on: windows-11-vs2026-arm
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Read exact stock Chrome native headers and fixed executable FileVersion
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          if ($PSVersionTable.PSVersion -lt [version]'7.4') { throw 'Binary-transparent native pipeline unavailable' }
+          $source = 'scripts/research/windows-arm64-stock-chrome-static.py'
+          $pin = '3069d4a6b27298afeb3022695da3718c841331da'
+          $actual = & git rev-parse --verify "HEAD:$source"
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $pin) { throw 'Exact reviewed Python source required' }
+          $python = Get-Command python.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
+          $proof = @(& git cat-file blob $pin | & $python.Path -I -B -)
+          if ($LASTEXITCODE -ne 0 -or $proof.Count -ne 2 -or
+              $proof[0] -cne 'Inert PE resource and registration controls passed.' -or
+              $proof[1] -cne 'image=20261207.238.1; Windows/Python ARM64; stock Chrome 158.0.8127.108; three ARM64 PE32+ headers; static launch prerequisites only.') {
+            throw 'No exact stock ARM64 Chrome static preflight evidence'
+          }
+          $proof | Write-Output
