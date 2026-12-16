@@ -21,7 +21,7 @@ Add focused regression tests using synthetic fixtures. The local CLI and package
 
 ## Choose the squash title deliberately
 
-Check the [release rules](.releaserc.json) before merging. A `docs:` title triggers an npm patch release here. Use `chore(docs):` for website, research or contributor documentation that does not change the files shipped in the npm package. Use `docs:` when intentionally releasing package documentation, such as a substantive update to the published README.
+Check the [release rules](.releaserc.json) before merging. Use a `docs:` squash title for documentation-only changes. Ordinary `docs:` commits do not publish a new npm version on their own. README changes are visible on GitHub after merge and are included in the next eligible npm release. Documentation changes can appear in that release's notes. Breaking changes still follow the normal release rules.
 
 ## Report a browser issue
 
