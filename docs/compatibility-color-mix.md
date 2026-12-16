@@ -29,7 +29,7 @@ $cssRevision = $null
 $BROWSER_REVISION = '1048383'
 $previousHome = $env:CHVM_HOME
 try {
-    $npxCommand = (Get-Command npx.cmd -CommandType Application -ErrorAction Stop).Source
+    $npxCommand = (Get-Command npx.cmd -CommandType Application -TotalCount 1 -ErrorAction Stop).Source
     $env:CHVM_HOME = (New-Item -ItemType Directory -ErrorAction Stop -Path (
         Join-Path ([System.IO.Path]::GetTempPath()) ("chvm-css-" + [guid]::NewGuid())
     )).FullName
@@ -73,7 +73,7 @@ if (-not $cssHome -or -not $cssRevision -or $cssRevision -ne $BROWSER_REVISION -
 }
 $previousHome = $env:CHVM_HOME
 try {
-    $npxCommand = (Get-Command npx.cmd -CommandType Application -ErrorAction Stop).Source
+    $npxCommand = (Get-Command npx.cmd -CommandType Application -TotalCount 1 -ErrorAction Stop).Source
     $env:CHVM_HOME = $cssHome
     & $npxCommand --offline --yes chvm@1.16.1 open $cssRevision
     if ($LASTEXITCODE -ne 0) { throw 'chvm open failed.' }
