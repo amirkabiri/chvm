@@ -2,7 +2,7 @@ from pathlib import Path
 import os, re, subprocess, tempfile
 
 doc = Path("docs/compatibility-color-mix.md").read_text(encoding="utf-8")
-setup, launch = re.findall(r"^``powershell\n([\s\S]*?)^``$", doc, re.M)
+setup, launch = re.findall(r"^`{3}powershell\n([\s\S]*?)^`{3}$", doc, re.M)
 
 cases = {
     "ok": ["update", "install", "which", "open"],
