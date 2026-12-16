@@ -50,8 +50,8 @@ with tempfile.TemporaryDirectory(prefix="chvm guide test ") as test:
                 if case == "new_shell" else setup.replace("$BROWSER_REVISION = '1048383'", f"$BROWSER_REVISION = '{revision}'"))
         extra = ("$BROWSER_REVISION = '1465706'" if case == "wrong_rev" else
                 "$cssHome = Join-Path $env:FIXTURE_ROOT 'missing directory'" if case == "missing_home" else "")
-        body = (prefix + "\ntry {\n" + head + "\n} catch { Write-Output 'SETUP_REFUSED' }\n" + extra
-                + "\ntry {\n" + launch + "\n} catch { Write-Output 'OPEN_REFUSED' }\n"
+        body = (prefix + "\ntry {\n" + head + "\n} catch { Write-Output ('SETUP_REFUSED: ' + $_.Exception.Message) }\n" + extra
+                + "\ntry {\n" + launch + "\n} catch { Write-Output ('OPEN_REFUSED: ' + $_.Exception.Message) }\n"
                 + '\nWrite-Output ("AFTER|" + $env:CHVM_HOME)\nexit 0\n')
         script.write_text(body, encoding="utf-8")
         env = dict(os.environ, CASE=case, CALL_LOG=str(logfile), FIXTURE_ROOT=str(tmp),
