@@ -34,10 +34,11 @@ const viewer=Buffer.from('<!doctype html><meta charset="utf-8"><title>chvm termi
 const program=Buffer.from([
   "const terminal = new Terminal({cols:82,rows:20,disableStdin:true,convertEol:true,fontFamily:'Consolas, monospace',fontSize:16,lineHeight:1.16,cursorBlink:false,theme:{background:'#111821',foreground:'#e6eef7',black:'#111821',cyan:'#88edcc',brightCyan:'#9af4ec',green:'#98e49d',brightGreen:'#bbf5a8',blue:'#8ab7fa',brightBlue:'#a5c7ff',yellow:'#f3ce88',brightYellow:'#ffd998',magenta:'#cfb1f8'}});",
   "terminal.open(document.querySelector('#term'));",
+  "window.clearBetweenCommands = () => { terminal.reset(); return true; };",
   "window.terminalProbe=() => { const rows=document.querySelector('.xterm-rows'); let buffer=''; for(let i=0;i<terminal.buffer.active.length;i++)buffer+=terminal.buffer.active.getLine(i)?.translateToString(true)+'\\n'; const box=rows?.getBoundingClientRect(); return {buffer,painted:rows?.innerText||'',visible:!!box&&box.width>100&&box.height>100}; };",
   "(async()=>{const result=await fetch('stream',{cache:'no-store'});const reader=result.body.getReader();while(true){const next=await reader.read();if(next.done)break;await new Promise(resolve=>terminal.write(next.value,resolve));}window.streamEnded=true;})().catch(()=>{window.streamFailed=true});",
 ].join('\n'));
-let live,br,ws,base,childExit=null,served=0,streamBytes=0;
+let live,br,ws,base,phase='setup',childExit=null,served=0,streamBytes=0;
 const server=createServer((req,res)=>{
   if(req.method!=='GET'||req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==new URL(base).host) {
     res.writeHead(404).end();return;
@@ -118,6 +119,7 @@ try {
     return v.result.value;
   }
   async function recordPhase(label, isReady, count, deadline) {
+    phase=label;
     console.log('Awaiting live terminal phase: '+label);
     await poll(async()=>{ const p=await probe(); return p?.visible&&isReady(p.buffer)&&isReady(p.painted)&&live?.exitCode===null; },deadline);
     for(let n=0;n<count;n++) {
@@ -138,6 +140,11 @@ try {
   await recordPhase('ls',t=>t.includes('$ chvm ls')&&t.includes('138.0.7204.185')&&!t.includes('chvm install'),9,16000);
   await recordPhase('install',t=>t.includes('$ chvm install 138')&&!t.includes('* installed'),8,6000);
   await recordPhase('progress',t=>t.includes('$ chvm install 138')&&/(Resolving|Downloading|Extracting|Verifying installation)/.test(t)&&!/[A-Za-z]:[\\/]/.test(t),4,65000);
+  phase='clear-between-commands';
+  assert.equal(await poll(async()=>readFile(join(scratch,'install-output-done'),'utf8'),65000),'done');
+  const cleared=await cdp('Runtime.evaluate',{expression:'window.clearBetweenCommands?.()',returnByValue:true});
+  assert.equal(cleared?.result?.value,true);
+  await writeFile(join(scratch,'gate-next-list'),'ok',{flag:'wx'});
   await recordPhase('installed',t=>t.includes('138.0.7204.185')&&t.includes('* installed')&&!t.includes('chvm open')&&!/[A-Za-z]:[\\/]/.test(t),10,85000);
   await recordPhase('open',t=>t.includes('$ chvm open 138')&&t.includes('Opening Chromium 138.0.7204.185')&&!/[A-Za-z]:[\\/]/.test(t),9,85000);
   await poll(async()=>childExit===0,21000);
@@ -146,7 +153,7 @@ try {
 } catch(error) {
   const p=await readFile(join(scratch,'shell-preflight.txt'),'utf8').catch(()=>null);
   const safePreflight=p && /^inputRedirected=(?:True|False);outputRedirected=(?:True|False)$/.test(p) ? p : 'missing or invalid';
-  console.error('Viewer refusal facts: '+JSON.stringify({served,childExit,streamBytes,safePreflight}));
+  console.error('Viewer refusal facts: '+JSON.stringify({phase,served,childExit,streamBytes,safePreflight}));
   throw error;
 } finally {
   ws?.close();

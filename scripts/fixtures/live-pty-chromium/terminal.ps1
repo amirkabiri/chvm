@@ -49,6 +49,8 @@ $env:NO_COLOR = $null
 $env:FORCE_COLOR = '1'
 chvm install 138
 Await-CaptureGate 'progress-end'
+[IO.File]::WriteAllText((Join-Path $root 'install-output-done'), 'done')
+Await-CaptureGate 'next-list'
 # The real completion message contains a runner-local path. Start a clean
 # terminal view for the installed table rather than republishing that path.
 $esc = [char]27
