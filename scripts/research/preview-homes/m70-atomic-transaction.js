@@ -111,6 +111,15 @@ for (const path of Object.keys(packed)) {
 }
 need(Object.keys(packed).length === 296, 'wrong compiled inventory size');
 
+function memberModeReason(kind, expected, actual) {
+  if ((kind !== 'file' && kind !== 'directory' && kind !== 'link') ||
+      ![expected, actual].every(mode => Number.isInteger(mode) && mode >= 0 && mode <= 0xffff)) {
+    return 'member mode refused';
+  }
+  const octal = mode => ('000000' + mode.toString(8)).slice(-6);
+  return 'member mode refused: ' + kind + ' ' + octal(expected) + ' ' + octal(actual);
+}
+
 function atstat(parent, name, fd, row, device) {
   const statBuf = $.calloc(1, 144), aclFlag = $.calloc(1, 4);
   const sec = $.filesec_init();
@@ -128,7 +137,7 @@ function atstat(parent, name, fd, row, device) {
     const want = row[0] === 'file' ? 0x8000 | row[1] : row[0] === 'directory' ? 0x41c0 : 0xa1ff;
     const owner = (b[16] | (b[17] << 8) | (b[18] << 16) | (b[19] << 24)) >>> 0;
     need(owner === uid, 'member owner refused');
-    need(mode === want, 'member mode refused');
+    if (mode !== want) need(false, memberModeReason(row[0], want, mode));
     need(b.slice(0, 4).join(',') === device, 'member device refused');
     need(b.slice(8, 16).some(x => x !== 0), 'member inode refused');
     if (row[0] !== 'directory') need(b[6] === 1 && b[7] === 0, 'hardlink refused');

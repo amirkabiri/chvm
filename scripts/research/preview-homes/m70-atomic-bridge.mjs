@@ -37,6 +37,8 @@ const reasons = [
   ['atomic no-replace commit refused', 'exclusive-rename'],
 ];
 function jxaReason(value) {
+  const mode = value.match(/(?:^|[\s:])member mode refused: (file|directory|link) ([01][0-7]{5}) ([01][0-7]{5})(?=$|[\s(])/);
+  if (mode && mode[2] !== mode[3]) return 'member-mode:' + mode.slice(1).join(':');
   for (const [marker, code] of reasons) if (value.includes(marker)) return code;
   if (/couldn['’]?t (?:get|find) symbol|symbol.+not found|no such function/i.test(value)) return 'bridge-symbol';
   return null;
@@ -70,7 +72,7 @@ function run() {
   phase = 'script-digest';
   const input = readFileSync(new URL('./m70-atomic-transaction.js', import.meta.url));
   assert.equal(createHash('sha256').update(input).digest('hex'),
-    '787af9aea0099a1b47eb250959512eb330380311e0b2d4af15ed142b13992781');
+    '596cceb01fd5d52c92bff91b385055e9acc9c5682e967589cdbc6736491f1dc7');
   phase = 'interpreter-spawn';
   const r = spawnSync(interpreter, ['-l', 'JavaScript', '-'], {
     ...options, input, stdio: ['pipe', 'pipe', 'pipe', ...fds, 'pipe'],

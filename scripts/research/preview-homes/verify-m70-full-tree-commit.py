@@ -348,7 +348,8 @@ def exercise_transaction(anchor, generated, expected, acl, repo, node, scratch):
                                      check=False, env={"HOME": str(scratch), "PATH": "/usr/bin:/bin", "LC_ALL": "C"})
                 if run.returncode != 0:
                     code = run.stderr.removeprefix("bridge:").removesuffix("\n")
-                    if code not in BRIDGE_CODES or run.stderr != "bridge:" + code + "\n":
+                    mode = re.fullmatch(r"member-mode:(file|directory|link):[01][0-7]{5}:[01][0-7]{5}", code)
+                    if (code not in BRIDGE_CODES and not mode) or run.stderr != "bridge:" + code + "\n":
                         code = "unclassified-child"
                     raise Refused(PHASE + ":" + code)
                 check(run.stderr == "" and run.stdout == operation + "\n", "unexpected bridge response")
