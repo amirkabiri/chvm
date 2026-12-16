@@ -27,10 +27,13 @@ chvm which 153.9.0esr --provider firefox-mozilla --json
 Only Firefox ESR `153.9.0esr` can be opened through chvm. Use a non-root graphical Linux x64 session. The packaged CLI was tested on Ubuntu 24.04 x64 with a private X11 display; macOS, Windows, Wayland-only sessions, and other ESR versions were not verified for managed launch.
 
 ```sh
-export CHVM_HOME="$(mktemp -d)"
-chvm install 153.9.0esr --provider firefox-mozilla
-chvm open 153.9.0esr --provider firefox-mozilla
+preview_home="$(mktemp -d)" &&
+  test -n "$preview_home" &&
+  CHVM_HOME="$preview_home" chvm install 153.9.0esr --provider firefox-mozilla &&
+  CHVM_HOME="$preview_home" chvm open 153.9.0esr --provider firefox-mozilla
 ```
+
+Run the block together. If setup or install fails, stop rather than running `open` separately.
 
 `open` checks the exact installed files and launches a blank page. It never installs or substitutes a browser. “Launch dispatched” means Firefox started as a process, not that its window is ready. If the installed files changed, repeat the commands with a new empty private `CHVM_HOME` and leave the old installation alone. chvm does not disable Firefox’s own updater.
 
