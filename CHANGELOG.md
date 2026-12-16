@@ -1,3 +1,14 @@
+## [1.21.3](https://github.com/amirkabiri/chvm/compare/v1.21.2...v1.21.3) (2026-12-16)
+
+### 🐛 Bug Fixes
+
+* **update:** explain when a Chromium catalog is empty ([#585](https://github.com/amirkabiri/chvm/issues/585)) ([580d9b0](https://github.com/amirkabiri/chvm/commit/580d9b064eb6bbede7aba9abfcfdf9861ad65876))
+
+### 📚 Documentation
+
+* isolate the Mac quickstart and show verified Linux coverage ([#570](https://github.com/amirkabiri/chvm/issues/570)) ([32acfc7](https://github.com/amirkabiri/chvm/commit/32acfc7d1ddf98c7aabbb1e72636f78b3b1fb2ad))
+* use a separate temporary home for Mac preview tests ([d3231a8](https://github.com/amirkabiri/chvm/commit/d3231a8d4820f968f9d43a1c5236034430436b33))
+
 ## [1.21.2](https://github.com/amirkabiri/chvm/compare/v1.21.1...v1.21.2) (2026-12-15)
 
 ### 🐛 Bug Fixes
