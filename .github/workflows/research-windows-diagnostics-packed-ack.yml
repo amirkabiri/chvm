@@ -1,0 +1,77 @@
+name: Private Windows diagnostics wrapper phase timing
+
+on:
+  pull_request:
+    types: [opened]
+    paths:
+      - '.github/workflows/research-windows-diagnostics-packed-ack.yml'
+      - 'scripts/research/windows-diagnostics-packed-ack/**'
+
+permissions:
+  contents: read
+
+jobs:
+  fixture:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/windows-diagnostics-wrapper-phases' && github.run_attempt == '1'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 93c7201fddafd047f8ac836b63fc824e5dc5dfb5
+          path: qualified-windows-input
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8923bd34abbb0857ce0fc3474b7d78daf610afa2
+          path: subject
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: 'subject/.node-version'
+          cache: pnpm
+          cache-dependency-path: 'subject/pnpm-lock.yaml'
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+        working-directory: subject
+      - run: pnpm build
+        working-directory: subject
+      - name: Install exact ordinary and private candidate packages and exercise built update
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne [System.Runtime.InteropServices.Architecture]::X64) { throw 'Windows x64 required' }
+          $env:CHVM_PROOF_KNOWN_LOCAL = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+          if (-not $env:CHVM_PROOF_KNOWN_LOCAL) { throw 'Known LocalAppData unavailable' }
+          $nodeDir = Split-Path (Get-Command node.exe).Source
+          $env:CHVM_PROOF_NPM_CLI = Join-Path $nodeDir 'node_modules\npm\bin\npm-cli.js'
+          if (-not (Test-Path -LiteralPath $env:CHVM_PROOF_NPM_CLI -PathType Leaf)) { throw 'Bundled npm missing' }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $msvc = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $msvc) { throw 'MSVC missing' }
+          $env:CHVM_TEST_VCVARS = Join-Path $msvc 'VC\Auxiliary\Build\vcvars64.bat'
+          $slot = Join-Path $env:RUNNER_TEMP ('chvm actual update join ' + [Guid]::NewGuid().ToString('N'))
+          New-Item -Path $slot -ItemType Directory | Out-Null
+          $env:CHVM_TEST_SLOT = $slot
+          try {
+            cmd.exe /d /c qualified-windows-input\scripts\research\windows-diagnostics-private-package\compile.cmd
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned fixture build failed' }
+            $proofRoot = (Resolve-Path qualified-windows-input).Path
+            $fixture = (Resolve-Path scripts/research/windows-diagnostics-packed-ack/verify.mjs).Path
+            node $fixture --wrapper-phase-self-test
+            if ($LASTEXITCODE -ne 0) { throw 'Inert wrapper phase checks failed' }
+            Push-Location subject
+            try {
+              $sha = (git rev-parse HEAD).Trim()
+              if ($sha -ne '8923bd34abbb0857ce0fc3474b7d78daf610afa2') { throw 'Exact subject changed' }
+              node $fixture $slot $proofRoot (Join-Path $slot 'history-win-x64.exe') $sha
+              if ($LASTEXITCODE -ne 0) { throw 'Private packed ACK proof failed' }
+            } finally { Pop-Location }
+          } finally {
+            Remove-Item -LiteralPath $slot -Recurse -Force
+          }
