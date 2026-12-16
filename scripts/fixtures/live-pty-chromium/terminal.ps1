@@ -45,18 +45,13 @@ Await-CaptureGate 'ls-end'
 
 Write-Host '$ chvm install 138' -ForegroundColor Cyan
 Await-CaptureGate 'install-end'
-# The command receives EOF, not the unused ConPTY input handle. Its
-# ordinary stdout/stderr still go directly to the real terminal.
-$plain = [Diagnostics.ProcessStartInfo]::new((Get-Command node.exe -CommandType Application | Select-Object -First 1).Source)
-$plain.UseShellExecute = $false
-$plain.RedirectStandardInput = $true
-$plain.Arguments = '"' + $env:CHVM_DEMO_CLI + '" install 138'
-$installChild = [Diagnostics.Process]::Start($plain)
-$installChild.StandardInput.Close()
+# Relay the plain command's live streams into this terminal. Neither the
+# child input nor its progress renderer should control the capture console.
 [IO.File]::WriteAllText((Join-Path $root 'install-child-started'), 'yes')
-if (-not $installChild.WaitForExit(115000)) { $installChild.Kill(); throw 'Plain install exceeded the recording window.' }
-[IO.File]::WriteAllText((Join-Path $root 'install-child-status'), $installChild.ExitCode.ToString([Globalization.CultureInfo]::InvariantCulture))
-if ($installChild.ExitCode -ne 0) { throw 'Plain install failed.' }
+& node (Join-Path $PSScriptRoot 'relay-install.mjs') $env:CHVM_DEMO_CLI
+$plainStatus = $LASTEXITCODE
+[IO.File]::WriteAllText((Join-Path $root 'install-child-status'), $plainStatus.ToString([Globalization.CultureInfo]::InvariantCulture))
+if ($plainStatus -ne 0) { throw 'Plain install failed.' }
 Await-CaptureGate 'progress-end'
 [IO.File]::WriteAllText((Join-Path $root 'install-output-done'), 'done')
 Await-CaptureGate 'next-list'
