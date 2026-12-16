@@ -1,0 +1,41 @@
+name: Windows ARM64 Chromium r1773903 static qualification
+
+on:
+  push:
+    branches: ['test/windows-arm64-r1773903-static']
+    paths:
+      - '.github/workflows/research-windows-arm64-r1773903-static.yml'
+      - 'scripts/research/windows-arm64-r1773903-static.py'
+
+permissions:
+  contents: read
+
+jobs:
+  static-qualification:
+    if: github.repository == 'amirkabiri/chvm' && github.ref == 'refs/heads/test/windows-arm64-r1773903-static' && github.event.created == true && github.event.deleted == false && github.run_attempt == '1'
+    runs-on: windows-11-vs2026-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Verify native ARM64 and inspect only pinned Chromium archive data
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          if ($PSVersionTable.PSVersion -lt [version]'7.4') { throw 'Binary-transparent native pipeline unavailable' }
+          $source = 'scripts/research/windows-arm64-r1773903-static.py'
+          $pin = 'ede251d58f4ea83f6506b1f9cd8c03be919028a8'
+          $actual = & git rev-parse --verify "HEAD:$source"
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $pin) { throw 'Exact reviewed Python source required' }
+          $python = Get-Command python.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
+          $proof = @(& git cat-file blob $pin | & $python.Path -I -B -)
+          if ($LASTEXITCODE -ne 0 -or $proof.Count -ne 2 -or
+              $proof[0] -cne 'Inert PE resource and archive controls passed.' -or
+              $proof[1] -cne 'r1773903: native Windows ARM64 interpreter, exact archive digests, 259 members, three ARM64 PE32+ headers, chrome.exe fixed file version 162.0.8220.0. No browser execution or signing claim.') {
+            throw 'No exact ARM64 static qualification evidence'
+          }
+          $proof | Write-Output
