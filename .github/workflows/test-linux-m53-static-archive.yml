@@ -1,0 +1,105 @@
+name: Linux Chromium 53 archive and ELF preflight
+on:
+  push:
+    branches:
+      - test/linux-m53-static-archive-proof
+permissions:
+  contents: read
+jobs:
+  jammy-static:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify the generation-pinned archive and inspect one non-executable ELF
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, json, os, re, stat, subprocess, tempfile, zipfile
+          from pathlib import Path
+          
+          assert os.geteuid() != 0
+          assert os.uname().machine == 'x86_64'
+          assert 'VERSION_ID="22.04"' in Path('/etc/os-release').read_text().splitlines()
+          print(json.dumps(dict(os='Ubuntu 22.04', architecture=os.uname().machine,
+                                kernel=os.uname().release, image=os.getenv('ImageVersion','unknown'))))
+          generation = '1465618729808000'
+          expected_size = 83962222
+          expected_md5 = 'AzzmgQ+gQOeO30S76nRRRQ=='
+          expected_crc = '/M/yyw=='
+          url = ('https://storage.googleapis.com/chromium-browser-snapshots/Linux_x64/'
+                 f'399362/chrome-linux.zip?generation={generation}')
+          
+          def crc_table():
+              table = []
+              for n in range(256):
+                  c = n
+                  for _ in range(8):
+                      c = (c >> 1) ^ (0x82F63B78 if c & 1 else 0)
+                  table.append(c)
+              return table
+          
+          def crc_update(table, crc, chunk):
+              for value in chunk:
+                  crc = table[(crc ^ value) & 255] ^ (crc >> 8)
+              return crc
+          
+          table = crc_table()
+          assert crc_update(table, 0xFFFFFFFF, b'123456789') ^ 0xFFFFFFFF == 0xE3069283
+          old_umask = os.umask(0o077)
+          try:
+              with tempfile.TemporaryDirectory(prefix='m53-static-', dir=os.environ['RUNNER_TEMP']) as scratch:
+                  path = Path(scratch)
+                  archive = path / 'archive.zip'
+                  headers = path / 'archive.headers'
+                  subprocess.run(["/usr/bin/curl", "--fail", "--silent", "--show-error", "--proto", "=https",
+                                  "--max-time", "100", "--max-filesize", str(expected_size), "--dump-header",
+                                  str(headers), "--output", str(archive), url], check=True)
+                  observed = re.findall(r'(?im)^x-goog-generation:\s*([0-9]+)\s*$', headers.read_text())
+                  assert observed == [generation]
+                  assert archive.stat().st_size == expected_size
+                  with archive.open('rb') as f:
+                      dig = hashlib.sha256()
+                      md5 = hashlib.md5(usedforsecurity=False)
+                      crc = 0xFFFFFFFF
+                      for chunk in iter(lambda: f.read(1024 * 1024), b''):
+                          dig.update(chunk)
+                          md5.update(chunk)
+                          crc = crc_update(table, crc, chunk)
+                      assert base64.b64encode(md5.digest()).decode('ascii') == expected_md5
+                      assert base64.b64encode((crc ^ 0xFFFFFFFF).to_bytes(4, 'big')).decode('ascii') == expected_crc
+                      recorded_sha256 = dig.hexdigest()
+                  binary = path / 'readelf-input'
+                  with zipfile.ZipFile(archive) as z:
+                      entries = z.infolist()
+                      assert len(entries) <= 512 and sum(i.file_size for i in entries) <= 350_000_000
+                      match = [i for i in entries if i.filename == 'chrome-linux/chrome']
+                      assert len(match) == 1
+                      item, = match
+                      assert not item.is_dir() and stat.S_ISREG(item.external_attr >> 16)
+                      assert 20 <= item.file_size <= 200_000_000
+                      with z.open(item) as f, binary.open('xb') as out:
+                          size = 0
+                          while chunk := f.read(1024 * 1024):
+                              size += len(chunk)
+                              assert size <= item.file_size
+                              out.write(chunk)
+                      assert size == item.file_size
+                  assert binary.stat().st_mode & 0o777 == 0o600
+                  with binary.open('rb') as f:
+                      header = f.read(20)
+                  assert header[:6] == b'\x7fELF\x02\x01' and header[18:20] == b'\x3e\x00'
+                  env = dict(os.environ, LC_ALL='C')
+                  dyn = subprocess.check_output(['/usr/bin/readelf','--dynamic',str(binary)], env=env, text=True)
+                  needed = sorted(set(re.findall(r'\(NEEDED\).*?\[([^\]]+)\]', dyn)))
+                  assert needed and len(needed) < 70
+                  assert all(re.fullmatch(r'[A-Za-z0-9._+-]{1,80}', n) for n in needed)
+                  cache = subprocess.check_output(['/sbin/ldconfig','-p'], env=env, text=True)
+                  available = set(re.findall(r'^\s*([A-Za-z0-9._+-]+)\s+\([^\n]*x86-64[^\n]*\)\s+=>', cache, re.M))
+                  assert 'libc.so.6' in available
+                  missing = [n for n in needed if n not in available]
+                  print(json.dumps(dict(revision=399362, generation=generation, archiveBytes=expected_size,
+                                        archiveSha256=recorded_sha256, checkedCrc32c=expected_crc, elfBytes=size,
+                                        directNeeded=len(needed), missingFromX64LoaderCache=missing, browserExecuted=False)))
+          finally:
+              os.umask(old_umask)
+          PY
