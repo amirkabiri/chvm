@@ -1,3 +1,13 @@
+## [1.21.4](https://github.com/amirkabiri/chvm/compare/v1.21.3...v1.21.4) (2026-12-16)
+
+### 🐛 Bug Fixes
+
+* **ls:** distinguish catalog channels from browser editions ([#575](https://github.com/amirkabiri/chvm/issues/575)) ([0070deb](https://github.com/amirkabiri/chvm/commit/0070deb492380fc4a48e5c4e17adf92f1ed98507))
+
+### 📚 Documentation
+
+* clarify when documentation ships to npm ([#586](https://github.com/amirkabiri/chvm/issues/586)) ([21cbb6f](https://github.com/amirkabiri/chvm/commit/21cbb6f1ddc69e4097f2202673c2829ab86737e6))
+
 ## [1.21.3](https://github.com/amirkabiri/chvm/compare/v1.21.2...v1.21.3) (2026-12-16)
 
 ### 🐛 Bug Fixes
