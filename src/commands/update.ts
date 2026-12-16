@@ -15,6 +15,7 @@ import { join } from 'path';
 
 const MANIFEST_TTL_MS = 60 * 60 * 1000;
 const MANIFEST_TIMEOUT_SECONDS = 30;
+const EMPTY_CATALOG = 'No Chromium versions are available in this catalog.';
 // All served catalogs are under 40 KiB. Allow room for substantially wider
 // coverage while bounding decoded data before JSON parsing.
 const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
@@ -156,7 +157,9 @@ export async function updateCommand(
       const length = await freshManifestLength(path, requireNonEmpty);
       if (length !== undefined) {
         console.log(
-          chalk.green(`Using cached list (${length} versions). Use --force to refresh.`)
+          length === 0
+            ? chalk.yellow(`Using cached list. ${EMPTY_CATALOG} Use --force to refresh.`)
+            : chalk.green(`Using cached list (${length} versions). Use --force to refresh.`)
         );
         return { ok: true };
       }
@@ -174,9 +177,11 @@ export async function updateCommand(
       if (requireNonEmpty && data.length === 0)
         throw new Error('Empty Chromium version manifest; existing cache left unchanged.');
       await replaceManifest(chvmHome, path, data);
-      spinner.succeed(
-        chalk.green(`Updated! ${data.length} versions available.`)
-      );
+      if (data.length === 0) {
+        spinner.info(chalk.yellow(EMPTY_CATALOG));
+      } else {
+        spinner.succeed(chalk.green(`Updated! ${data.length} versions available.`));
+      }
       return { ok: true };
     } catch (error) {
       spinner.fail(chalk.red(`Failed to update: ${(error as Error).message}`));
