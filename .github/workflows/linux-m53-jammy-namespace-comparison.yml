@@ -1,0 +1,137 @@
+name: Linux M53 bounded startup diagnostic
+
+on:
+  push:
+    branches:
+      - test/linux-m53-jammy-namespace-comparison
+
+permissions:
+  contents: read
+
+jobs:
+  paired-native-window:
+    if: github.repository == 'amirkabiri/chvm' && github.run_attempt == '1'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Admit the measured runner and add only verified GTK and fixture dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          test "$ID $VERSION_ID" = 'ubuntu 22.04'
+          case "${ImageVersion:-}" in
+            20261207.385.1|20261213.390.1) ;;
+            *) echo 'Unqualified Ubuntu runner image.' >&2; exit 1 ;;
+          esac
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" -ne 0
+          printf 'Admitted stock image %s / %s\n' "$ImageVersion" "$(uname -r)"
+          /usr/bin/python3 -I scripts/research/linux-render-readiness/m53-jammy-namespace-comparison.py --self-test
+          test "$(dpkg-query -W -f='${Version}' xvfb)" = '2:21.1.4-2ubuntu1.7~22.04.16'
+          test "$(dpkg-query -W -f='${Version}' xauth)" = '1:1.1-1build2'
+          pins=(
+            libgtk2.0-0=2.24.33-2ubuntu2.1 libgtk2.0-common=2.24.33-2ubuntu2.1
+            xdotool=1:3.20160805.1-4 libxdo3=1:3.20160805.1-4
+          )
+          targets=(
+            libgtk2.0-0=2.24.33-2ubuntu2.1 libgtk2.0-common=2.24.33-2ubuntu2.1
+            xdotool=1:3.20160805.1-4
+          )
+          exact_ui() {
+            local pin
+            for pin in "${targets[@]}"; do
+              [[ "$(dpkg-query -W -f='${Version}' "${pin%=*}" 2>/dev/null)" == "${pin#*=}" ]] || return 1
+            done
+          }
+          security_state() {
+            local path
+            for path in /sys/module/apparmor/parameters/enabled /proc/sys/kernel/unprivileged_userns_clone /proc/sys/kernel/apparmor_restrict_unprivileged_userns; do
+              if [ -r "$path" ]; then printf '%s=' "$path"; cat "$path"; fi
+            done
+          }
+          before_security="$(security_state)"
+          test "$(dpkg-query -W -f='${db:Status-Abbrev}' libgconf-2-4)" = 'ii '
+          if ! exact_ui; then
+            # #541 used stock APT to add these packages; only signed Ubuntu sources
+            # and only pinned, previously qualified X11 fixture packages plus the two GTK packages are permitted here.
+            sources="$(mktemp --suffix=.list "$RUNNER_TEMP/m53-deps.XXXXXXXX")"
+            trap 'rm -f -- "$sources"' EXIT
+            chmod 0644 "$sources"
+            printf '%s\n' \
+              'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu jammy main universe' \
+              'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu jammy-updates main universe' \
+              'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu jammy-security main universe' \
+              > "$sources"
+            apt=(apt-get -o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=-)
+            timeout 55s sudo "${apt[@]}" update -q
+            # Leave already-installed stock libraries in place. Only additions with
+            # an exact reviewed archive version are admitted after simulation.
+            plan="$(timeout 20s "${apt[@]}" -s install --no-install-recommends --no-remove "${targets[@]}")"
+            grep -E '^(Inst |Remv |[0-9]+ upgraded)' <<<"$plan" || :
+            grep -Eq '^0 upgraded, [0-9]+ newly installed, 0 to remove ' <<<"$plan" || {
+              echo 'Refusing a plan with replacements, removals or unresolved actions.' >&2; exit 1;
+            }
+            added=()
+            while read -r name version; do
+              [[ -n "$name" ]] || continue
+              name="${name%:amd64}"
+              if ! printf '%s\n' "${pins[@]}" | grep -Fxq -- "$name=$version"; then
+                echo "Refusing an unreviewed package pin: $name=$version" >&2
+                exit 1
+              fi
+              if [[ "$(dpkg-query -W -f='${db:Status-Abbrev}' "$name" 2>/dev/null || :)" == 'ii ' ]]; then
+                echo 'Refusing a replacement of an existing package.' >&2
+                exit 1
+              fi
+              added+=("$name=$version")
+            done < <(awk '$1=="Inst" { if ($3 !~ /^\(/) print $2, "unexpected"; else { sub(/^\(/,"",$3); print $2,$3; } }' <<<"$plan")
+            test "${#added[@]}" -gt 0
+            timeout 60s sudo "${apt[@]}" install -q -y --no-install-recommends --no-remove --no-upgrade "${added[@]}"
+          fi
+          exact_ui
+          test "$before_security" = "$(security_state)"
+          printf 'GTK/fixture packages exact; observed security settings unchanged.\n'
+          /usr/bin/python3 -I -c 'import ctypes; ctypes.CDLL("libX11.so.6")'
+          for path in /usr/bin/xauth /usr/bin/xvfb-run /usr/bin/Xvfb /usr/bin/xdotool; do
+            test -x "$path"
+          done
+      - name: Stage two exact first-party objects (no executable launch)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          lab="$(mktemp -d "$RUNNER_TEMP/m53-jammy-gui.XXXXXXXX")"
+          printf 'M53_LAB=%s\n' "$lab" >> "$GITHUB_ENV"
+          stage() {
+            local slot=$1 bucket=$2 object=$3 generation=$4 bytes=$5
+            mkdir -m 700 "$lab/$slot"
+            curl --fail --silent --show-error --max-time 70 --max-filesize "$bytes" --proto '=https' \
+              --header 'Accept-Encoding: identity' --dump-header "$lab/$slot/headers" \
+              --output "$lab/$slot/browser.zip" \
+              "https://storage.googleapis.com/download/storage/v1/b/$bucket/o/$object?alt=media&generation=$generation"
+            tr -d '\r' < "$lab/$slot/headers" | grep -iq "^x-goog-generation: $generation$"
+          }
+          stage control 'chrome-for-testing-public' '159.0.8154.59%2Flinux64%2Fchrome-linux64.zip' '1796174843618660' '208943154'
+          stage candidate 'chromium-browser-snapshots' 'Linux_x64%2F399362%2Fchrome-linux.zip' '1465618729808000' '83962222'
+          /usr/bin/python3 -I scripts/research/linux-render-readiness/m53-jammy-namespace-comparison.py --stage "$lab"
+      - name: Run the maintained control before M53 in one disconnected X11 session
+        shell: bash
+        run: |
+          set -euo pipefail
+          host_net="$(readlink /proc/self/ns/net)"
+          sudo --non-interactive unshare --net -- /bin/bash -ceu '
+            /usr/sbin/ip link set lo up
+            exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i HOME="$2" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+              /usr/bin/xvfb-run -a --server-args="-screen 0 1024x768x24 -nolisten tcp" /bin/bash -ceu '"'"'
+                /usr/bin/env -i HOME="$1" PATH=/usr/bin:/bin LANG=C.UTF-8 DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
+                  /usr/bin/python3 -I "$2" --isolated "$1" "$3"
+              '"'"' sh "$2" "$3" "$4"
+          ' sh "$(id -un)" "$M53_LAB" "$GITHUB_WORKSPACE/scripts/research/linux-render-readiness/m53-jammy-namespace-comparison.py" "$host_net"
+      - name: Remove disposable session and archives
+        if: always() && env.M53_LAB != ''
+        shell: bash
+        run: rm -rf -- "$M53_LAB"
