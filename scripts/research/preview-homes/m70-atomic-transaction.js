@@ -134,7 +134,8 @@ function atstat(parent, name, fd, row, device) {
     }
     const b = bytes(statBuf, 104);
     const mode = (b[4] | (b[5] << 8));
-    const want = row[0] === 'file' ? 0x8000 | row[1] : row[0] === 'directory' ? 0x41c0 : 0xa1ff;
+    // The local scratch stager creates links under umask 077; ZIP link modes are not applied.
+    const want = row[0] === 'file' ? 0x8000 | row[1] : row[0] === 'directory' ? 0x41c0 : 0xa1c0;
     const owner = (b[16] | (b[17] << 8) | (b[18] << 16) | (b[19] << 24)) >>> 0;
     need(owner === uid, 'member owner refused');
     if (mode !== want) need(false, memberModeReason(row[0], want, mode));

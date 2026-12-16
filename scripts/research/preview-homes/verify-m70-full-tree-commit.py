@@ -173,6 +173,11 @@ def expected_stream(stream, known_links):
     return table
 
 
+def staged_link_mode(mode):
+    # The scratch stager inherits umask 077; local symlink mode must be exact.
+    return mode == (stat.S_IFLNK | 0o700)
+
+
 def verify(root, name, expected, acl, previsit=None, *, stage_fd=None):
     """Observer only: same-device identity and closed contents at observation points."""
     tree = {}
@@ -205,6 +210,7 @@ def verify(root, name, expected, acl, previsit=None, *, stage_fd=None):
                 previsit(directory, child, rel)
             same(directory, child, seen)
             if row.kind == "link":
+                check(staged_link_mode(seen.st_mode), "unexpected staged link mode")
                 check(stat.S_ISLNK(seen.st_mode) and seen.st_nlink == 1 and
                       os.readlink(child, dir_fd=directory) == row.value, "unexpected link")
             else:
@@ -247,6 +253,10 @@ def report_link_modes(label, observations):
 
 
 def inert_controls(root, acl):
+    check(staged_link_mode(0o120700) and
+          all(not staged_link_mode(mode) for mode in (0o120777, 0o120701, 0o120600, 0o100700, 0o040700)),
+          "synthetic link mode controls")
+    print("Independent link mode controls: exactly 120700 admitted; five wrong modes refused.", flush=True)
     fixture = {
         "data": Entry("directory", 0o700),
         "data/file": Entry("file", 0o600, 2, hashlib.sha256(b"ok").hexdigest()),
