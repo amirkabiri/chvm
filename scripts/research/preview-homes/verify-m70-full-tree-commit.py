@@ -245,6 +245,27 @@ def verify(root, name, expected, acl, previsit=None, *, stage_fd=None):
     return observations
 
 
+def observe_member_opens(expected, counts):
+    # Independent openat probe: same SDK-asserted flags as the signed bridge.
+    # Record only a fixed kind and status. This observation never admits a member.
+    flags = {"directory": D, "file": F, "link": F | 0x00200000}  # Darwin O_SYMLINK
+
+    def observe(parent, name, rel):
+        if rel == ".":
+            return
+        kind = expected[rel].kind
+        try:
+            seen = nofollow_stat(parent, name)
+            with opened(name, flags[kind], parent) as fd:
+                result = "same-identity" if identity(os.fstat(fd)) == identity(seen) else "different-identity"
+        except OSError as error:
+            n = error.errno
+            result = f"errno-{n}" if type(n) is int and 0 < n <= 255 else "errno-unavailable"
+        counts[(kind, result)] += 1
+
+    return observe
+
+
 def report_link_modes(label, observations):
     # Independent descriptor-relative no-follow stat from verify(); expose no names.
     modes = Counter(row[3] for row in observations.values() if row[2] == stat.S_IFLNK)
@@ -376,7 +397,10 @@ def exercise_transaction(anchor, generated, expected, acl, repo, node, scratch):
             with opened(DEST, D, preview) as occupied:
                 occ = os.fstat(occupied)
                 PHASE = "occupied-before"
-                pre = verify(preview, STAGE, full, acl, stage_fd=staged)
+                open_counts = Counter()
+                pre = verify(preview, STAGE, full, acl, observe_member_opens(full, open_counts), stage_fd=staged)
+                print("Independent M70 member openat: " + ",".join(
+                    f"{kind}:{result}x{count}" for (kind, result), count in sorted(open_counts.items())), flush=True)
                 report_link_modes("M70 staged", pre)
                 call("occupied")
                 PHASE = "occupied-after"
