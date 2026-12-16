@@ -443,7 +443,7 @@ def observe(work, version, ua_version, expected, profile, exe, identity, lane, f
     server_fault = threading.Event()
     observed = {name: False for name in (
         'ownedVisibleWindow', 'pageGet', 'getExactVersion', 'getOwnedSocket',
-        'authorizedPageResponse', 'sawExactStaticTitle', 'sawActiveOwnedWindow', 'sawVisiblePixelPattern',
+        'authorizedPageResponse', 'sawExactStaticTitle', 'sawFocusedOwnedWindow', 'sawVisiblePixelPattern',
         'sawBrowserDescendant', 'sawRendererDescendant', 'sawExpectedSandboxOnRenderer', 'sawExactRendererImage',
     )}
 
@@ -531,6 +531,9 @@ def observe(work, version, ua_version, expected, profile, exe, identity, lane, f
             window = wait_for(visible, "visible-window-missing", timeout=12)
             assert run("xdotool", "getwindowpid", window) == str(broker)
             observed["ownedVisibleWindow"] = True
+            # This isolated Xvfb has no window manager. Focus only the window
+            # already proven to belong to the browser on this display.
+            run("xdotool", "windowfocus", "--sync", window, timeout=4)
             phase = "independent-gui-witnesses"
             suffixes = ("", " - Chromium", " - Google Chrome", " - Google Chrome for Testing")
             expires = time.monotonic() + 12
@@ -546,9 +549,9 @@ def observe(work, version, ua_version, expected, profile, exe, identity, lane, f
                     name = run("xdotool", "getwindowname", window)
                     exact_title_now = any(name == title + suffix for suffix in suffixes)
                     observed["sawExactStaticTitle"] |= exact_title_now
-                    active = subprocess.run(["xdotool", "getactivewindow"], text=True, capture_output=True, timeout=3)
+                    active = subprocess.run(["xdotool", "getwindowfocus", "-f"], text=True, capture_output=True, timeout=3)
                     active_now = active.returncode == 0 and active.stdout.strip() == window
-                    observed["sawActiveOwnedWindow"] |= active_now
+                    observed["sawFocusedOwnedWindow"] |= active_now
                     painted_now = active_now and owned_pixels(window, colors)
                     observed["sawVisiblePixelPattern"] |= painted_now
                     if renderer and active_now and painted_now and exact_title_now:
