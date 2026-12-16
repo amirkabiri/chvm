@@ -83,17 +83,46 @@ describe('chvm ls (bundled CLI)', () => {
       { version: '143.0.7448.0', chromium_main_branch_position: 1524024, channel: 'Canary' },
       version,
       { version: '159.0.8150.0', chromium_main_branch_position: 1701200, channel: 'Canary' },
+      { version: '158.0.8127.107', chromium_main_branch_position: 1697499, channel: 'Dev' },
     ];
     writeFileSync(join(home, 'available.json'), JSON.stringify(available));
-    const result = runBuiltCli(['ls'], home);
+    const env = { CHVM_APPLE_SILICON_PREVIEW: '0' };
+    const result = runBuiltCli(['ls'], home, env);
     expect(result.status).toBe(0);
-    const listed = result.stdout.split(/\r?\n/).map(line => line.split(/\s+/)[0]);
-    expect(listed.filter(label => available.some(row => row.version === label))).toEqual(
-      [available[4], available[0], available[1], available[2], available[3]].map(row => row.version),
+    expect(result.stdout).toContain('CATALOG CHANNEL');
+    expect(result.stdout).toContain('Catalog channel labels do not identify official Google Chrome binaries.');
+    const listed = result.stdout.split(/\r?\n/).map(line => line.split(/\s+/).slice(0, 2));
+    expect(listed.filter(([label]) => available.some(row => row.version === label))).toEqual(
+      [available[4], available[0], available[5], available[1], available[2], available[3]]
+        .map(row => [row.version, String(row.chromium_main_branch_position)]),
     );
-    const json = runBuiltCli(['ls', '--json'], home);
+    const json = runBuiltCli(['ls', '--json'], home, env);
     expect(json.status).toBe(0);
     expect(JSON.parse(json.stdout)).toEqual({ available, installed: {} });
+  });
+
+
+  const onAppleSilicon = process.platform === 'darwin' && process.arch === 'arm64' ? it : it.skip;
+  onAppleSilicon('distinguishes mapped Stable snapshots, unmapped catalog labels and Preview in EAP', () => {
+    const mapped = { version: '158.0.8127.107', chromium_main_branch_position: 1697500, channel: 'Stable' };
+    const unmapped = { version: '158.0.8127.99', chromium_main_branch_position: null, channel: 'Stable' };
+    writeFileSync(join(home, 'available.json'), JSON.stringify([unmapped, mapped]));
+
+    const env = { CHVM_APPLE_SILICON_PREVIEW: '1' };
+    const result = runBuiltCli(['ls'], home, env);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toContain('CATALOG CHANNEL');
+    expect(result.stdout).toMatch(/^158\.0\.8127\.107[ \t]+1697500[ \t]+Stable \(snapshot\)\r?$/m);
+    expect(result.stdout).toMatch(/^158\.0\.8127\.99[ \t]+-[ \t]+Stable\r?$/m);
+    expect(result.stdout).toMatch(/^70\.0\.3538\.0[ \t]+587811[ \t]+Preview\r?$/m);
+    expect(result.stdout).toContain('Preview marks a fallback Chromium snapshot.');
+    const json = JSON.parse(runBuiltCli(['ls', '--json'], home, env).stdout);
+    expect(json.available.filter(({ version }: { version: string }) => version.startsWith('158.'))).toEqual([unmapped, mapped]);
+    expect(json.available).toContainEqual({
+      version: '70.0.3538.0', chromium_main_branch_position: 587811,
+      channel: 'Preview', appleSiliconPreview: true,
+    });
   });
 
   it('emits empty structured JSON before the first update', () => {
