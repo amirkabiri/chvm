@@ -11,7 +11,7 @@ permissions:
 jobs:
   held-tree:
     if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/darwin-m70-native-inventory' && (github.run_attempt == '1' || github.run_attempt == '2')
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
@@ -29,7 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(uname -s):$(uname -m)" == Darwin:arm64 && "$(id -u)" != 0 ]]
-          [[ "$(sw_vers -productVersion)" == 15.* ]]
+          [[ "$(sw_vers -productVersion)" == 26.* ]]
           umask 077
           scratch="$(mktemp -d "$RUNNER_TEMP/chvm-m70-held.XXXXXXXX")"
           sha='2878816a49e2eeaac4f9e689d05668eb51d0e5e0d1c071756d3a4dfcf35cfcd0'
