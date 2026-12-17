@@ -1,0 +1,60 @@
+name: Research published Chromium 50 and 92 installs on macOS 27
+on:
+  push:
+    branches: [research/macos27-published-m50-m92]
+    paths: [.github/workflows/research-macos27-published-m50-m92.yml]
+permissions:
+  contents: read
+jobs:
+  published-edges-install:
+    if: github.repository == 'amirkabiri/chvm'
+    runs-on: xcode-27
+    timeout-minutes: 8
+    env:
+      CHVM_TELEMETRY: 'off'
+      CHVM_DISABLE_UPDATE_CHECK: '1'
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          ref: 64e29d2d3f65b2bfd064f3ce366811369616e414
+          persist-credentials: false
+          sparse-checkout: scripts/check-packed-eap.py
+          sparse-checkout-cone-mode: false
+      - name: Verify exact published tar and normal install and lookup only
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(/usr/bin/uname -m)" == arm64 ]]
+          [[ "$(/usr/bin/sw_vers -productVersion)" == 27.* ]]
+          /usr/bin/sw_vers
+          printf 'image_os=%s image_version=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+          test "$(node -p 'process.platform + "/" + process.arch')" = darwin/arm64
+          scratch="$(/usr/bin/mktemp -d "$RUNNER_TEMP/chvm-published-edges.XXXXXX")"
+          trap '/bin/rm -rf "$scratch"' EXIT
+          cd "$scratch"
+          version=1.21.4
+          npm pack --ignore-scripts --quiet --cache "$scratch/npm-cache" --registry=https://registry.npmjs.org/ "chvm@$version"
+          tar="./chvm-$version.tgz"
+          actual="$(node -e 'const fs=require("node:fs"),c=require("node:crypto"); process.stdout.write("sha512-"+c.createHash("sha512").update(fs.readFileSync(process.argv[1])).digest("base64"));' "$tar")"
+          test "$actual" = 'sha512-XhbLNbXtVChcblnFt6I3gNswE/PuhTnaSiSdwOVmle3V6f7zbTCH2gtUjswU8zyqKVQfv0v4o3v3EYXnHLCEww=='
+          printf 'matched_published_integrity=%s\n' "$actual"
+          npm install --offline --ignore-scripts --no-save --no-package-lock --cache "$scratch/npm-cache" "$tar"
+          export CHVM_HOME="$scratch/isolated-browser-home"
+          export CHVM_PREVIEW_PYTHON="$(command -v python3)"
+          "$CHVM_PREVIEW_PYTHON" -I -B -c 'import sys; assert sys.version_info >= (3, 11)'
+          cli="$scratch/node_modules/.bin/chvm"
+          test "$("$cli" --version)" = "$version"
+          "$CHVM_PREVIEW_PYTHON" "$GITHUB_WORKSPACE/scripts/check-packed-eap.py" "$cli"
+          test ! -e "$CHVM_HOME/installed.json"
+          for row in '50:50.0.2661.0:378085:x86_64' '92:92.0.4506.0:882387:arm64'; do
+            IFS=: read -r major full revision expected <<< "$row"
+            "$cli" install "$major"
+            binary="$("$cli" which "$full")"
+            test "$("$cli" which "$revision")" = "$binary"
+            node -e 'const a=require("node:assert/strict"),f=require("node:fs"),p=require("node:path"); const root=f.realpathSync(process.env.CHVM_HOME), file=f.realpathSync(process.argv[1]), relative=p.relative(root,file); a.ok(relative && !p.isAbsolute(relative) && relative.split(p.sep)[0]!==".."); a.ok(f.statSync(file).isFile());' "$binary"
+            architecture="$(/usr/bin/lipo -archs "$binary")"
+            test "$architecture" = "$expected"
+            "$cli" ls --json > catalog.json
+            node -e 'const a=require("node:assert/strict"),q=JSON.parse(require("node:fs").readFileSync("catalog.json","utf8")); a.equal(q.installed[process.argv[1]].revision,process.argv[2]);' "$full" "$revision"
+            printf 'published_chvm=%s chromium=%s revision=%s architecture=%s browser_started=false\n' "$version" "$full" "$revision" "$architecture"
+          done
