@@ -1,0 +1,51 @@
+name: Research stock macOS 27 browser signatures
+on:
+  push:
+    branches: [research/macos27-stock-chrome-signature]
+    paths: [.github/workflows/research-macos27-stock-chrome-signature.yml]
+permissions: {}
+jobs:
+  signatures:
+    runs-on: xcode-27
+    timeout-minutes: 6
+    steps:
+      - name: Observe fixed installed app signatures without launch
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(/usr/bin/uname -m)" == arm64 ]]
+          [[ "$(/usr/bin/sw_vers -productVersion)" == 27.* ]]
+          /usr/bin/sw_vers
+          printf 'image_os=%s image_version=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+          check_app() {
+            local label="$1" app="$2" bundle="$3" team="$4" exe="$5"
+            local plist="$app/Contents/Info.plist" binary="$app/Contents/MacOS/$exe"
+            local version architectures requirement rc
+            [[ -d "$app" && ! -L "$app" && -f "$plist" && ! -L "$plist" && -f "$binary" && ! -L "$binary" ]] || return 20
+            [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" == "$bundle" ]] || return 21
+            [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")" == "$exe" ]] || return 22
+            version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" || return 23
+            architectures="$(/usr/bin/lipo -archs "$binary")" || return 24
+            printf 'app=%s version=%s architectures=%s\n' "$label" "$version" "$architectures"
+            [[ " $architectures " == *" arm64 "* ]] || return 25
+            if [[ "$label" == Chrome ]]; then
+              case "$version" in
+                158.0.8127.37|159.0.8154.108) ;;
+                *) printf 'Chrome image drift; no strict check for this comparison\n'; return 26 ;;
+              esac
+            fi
+            requirement="anchor apple generic and identifier = \"$bundle\" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"$team\""
+            if /usr/bin/codesign --verify --strict --all-architectures -R="$requirement" "$app"; then
+              printf 'strict_signature_%s=pass\n' "$label"
+              return 0
+            else
+              rc=$?
+              printf 'strict_signature_%s=fail exit=%s\n' "$label" "$rc"
+              return 27
+            fi
+          }
+          chrome=0 firefox=0
+          check_app Chrome '/Applications/Google Chrome.app' com.google.Chrome EQHXZ8M8AV 'Google Chrome' || chrome=$?
+          check_app Firefox '/Applications/Firefox.app' org.mozilla.firefox 43AQ936H96 firefox || firefox=$?
+          printf 'chrome_check=%s firefox_control=%s browser_started=false\n' "$chrome" "$firefox"
+          test "$chrome" = 0 && test "$firefox" = 0
