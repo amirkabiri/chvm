@@ -13,15 +13,20 @@ const cwd = dirname(fileURLToPath(import.meta.url));
 const chvm = join(cwd, 'node_modules', '.bin', 'chvm');
 const playwright = join(cwd, 'node_modules', '.bin', 'playwright');
 const cypress = join(cwd, 'node_modules', '.bin', 'cypress');
-const { dependencies: { chvm: chvmVersion } } = JSON.parse(await readFile(join(cwd, 'package.json'), 'utf8'));
-const comparison = { '156.0.8078.80': 'fallback', '158.0.8127.107': 'drawable' };
+const { dependencies = {}, devDependencies = {} } = JSON.parse(await readFile(join(cwd, 'package.json'), 'utf8'));
+const chvmVersion = dependencies.chvm ?? devDependencies.chvm;
 assert.equal(process.platform, 'linux');
 assert.equal(process.arch, 'x64');
 assert.equal(process.version, 'v22.24.0');
 assert.notEqual(process.getuid(), 0);
 const selected = process.argv[2] ?? 'all';
-assert.ok(['all', 'playwright', 'cypress'].includes(selected));
-const runners = selected === 'all' ? ['playwright', 'cypress'] : [selected];
+assert.ok(['all', 'playwright', 'cypress', 'cypress-single'].includes(selected));
+const singleCypress = selected === 'cypress-single';
+const runners = selected === 'all' ? ['playwright', 'cypress'] : [singleCypress ? 'cypress' : selected];
+const comparison = singleCypress
+  ? { '158.0.8127.107': 'drawable' }
+  : { '156.0.8078.80': 'fallback', '158.0.8127.107': 'drawable' };
+const phases = singleCypress ? ['first'] : ['first', 'replay'];
 
 const page = await readFile(join(cwd, 'fixture.html'), 'utf8');
 
@@ -88,7 +93,7 @@ try {
       failures.push(error);
     }
   }
-  for (const phase of ['first', 'replay']) {
+  for (const phase of phases) {
     for (const { browserVersion, mode, browser } of pinned) {
       for (const runner of runners) {
         if (runner === 'cypress' && !cypressReady) continue;

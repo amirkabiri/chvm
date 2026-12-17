@@ -86,6 +86,23 @@ jobs:
               "$5" test --config="$6"
           ' sh "$(id -un)" "$HOME" "$(dirname "$(command -v node)")" "$CHVM_HOME" \
             "$standalone/node_modules/.bin/playwright" "$standalone/playwright.standalone.config.cjs"
+      - name: Rehearse the documented single-browser Cypress recipe from a blank npm project
+        working-directory: ${{ env.CONSUMER_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          standalone="$(mktemp -d "${RUNNER_TEMP}/published chvm cypress.XXXXXXXX")"
+          trap 'rm -rf -- "$standalone"' EXIT
+          cp run.mjs cypress.config.cjs fixture.html interaction.cy.js "$standalone/"
+          cd "$standalone"
+          test ! -e node_modules
+          test ! -e package-lock.json
+          npm init -y
+          npm install --save-dev --save-exact --ignore-scripts cypress@16.5.0 chvm@1.8.0 \
+            --no-audit --no-fund --cache "$standalone/npm-cache" --registry=https://registry.npmjs.org/
+          node -e 'const a = require("node:assert/strict"); const p = require("./package-lock.json").packages; a.deepEqual(p[""].devDependencies, {cypress:"16.5.0",chvm:"1.8.0"}); a.equal(p["node_modules/cypress"].version,"16.5.0"); a.equal(p["node_modules/chvm"].version,"1.8.0"); a.ok(!Object.keys(p).some(k => /(playwright|playwright-core|@playwright\/test)$/.test(k)));'
+          node run.mjs cypress-single | tee "$standalone/receipt.log"
+          node --input-type=module -e 'import a from "node:assert/strict"; import {readFileSync} from "node:fs"; const rows=readFileSync(process.argv[1],"utf8").split("\n").filter(s=>s.startsWith("{\"phase\":")).map(line => JSON.parse(line)); a.deepEqual(rows.map(({phase,runner,browserVersion,layoutWidth,postCount})=>({phase,runner,browserVersion,layoutWidth,postCount})),[{phase:"install",runner:undefined,browserVersion:"158.0.8127.107",layoutWidth:undefined,postCount:undefined},{phase:"first",runner:"cypress",browserVersion:"158.0.8127.107",layoutWidth:137,postCount:1}]);' "$standalone/receipt.log"
       - name: Remove copied consumer and npm cache
         if: always() && env.CONSUMER_DIR != ''
         shell: bash

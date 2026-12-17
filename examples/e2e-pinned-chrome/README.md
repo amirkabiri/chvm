@@ -41,6 +41,14 @@ The config resolves the exact installed build, keeps its sandbox enabled, and fa
 
 ### Cypress
 
-Use [the Cypress setup](cypress.config.cjs) with [the full demo launcher](run.mjs). The launcher passes the exact managed executable as one `--browser` argument and verifies the target Chrome sandbox and loopback interaction. Cypress’s separate Electron harness follows [its own Linux launch policy](https://github.com/cypress-io/cypress/blob/v16.5.0/cli/lib/exec/spawn.ts#L160-L166).
+For a single-browser check, use the same non-root Ubuntu 22.04 x64 host and Node.js 22.24.0. Copy [the launcher](run.mjs), [Cypress config](cypress.config.cjs), [fixture](fixture.html), and [spec](interaction.cy.js) into a blank npm project. From that directory:
+
+```sh
+npm init -y
+npm install --save-dev --save-exact --ignore-scripts cypress@16.5.0 chvm@1.8.0
+node run.mjs cypress-single
+```
+
+This downloads only Chrome for Testing `158.0.8127.107` and the pinned Cypress runner; it does not install Playwright or Chrome 156. The launcher uses disposable browser storage, passes the exact executable as one `--browser` argument, and checks the running version, sandbox and local interaction before cleaning up. Its temporary caches are not reused across invocations. Cypress’s separate Electron harness follows [its own Linux launch policy](https://github.com/cypress-io/cypress/blob/v16.5.0/cli/lib/exec/spawn.ts#L160-L166).
 
 These are exact test pairings on one host. [Cypress officially supports its most recent three browser majors](https://docs.cypress.io/app/references/launching-browsers#browser-versions-supported); an observed pass is not an upstream promise to support older Chrome builds. Use historical binaries only for controlled tests. Other browser, OS, architecture, and runner combinations are not implied.
