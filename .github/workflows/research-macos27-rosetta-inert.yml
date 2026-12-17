@@ -1,0 +1,49 @@
+name: Research macOS 27 stock Rosetta preflight
+on:
+  push:
+    branches: [research/macos27-rosetta-inert]
+    paths: [.github/workflows/research-macos27-rosetta-inert.yml]
+permissions: {}
+jobs:
+  stock-rosetta:
+    runs-on: xcode-27
+    timeout-minutes: 5
+    steps:
+      - name: Compare two locally compiled inert Mach-O binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/sw_vers
+          printf 'image_os=%s image_version=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+          [[ "$(/usr/bin/uname -m)" == arm64 ]]
+          [[ "$(/usr/bin/sw_vers -productVersion)" == 27.* ]]
+          tmp="$(/usr/bin/mktemp -d "$RUNNER_TEMP/chvm-rosetta.XXXXXX")"
+          trap '/bin/rm -rf "$tmp"' EXIT
+          cat > "$tmp/witness.c" <<'EOF'
+          #include <errno.h>
+          #include <stdio.h>
+          #include <sys/sysctl.h>
+          int main(void) {
+            int flag = 0;
+            size_t size = sizeof flag;
+            const int rc = sysctlbyname("sysctl.proc_translated", &flag, &size, NULL, 0);
+          #if defined(__aarch64__)
+            if (rc < 0 && errno == ENOENT) { flag = 0; }
+            else if (rc != 0 || size != sizeof flag) { return 2; }
+            printf("arch=arm64 translated=%d\n", flag);
+            return flag == 0 ? 0 : 3;
+          #elif defined(__x86_64__)
+            if (rc != 0 || size != sizeof flag) { return 2; }
+            printf("arch=x86_64 translated=%d\n", flag);
+            return flag == 1 ? 0 : 3;
+          #else
+          #error Unsupported test compilation target
+          #endif
+          }
+          EOF
+          /usr/bin/clang -Wall -Wextra -Werror -arch arm64 "$tmp/witness.c" -o "$tmp/native"
+          /usr/bin/clang -Wall -Wextra -Werror -arch x86_64 "$tmp/witness.c" -o "$tmp/intel"
+          [[ "$(/usr/bin/lipo -archs "$tmp/native")" == arm64 ]]
+          [[ "$(/usr/bin/lipo -archs "$tmp/intel")" == x86_64 ]]
+          "$tmp/native"
+          "$tmp/intel"
