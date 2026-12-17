@@ -47,7 +47,13 @@ jobs:
           "$CHVM_PREVIEW_PYTHON" "$GITHUB_WORKSPACE/scripts/check-packed-eap.py" "$cli"
           test ! -e "$CHVM_HOME/installed.json"
           "$cli" install 70
-          binary="$("$cli" which 70)"
+          if "$cli" which 70 > short-selector.txt 2>&1; then
+            echo 'Expected exact lookup to reject the nonmatching numeric selector' >&2
+            exit 1
+          fi
+          grep -F 'No installed Chromium snapshot matches the requested selector.' short-selector.txt
+          binary="$("$cli" which 70.0.3538.0)"
+          test "$("$cli" which 587811)" = "$binary"
           node -e 'const a=require("node:assert/strict"),f=require("node:fs"),p=require("node:path"); const root=f.realpathSync(process.env.CHVM_HOME), file=f.realpathSync(process.argv[1]), relative=p.relative(root,file); a.ok(relative && !p.isAbsolute(relative) && relative.split(p.sep)[0]!==".."); a.ok(f.statSync(file).isFile());' "$binary"
           architecture="$(/usr/bin/lipo -archs "$binary")"
           test "$architecture" = x86_64
