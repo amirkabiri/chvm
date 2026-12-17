@@ -1,0 +1,72 @@
+name: Research README global Chromium 138 installation
+on:
+  push:
+    branches: [research/readme-global-major-install]
+    paths: [.github/workflows/research-readme-global-major-install.yml]
+permissions: {}
+jobs:
+  global-install:
+    if: github.repository == 'amirkabiri/chvm'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [xcode-27, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      CHVM_TELEMETRY: 'off'
+      CHVM_DISABLE_UPDATE_CHECK: '1'
+    steps:
+      - name: Verify published bytes and run the quickstart through install
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('readme global install ' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $version = '1.21.4'
+          $expected = 'sha512-XhbLNbXtVChcblnFt6I3gNswE/PuhTnaSiSdwOVmle3V6f7zbTCH2gtUjswU8zyqKVQfv0v4o3v3EYXnHLCEww=='
+          $env:npm_config_registry = 'https://registry.npmjs.org/'
+          $env:npm_config_cache = Join-Path $root 'npm cache'
+          $env:npm_config_prefix = Join-Path $root 'global npm prefix'
+          $env:npm_config_ignore_scripts = 'true'
+          $env:CHVM_HOME = Join-Path $root 'empty browser home'
+          $env:NO_COLOR = '1'
+          try {
+            $hostTag = node -p 'process.platform + "/" + process.arch'
+            if ($LASTEXITCODE -ne 0 -or $hostTag -notin @('darwin/arm64', 'win32/x64')) { throw "Unexpected host: $hostTag" }
+            if ($IsMacOS) { /usr/bin/sw_vers }
+            Write-Host "host=$hostTag image=$env:ImageVersion"
+            npm pack "chvm@$version" --ignore-scripts --silent --pack-destination $root
+            if ($LASTEXITCODE -ne 0) { throw 'Could not fetch pinned npm package' }
+            $archive = Join-Path $root "chvm-$version.tgz"
+            $actual = 'sha512-' + [Convert]::ToBase64String([Convert]::FromHexString((Get-FileHash -LiteralPath $archive -Algorithm SHA512).Hash))
+            if ($actual -cne $expected) { throw 'Public npm package integrity mismatch' }
+            npm install -g --offline --ignore-scripts --no-audit --no-fund $archive
+            if ($LASTEXITCODE -ne 0) { throw 'Global installation in isolated prefix failed' }
+            $cli = if ($IsWindows) { Join-Path $env:npm_config_prefix 'chvm.cmd' } else { Join-Path $env:npm_config_prefix 'bin/chvm' }
+            $observed = (& $cli --version | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $observed -cne $version) { throw 'Unexpected global shim version' }
+            if (Test-Path -LiteralPath $env:CHVM_HOME) { throw 'Unexpected preexisting browser home' }
+            & $cli update
+            if ($LASTEXITCODE -ne 0) { throw 'README update failed' }
+            $rows = (& $cli ls | Out-String)
+            if ($LASTEXITCODE -ne 0 -or $rows -notmatch '(?m)^138\.0\.7204\.185\s') { throw 'README list did not show the expected Chromium 138 row' }
+            & $cli install 138
+            if ($LASTEXITCODE -ne 0) { throw 'README major selector install failed' }
+            $locator = (& $cli which 1465706 --json | Out-String) | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $locator.versionLabel -ne '138.0.7204.185' -or $locator.revision -ne '1465706' -or
+                -not (Test-Path -LiteralPath $locator.executablePath -PathType Leaf)) { throw 'Major selector installed an unexpected or missing build' }
+            node -e 'const a=require("node:assert/strict"),f=require("node:fs"),p=require("node:path"); const root=f.realpathSync(process.env.CHVM_HOME), file=f.realpathSync(process.argv[1]), relative=p.relative(root,file); a.ok(relative && !p.isAbsolute(relative) && relative.split(p.sep)[0]!=="..");' $locator.executablePath
+            if ($LASTEXITCODE -ne 0) { throw 'Installed executable is outside isolated home' }
+            if ($IsMacOS) {
+              $arch = (& /usr/bin/lipo -archs $locator.executablePath | Out-String).Trim()
+              if ($LASTEXITCODE -ne 0 -or $arch -cne 'arm64') { throw 'Unexpected Mach-O architecture' }
+            } else {
+              node -e 'const a=require("node:assert/strict"),f=require("node:fs"); const p=f.openSync(process.argv[1],"r");try{const h=Buffer.alloc(64);a.equal(f.readSync(p,h,0,64,0),64);a.equal(h.toString("ascii",0,2),"MZ");const q=Buffer.alloc(6);a.equal(f.readSync(p,q,0,6,h.readUInt32LE(60)),6);a.equal(q.readUInt32LE(0),0x4550);a.equal(q.readUInt16LE(4),0x8664);}finally{f.closeSync(p);}' $locator.executablePath
+              if ($LASTEXITCODE -ne 0) { throw 'Unexpected PE architecture' }
+              $arch = 'x64'
+            }
+            Write-Host "published_chvm=$version global_install=true major=138 catalog=138.0.7204.185 revision=1465706 arch=$arch browser_started=false"
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }
