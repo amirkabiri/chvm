@@ -1,6 +1,12 @@
+<a name="terminal-demo--15-seconds"></a>
+
 # chvm
 
+![Animated chvm demo: list Chromium versions, install Chromium 138, and open it](docs/assets/chvm-terminal-demo.webp)
+
 Install and open a specific Chromium version without replacing your everyday Chrome.
+
+[Open the full-resolution video](https://amirkabiri.github.io/chvm/terminal-demo.html)
 
 ## Quick start
 
@@ -16,11 +22,6 @@ chvm open 138
 
 Replace `138` with a version from `chvm ls`. For older builds, go offline before opening and use only trusted local test pages.
 
-### Terminal demo · 15 seconds
-
-![Animated chvm demo: list Chromium versions, install Chromium 138, and open it](docs/assets/chvm-terminal-demo.webp)
-
-[Open the full-resolution video](https://amirkabiri.github.io/chvm/terminal-demo.html)
 
 ## Open Chromium 70
 
