@@ -1,0 +1,29 @@
+name: Research stock macOS 27 inert network control
+on:
+  push:
+    branches: [research/macos27-inert-network-control]
+    paths: [.github/workflows/research-macos27-inert-network-control.yml]
+permissions:
+  contents: read
+jobs:
+  inert-network-control:
+    if: github.repository == 'amirkabiri/chvm'
+    runs-on: xcode-27
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          ref: 64e29d2d3f65b2bfd064f3ce366811369616e414
+          persist-credentials: false
+          sparse-checkout: scripts/check-mac-no-network-inert.mjs
+          sparse-checkout-cone-mode: false
+      - name: Run existing inert fixture without launching any browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(id -u)" -ne 0
+          [[ "$(/usr/bin/sw_vers -productVersion)" == 27.* ]]
+          /usr/bin/sw_vers
+          printf 'image_os=%s image_version=%s node_version=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$(node -v)"
+          node scripts/check-mac-no-network-inert.mjs
