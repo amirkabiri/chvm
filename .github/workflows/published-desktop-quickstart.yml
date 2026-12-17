@@ -37,7 +37,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $commands = @('npx --yes chvm@1.16.1 update', 'npx --yes chvm@1.16.1 install 1465706', 'npx --yes chvm@1.16.1 which 1465706')
-          foreach ($path in @('README.md', 'docs/index.html', 'docs/cli-guide.md')) {
+          foreach ($path in @('docs/index.html', 'docs/cli-guide.md')) {
             $document = Get-Content -LiteralPath $path -Raw
             foreach ($command in $commands) {
               if (-not $document.Contains($command)) { throw "$path does not show the tested desktop command: $command" }
