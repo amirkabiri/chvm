@@ -351,6 +351,7 @@ static std::wstring upper_ascii(std::wstring text) {
 #ifdef CHVM_M70_HELD_RETIREMENT_TEST
 #include "m70-held-retirement-fixture.hpp"
 #include "m70-held-disposition-fixture.hpp"
+#include "m70-held-active-use-fixture.hpp"
 #endif
 
 static_assert(chvm::m70_helper::parse(L"install-m70") == chvm::m70_helper::Intent::install);
@@ -519,6 +520,15 @@ static void log_retirement_error(retirement_fixture::Phase phase, DWORD status) 
 
 int wmain(int argc, wchar_t** argv) {
 #ifdef CHVM_M70_HELD_RETIREMENT_TEST
+  try {
+    if (held_active_fixture::run(argc, argv)) return 0;
+  } catch (const chvm::m70_synthetic_host::Failure& e) {
+    std::cerr << "M70_ACTIVE_USE_FAILURE stage=" << e.stage
+              << " status=0x" << std::hex << e.code << std::dec << '\n';
+    return child_failure(Failure{e.stage, e.code});
+  } catch (const Failure& e) {
+    return child_failure(e);
+  }
   if (argc == 2) {
     const auto disposition = held_disposition_fixture::parse(argv[1]);
     if (disposition != held_disposition_fixture::Phase::none) {
@@ -637,9 +647,24 @@ int wmain(int argc, wchar_t** argv) {
         }
       };
       wchar_t selected[16]{};
+      wchar_t active[16]{};
+      const auto active_mode = GetEnvironmentVariableW(L"CHVM_TEST_M70_ACTIVE_USE", active, 16);
+      need(active_mode < 16, "fixed synthetic active-use mode");
       const auto mode = GetEnvironmentVariableW(L"CHVM_TEST_M70_HELD_DISPOSITION", selected, 16);
       need(mode < 16, "fixed held disposition fixture mode");
-      if (mode == 0) {
+      if (active_mode != 0) {
+        const bool abrupt = std::wstring_view(active) == L"abrupt";
+        need(mode == 0 && (abrupt || std::wstring_view(active) == L"normal"), "fixed active-only mode");
+        const std::array roles{L"--m70-held-test-prepare",
+            abrupt ? L"--m70-active-controller-abrupt" : L"--m70-active-controller-normal"};
+        verified_phases(roles);
+        if (abrupt)
+          std::cout << "M70_ACTIVE_USE_AMBIGUOUS: child responded after supervisor death, "
+                       "cold native lease acquired but armed-without-completion refused.\n";
+        else
+          std::cout << "M70_ACTIVE_USE_NORMAL: exact native lease refused cold contenders before "
+                       "and after attributable child exit; matching completion permitted cold admission.\n";
+      } else if (mode == 0) {
         constexpr std::array roles{L"--m70-held-test-prepare", L"--m70-held-test-controls",
             L"--m70-held-test-retire", L"--m70-held-test-cold", L"--m70-held-test-disputed"};
         verified_phases(roles);
