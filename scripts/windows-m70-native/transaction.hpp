@@ -4,6 +4,7 @@
 
 namespace chvm::m70_native {
 using m70_host::hold_directory;
+namespace retirement = chvm::m70_retirement;
 
 // Fixed private namespace. A second fresh slot can recover one interruption
 // without inspecting, adopting, reopening for writes, or removing its data.
@@ -143,8 +144,8 @@ static bool is_absent(const m70_io::OpenResult& result) {
 }
 
 static void examine_slot(Slot& slot, HANDLE store, const FILE_ID_INFO& store_id,
-                         PSID user, const wchar_t* leaf) {
-  const auto attempt = m70_io::attempt(store, leaf, nt_open, read_directory, true);
+                         PSID user, const wchar_t* slot_leaf) {
+  const auto attempt = m70_io::attempt(store, slot_leaf, nt_open, read_directory, true);
   slot.wrapper.value = attempt.handle;
   if (is_absent(attempt)) return;
   need(attempt.status >= 0 && attempt.handle && attempt.handle != INVALID_HANDLE_VALUE,

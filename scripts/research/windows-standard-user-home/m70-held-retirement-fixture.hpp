@@ -76,18 +76,18 @@ struct Record {
   FILE_ID_INFO receipt;
   std::string bytes;
 };
-static Record observe(const Wrapper& w, const wchar_t* leaf, std::size_t bytes) {
-  host::Handle record(io::opened(w.wrapper.value, leaf, host::nt_open,
+static Record observe(const Wrapper& w, const wchar_t* receipt_leaf, std::size_t bytes) {
+  host::Handle record(io::opened(w.wrapper.value, receipt_leaf, host::nt_open,
                                   io::file_reader, false, FILE_SHARE_READ));
   return {w.wrapper_id, io::admitted(record.value, w.h.owner(), w.wrapper_id, false),
           hw::read_exact(record.value, bytes)};
 }
 static Record witness(const host::HostLease& h, bool retired) {
   Wrapper w(h);
-  const auto leaf = retired ? io::retired_receipt_leaf : io::final_receipt_leaf;
+  const auto receipt_leaf = retired ? io::retired_receipt_leaf : io::final_receipt_leaf;
   const auto absent = retired ? io::final_receipt_leaf : io::retired_receipt_leaf;
   io::absent(w.wrapper.value, absent, false);
-  hw::qualify_wrapper(w.wrapper.value, w.wrapper_id, h.owner(), leaf);
+  hw::qualify_wrapper(w.wrapper.value, w.wrapper_id, h.owner(), receipt_leaf);
   host::Handle payload(io::opened(w.wrapper.value, hw::payload_root, host::nt_open,
                                   host::read_directory, true));
   const auto payload_id = io::admitted(payload.value, h.owner(), w.wrapper_id, true);
@@ -95,7 +95,7 @@ static Record witness(const host::HostLease& h, bool retired) {
   tree.rehash_existing();
   tree.qualify_tree();
   const auto expected = hw::make_record(w.store_id, w.wrapper_id, tree);
-  const auto record = observe(w, leaf, expected.size());
+  const auto record = observe(w, receipt_leaf, expected.size());
   host::need(record.bytes == expected && record.bytes.starts_with("chvm-held-retirement-ci-only-v1:"),
              "fixture receipt binds complete synthetic inventory only");
   return record;
