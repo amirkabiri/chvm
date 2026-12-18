@@ -482,6 +482,37 @@ static int child_failure(const Failure& e) {
   return static_cast<int>(0x3C000000 | (category << 16) | (e.code & 0xffff));
 }
 
+// Only the dummy fixture gets this reversible exit transport. Win32 and
+// 0xC000xxxx NTSTATUS retain the full native code plus a small operation enum.
+// Other complete codes pass through unmodified; never print paths or IDs.
+constexpr DWORD retirement_fault_tag = 0xD7400000u;
+constexpr DWORD retirement_fault_mask = 0xFFF00000u;
+constexpr DWORD retirement_nt_family = 0x00080000u;
+
+static DWORD retirement_error(const chvm::m70_host::Failure& e) {
+  const std::string_view stage(e.stage);
+  const DWORD operation =
+      stage == "same-object no-replace dummy tombstone rename" ? 1u :
+      stage == "dummy fixture existence check must resolve or explicitly report missing" ? 2u :
+      stage == "open fixed leaf through held transaction directory" ? 3u :
+      stage == "M70 transaction object is absent" ? 4u :
+      stage == "delete exactly one held dummy object" ? 5u : 0u;
+  const DWORD high = e.code & 0xFFFF0000u;
+  if (high != 0u && high != 0xC0000000u) return e.code;
+  return retirement_fault_tag | (operation << 16) |
+      (high == 0u ? 0u : retirement_nt_family) | (e.code & 0xFFFFu);
+}
+
+static void log_retirement_error(retirement_fixture::Phase phase, DWORD status) {
+  const bool tagged = (status & retirement_fault_mask) == retirement_fault_tag;
+  const DWORD operation = tagged ? ((status >> 16) & 7u) : 0u;
+  const DWORD code = !tagged ? status : (status & 0xFFFFu) |
+      ((status & retirement_nt_family) ? 0xC0000000u : 0u);
+  std::cerr << "M70_DUMMY_FAILURE phase=" << static_cast<unsigned int>(phase)
+            << " operation=" << operation << " status=0x" << std::hex << status
+            << " native=0x" << code << std::dec << '\n';
+}
+
 int wmain(int argc, wchar_t** argv) {
   if (argc == 2) {
     using retirement_fixture::Phase;
@@ -493,7 +524,7 @@ int wmain(int argc, wchar_t** argv) {
       } catch (const chvm::m70_host::Failure& e) {
         if (phase == Phase::cold_refusal &&
             std::string_view(e.stage) == "dummy recovery requires complete held payload") return 0;
-        return child_failure(Failure{e.stage, e.code});
+        return static_cast<int>(retirement_error(e));
       } catch (...) {
         return 74;
       }
@@ -559,7 +590,13 @@ int wmain(int argc, wchar_t** argv) {
         retirement_enabled[0] == L'1') {
       profile_attempted = true;
       auto run = [&](const wchar_t* role) {
-        return full_m70_fixture::run_worker(role, account, password, base, stage, sid);
+        try {
+          return full_m70_fixture::run_worker(role, account, password, base, stage, sid);
+        } catch (const Failure& e) {
+          if (std::string_view(e.stage) == "standalone lookup/status mismatch")
+            log_retirement_error(retirement_fixture::parse(role), e.code);
+          throw;
+        }
       };
       const auto prep = run(L"--m70-dummy-retirement-prepare");
       const auto stop = run(L"--m70-dummy-retirement-stop");
