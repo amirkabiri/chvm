@@ -119,7 +119,7 @@ struct PromotionResult { bool committed; DWORD code; };
 
 constexpr auto final_receipt_leaf = L"stationary-ready.receipt";
 
-static PromotionResult promote_receipt(HANDLE pending, HANDLE parent) {
+[[maybe_unused]] static PromotionResult promote_receipt(HANDLE pending, HANDLE parent) {
   // Use the native relative rename contract directly. The initial Win32
   // SetFileInformationByHandle wrapper refused this root-relative shape on
   // the stock runner. There is no path fallback and no extended flags.

@@ -347,6 +347,7 @@ static std::wstring upper_ascii(std::wstring text) {
 #include "stationary-held-receipt.hpp"
 #include "../../windows-m70-native/worker.hpp"
 #include "full-m70-held-fixture.hpp"
+#include "m70-dummy-retirement.hpp"
 
 static_assert(chvm::m70_helper::parse(L"install-m70") == chvm::m70_helper::Intent::install);
 static_assert(chvm::m70_helper::parse(L"locate-m70") == chvm::m70_helper::Intent::locate);
@@ -481,7 +482,54 @@ static int child_failure(const Failure& e) {
   return static_cast<int>(0x3C000000 | (category << 16) | (e.code & 0xffff));
 }
 
+// Only the dummy fixture gets this reversible exit transport. Win32 and
+// 0xC000xxxx NTSTATUS retain the full native code plus a small operation enum.
+// Other complete codes pass through unmodified; never print paths or IDs.
+constexpr DWORD retirement_fault_tag = 0xD7400000u;
+constexpr DWORD retirement_fault_mask = 0xFFF00000u;
+constexpr DWORD retirement_nt_family = 0x00080000u;
+
+static DWORD retirement_error(const chvm::m70_host::Failure& e) {
+  const std::string_view stage(e.stage);
+  const DWORD operation =
+      stage == "same-object no-replace dummy tombstone rename" ? 1u :
+      stage == "dummy fixture existence check must resolve or explicitly report missing" ? 2u :
+      stage == "open fixed leaf through held transaction directory" ? 3u :
+      stage == "M70 transaction object is absent" ? 4u :
+      stage == "delete exactly one held dummy object" ? 5u : 0u;
+  const DWORD high = e.code & 0xFFFF0000u;
+  if (high != 0u && high != 0xC0000000u) return e.code;
+  return retirement_fault_tag | (operation << 16) |
+      (high == 0u ? 0u : retirement_nt_family) | (e.code & 0xFFFFu);
+}
+
+static void log_retirement_error(retirement_fixture::Phase phase, DWORD status) {
+  const bool tagged = (status & retirement_fault_mask) == retirement_fault_tag;
+  const DWORD operation = tagged ? ((status >> 16) & 7u) : 0u;
+  const DWORD code = !tagged ? status : (status & 0xFFFFu) |
+      ((status & retirement_nt_family) ? 0xC0000000u : 0u);
+  std::cerr << "M70_DUMMY_FAILURE phase=" << static_cast<unsigned int>(phase)
+            << " operation=" << operation << " status=0x" << std::hex << status
+            << " native=0x" << code << std::dec << '\n';
+}
+
 int wmain(int argc, wchar_t** argv) {
+  if (argc == 2) {
+    using retirement_fixture::Phase;
+    const auto phase = retirement_fixture::parse(argv[1]);
+    if (phase != Phase::none) {
+      try {
+        retirement_fixture::run(phase);
+        return phase == Phase::cold_refusal ? 73 : 0;
+      } catch (const chvm::m70_host::Failure& e) {
+        if (phase == Phase::cold_refusal &&
+            std::string_view(e.stage) == "dummy recovery requires complete held payload") return 0;
+        return static_cast<int>(retirement_error(e));
+      } catch (...) {
+        return 74;
+      }
+    }
+  }
   if (argc == 2 && (std::wstring_view(argv[1]) == full_m70_fixture::transport_mode ||
                     std::wstring_view(argv[1]) == full_m70_fixture::interruption_mode)) {
     try {
@@ -537,7 +585,30 @@ int wmain(int argc, wchar_t** argv) {
     win(CreateDirectoryW(base.c_str(), &bootstrap.attrs), "fresh synthetic harness directory");
     made_base = true;
     copy_fixture(executable_path().c_str(), stage);
-    if (full_m70_fixture::full_enabled()) {
+    wchar_t retirement_enabled[2]{};
+    if (GetEnvironmentVariableW(L"CHVM_TEST_M70_DUMMY_RETIREMENT", retirement_enabled, 2) == 1 &&
+        retirement_enabled[0] == L'1') {
+      profile_attempted = true;
+      auto run = [&](const wchar_t* role) {
+        try {
+          return full_m70_fixture::run_worker(role, account, password, base, stage, sid);
+        } catch (const Failure& e) {
+          if (std::string_view(e.stage) == "standalone lookup/status mismatch")
+            log_retirement_error(retirement_fixture::parse(role), e.code);
+          throw;
+        }
+      };
+      const auto prep = run(L"--m70-dummy-retirement-prepare");
+      const auto stop = run(L"--m70-dummy-retirement-stop");
+      const auto resume = run(L"--m70-dummy-retirement-resume");
+      const auto partial = run(L"--m70-dummy-retirement-partial");
+      const auto refuse = run(L"--m70-dummy-retirement-refusal");
+      const auto inspect = run(L"--m70-dummy-retirement-inspect");
+      password.clear();
+      need(prep != stop && stop != resume && partial != refuse && refuse != inspect,
+           "dummy retirement, interruption and recovery cross native process boundaries");
+      std::cout << "M70_DUMMY_RETIREMENT: ready receipt retired before deletion; independent intact recovery removed only the dummy tree; partial recovery refused unchanged; sibling control intact. No browser archive or product data used.\n";
+    } else if (full_m70_fixture::full_enabled()) {
       full_m70_fixture::stage_readonly_spool(temp, base);
       auto source = executable_path();
       source = source.substr(0, source.find_last_of(L'\\')) + L"\\" + std::wstring(full_m70_fixture::standalone_leaf);
