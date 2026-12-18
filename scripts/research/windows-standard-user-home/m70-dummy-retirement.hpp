@@ -218,8 +218,8 @@ static void run(Phase phase) {
 
   const bool is_complete = phase == Phase::retire_only || phase == Phase::cold_resume;
   if (phase == Phase::inspect) io::absent(root.value, complete_name, true);
-  const wchar_t* const leaf = is_complete ? complete_name : partial_name;
-  Handle wrapper(io::opened(root.value, leaf, native::nt_open,
+  const wchar_t* const slot_leaf = is_complete ? complete_name : partial_name;
+  Handle wrapper(io::opened(root.value, slot_leaf, native::nt_open,
                            native::read_directory | DELETE, true, busy_access));
   const auto wrapper_id = io::admitted(wrapper.value, owner, root_id, true);
   const bool should_retire = phase == Phase::retire_only || phase == Phase::remove_one;
@@ -277,7 +277,7 @@ static void run(Phase phase) {
   release_removed(receipt);
   io::absent(wrapper.value, retired_name, false);
   release_removed(wrapper);
-  io::absent(root.value, leaf, true);
+  io::absent(root.value, slot_leaf, true);
   need(native::identical(ordinary_id, check_ordinary(root.value, owner, root_id)),
        "ordinary control retains the receipt-bound identity");
 }
