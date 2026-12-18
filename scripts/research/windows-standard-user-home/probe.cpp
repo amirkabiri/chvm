@@ -516,7 +516,7 @@ int wmain(int argc, wchar_t** argv) {
   Account account;
   DisposablePassword password;
   DWORD cleanup_logon = ERROR_SUCCESS;
-  std::wstring base, stage, standalone, sid;
+  std::wstring base, stage, standalone, removal_fixture, sid;
   bool made_base = false, profile_attempted = false;
   int result = 0;
   try {
@@ -543,18 +543,32 @@ int wmain(int argc, wchar_t** argv) {
       source = source.substr(0, source.find_last_of(L'\\')) + L"\\" + std::wstring(full_m70_fixture::standalone_leaf);
       standalone = base + L"\\" + std::wstring(full_m70_fixture::standalone_leaf);
       copy_fixture(source.c_str(), standalone);
+      const auto removal_leaf = L"chvm-m70-removal-fixture.exe";
+      source = source.substr(0, source.find_last_of(L'\\')) + L"\\" + removal_leaf;
+      removal_fixture = base + L"\\" + removal_leaf;
+      copy_fixture(source.c_str(), removal_fixture);
       profile_attempted = true;
       // Recheck the actual standalone binary without any spool or directories.
       full_m70_fixture::run_worker(L"open", account, password, base, standalone, sid, 64);
+      full_m70_fixture::run_worker(L"verify-m70-removal-preflight", account, password, base, standalone, sid, 64);
       full_m70_fixture::run_worker(full_m70_fixture::cold_mode, account, password, base, standalone, sid, 65);
       full_m70_fixture::run_worker(full_m70_fixture::interruption_mode, account, password, base, stage, sid);
       full_m70_fixture::run_worker(full_m70_fixture::cold_mode, account, password, base, standalone, sid, 65);
+      full_m70_fixture::run_worker(L"verify-m70-no-receipt", account, password, base, removal_fixture, sid);
       const DWORD writer = full_m70_fixture::run_worker(full_m70_fixture::transport_mode,
                                                           account, password, base, stage, sid);
       const DWORD reader = full_m70_fixture::run_worker(full_m70_fixture::cold_mode,
                                                           account, password, base, standalone, sid);
+      const DWORD preflight = full_m70_fixture::run_worker(L"verify-m70-removal-preflight",
+                                                          account, password, base, removal_fixture, sid);
+      const DWORD busy = full_m70_fixture::run_worker(L"verify-m70-busy-receipt",
+                                                      account, password, base, removal_fixture, sid);
+      const DWORD final_reader = full_m70_fixture::run_worker(full_m70_fixture::cold_mode,
+                                                               account, password, base, standalone, sid);
       password.clear();
-      need(reader != writer, "the full M70 cold verifier is a distinct standard-user process");
+      need(reader != writer && preflight != writer && busy != preflight && final_reader != busy,
+           "M70 writer, removal-access checks and cold readback cross real process boundaries");
+      std::cout << "M70_REMOVAL_PREFLIGHT: incomplete state refused; healthy exact tree admitted; busy receipt refused; healthy retry and independent cold rehash passed. No deletion or browser launch.\n";
       std::cout << "M70_RESTART: a short exact prefix left only an incomplete attempt; cold locate refused. Independent retry committed all 74 exact files in a fresh slot, preserving the prior file bytes and identities; separate standalone PE cold-rehashed. No browser launch.\n";
     } else {
       STARTUPINFOW startup{};
@@ -608,6 +622,8 @@ int wmain(int argc, wchar_t** argv) {
     if (!DeleteFileW((base + L"\\" + full_m70_fixture::spool_leaf).c_str()) &&
         GetLastError() != ERROR_FILE_NOT_FOUND) result = 1;
     if (!standalone.empty() && !DeleteFileW(standalone.c_str()) &&
+        GetLastError() != ERROR_FILE_NOT_FOUND) result = 1;
+    if (!removal_fixture.empty() && !DeleteFileW(removal_fixture.c_str()) &&
         GetLastError() != ERROR_FILE_NOT_FOUND) result = 1;
     if (!DeleteFileW(stage.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) result = 1;
     if (!RemoveDirectoryW(base.c_str())) result = 1;

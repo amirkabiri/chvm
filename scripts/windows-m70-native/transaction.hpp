@@ -112,6 +112,7 @@ struct Slot {
   Handle wrapper{INVALID_HANDLE_VALUE};
   FILE_ID_INFO id{};
   bool committed = false;
+  FILE_ID_INFO receipt_id{};
 };
 
 static bool is_absent(const m70_io::OpenResult& result) {
@@ -134,7 +135,7 @@ static void examine_slot(Slot& slot, HANDLE store, const FILE_ID_INFO& store_id,
   if (is_absent(record)) return;
   need(record.status >= 0 && record.handle && record.handle != INVALID_HANDLE_VALUE,
        "existing stationary receipt must be a held direct file", static_cast<DWORD>(record.status));
-  m70_io::admitted(receipt.value, user, slot.id, false);
+  slot.receipt_id = m70_io::admitted(receipt.value, user, slot.id, false);
   slot.committed = true;
 }
 
@@ -220,6 +221,55 @@ void install_transaction(const m70_host::HostLease& host, Read&& read) {
   need(read_exact(receipt.value, expected.size()) == expected &&
        m70_host::identical(before, m70_io::admitted(receipt.value, user, wrapper_id, false)),
        "cold receipt binds exact wrapper and independently rehashed M70 identities");
+  qualify_wrapper(wrapper.value, wrapper_id, user);
+}
+
+// Test-harness entry point only. Request DELETE access up front, but never
+// rename, mark for deletion, or write. Keep all verified handles through the
+// whole check; a later removal transaction must acquire its own same-object
+// holds and cannot treat this result as permission to reuse any path.
+[[maybe_unused]] static void verify_removal_preflight(const m70_host::HostLease& host) {
+  auto* user = host.owner();
+  Handle store(open_store(host, false));
+  const auto store_id = m70_io::admitted(store.value, user, host.local_app_data_id(), true, true);
+  Handle lease(take_lease(store.value, user, store_id, false));
+  std::array<Slot, slots.size()> found{};
+  for (std::size_t i = 0; i < slots.size(); ++i)
+    examine_slot(found[i], store.value, store_id, user, slots[i]);
+  need(found[0].committed != found[1].committed,
+       "removal preflight requires exactly one committed M70 slot");
+  if (found[1].committed)
+    need(found[0].wrapper.value && found[0].wrapper.value != INVALID_HANDLE_VALUE,
+         "a committed second slot requires its untouched predecessor");
+  const auto index = found[0].committed ? 0U : 1U;
+  auto& selected = found[index];
+
+  // The initial read-only wrapper handle disallows DELETE opens. Close only
+  // that handle, then require the new held wrapper and receipt to be the
+  // exact identities observed under the lease before inspecting any payload.
+  const auto wrapper_id = selected.id;
+  const auto receipt_id = selected.receipt_id;
+  win(CloseHandle(std::exchange(selected.wrapper.value, INVALID_HANDLE_VALUE)),
+      "drop selected read hold before reopening same M70 wrapper");
+  Handle wrapper(m70_io::opened(store.value, slots[index], nt_open,
+                                read_directory | DELETE, true, FILE_SHARE_READ));
+  need(m70_host::identical(wrapper_id, m70_io::admitted(wrapper.value, user, store_id, true)),
+       "removal preflight retains only the original committed wrapper");
+  Handle receipt(m70_io::opened(wrapper.value, m70_io::final_receipt_leaf, nt_open,
+                               m70_io::file_reader | DELETE, false, FILE_SHARE_READ));
+  need(m70_host::identical(receipt_id, m70_io::admitted(receipt.value, user, wrapper_id, false)),
+       "removal preflight retains only the originally observed receipt");
+  qualify_wrapper(wrapper.value, wrapper_id, user);
+  Handle payload(m70_io::opened(wrapper.value, payload_root, nt_open,
+                                read_directory | DELETE, true, FILE_SHARE_READ));
+  const auto payload_id = m70_io::admitted(payload.value, user, wrapper_id, true);
+  Stage tree(payload.value, payload_id, user, false, ReadbackAccess::removal_preflight);
+  tree.rehash_existing();
+  tree.qualify_tree();
+  const auto expected = make_record(store_id, wrapper_id, tree);
+  need(read_exact(receipt.value, expected.size()) == expected &&
+       m70_host::identical(receipt_id, m70_io::admitted(receipt.value, user, wrapper_id, false)),
+       "removal preflight receipt binds the exact held payload identities");
   qualify_wrapper(wrapper.value, wrapper_id, user);
 }
 

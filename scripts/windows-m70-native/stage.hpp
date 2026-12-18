@@ -153,16 +153,25 @@ static bool scan_held_directory(HANDLE descriptor, std::size_t max_entries, Obse
   return false;
 }
 
+enum class ReadbackAccess { read_only, removal_preflight };
+
 class Stage {
  public:
-  Stage(HANDLE stage_root, const FILE_ID_INFO& stage_id, PSID user, bool writing)
-      : root_(stage_root), user_(user), root_id_(stage_id) {
+  Stage(HANDLE stage_root, const FILE_ID_INFO& stage_id, PSID user, bool writing,
+        ReadbackAccess readback = ReadbackAccess::read_only)
+      : root_(stage_root), user_(user), root_id_(stage_id), readback_(readback) {
+    need(!writing || readback_ == ReadbackAccess::read_only,
+         "M70 preflight cannot stage writes");
     need(m70_host::identical(root_id_, m70_io::admitted(root_, user_, root_id_, true)),
          "stage is the exact admitted held root");
     for (std::size_t i = 0; i < parents_.size(); ++i) {
       const auto directory_leaf = fixed_leaf(inventory::directory_name(kParents[i]));
+      const bool preflight = readback_ == ReadbackAccess::removal_preflight;
+      const auto access = writing ? m70_io::directory_data :
+          read_directory | (preflight ? DELETE : 0U);
       parents_[i] = std::make_unique<Handle>(m70_io::opened(
-          root_, directory_leaf, nt_open, writing ? m70_io::directory_data : read_directory, true));
+          root_, directory_leaf, nt_open, access, true,
+          preflight ? FILE_SHARE_READ : m70_host::hold_directory));
       parent_ids_[i] = m70_io::admitted(parents_[i]->value, user_, root_id_, true);
       need(!m70_host::identical(parent_ids_[i], root_id_), "held staged child is not the stage root");
       for (std::size_t j = 0; j < i; ++j)
@@ -172,7 +181,8 @@ class Stage {
 
   template<class Read>
   void write(std::string_view name, std::uint64_t declared_bytes, Read&& read) {
-    need(!failed_, "stage already refused");
+    need(!failed_ && readback_ == ReadbackAccess::read_only,
+         "stage already refused or reserved for read-only removal preflight");
     // Sticky across exceptions including open, content and identity failure.
     failed_ = true;
     const auto slot = state_.reserve(name, declared_bytes);
@@ -259,7 +269,9 @@ class Stage {
         parent_id = parent_ids_[idx];
       }
       auto file = std::make_unique<Handle>(m70_io::opened(parent, name, nt_open,
-                                      m70_io::file_reader, false, FILE_SHARE_READ));
+                                      m70_io::file_reader |
+                                        (readback_ == ReadbackAccess::removal_preflight ? DELETE : 0U),
+                                      false, FILE_SHARE_READ));
       auto measured = measure_opened(std::move(file), parent_id, user_, spec);
       need(state_.verify_written(*slot, measured.bytes,
                                  std::string_view(measured.digest.data(), measured.digest.size())),
@@ -369,6 +381,7 @@ class Stage {
   HANDLE root_;
   PSID user_;
   FILE_ID_INFO root_id_;
+  const ReadbackAccess readback_;
   std::array<std::unique_ptr<Handle>, kParents.size()> parents_{};
   std::array<FILE_ID_INFO, kParents.size()> parent_ids_{};
   std::array<std::unique_ptr<Handle>, inventory::kFiles.size()> held_members_{};
