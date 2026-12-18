@@ -348,6 +348,9 @@ static std::wstring upper_ascii(std::wstring text) {
 #include "../../windows-m70-native/worker.hpp"
 #include "full-m70-held-fixture.hpp"
 #include "m70-dummy-retirement.hpp"
+#ifdef CHVM_M70_HELD_RETIREMENT_TEST
+#include "m70-held-retirement-fixture.hpp"
+#endif
 
 static_assert(chvm::m70_helper::parse(L"install-m70") == chvm::m70_helper::Intent::install);
 static_assert(chvm::m70_helper::parse(L"locate-m70") == chvm::m70_helper::Intent::locate);
@@ -514,6 +517,23 @@ static void log_retirement_error(retirement_fixture::Phase phase, DWORD status) 
 }
 
 int wmain(int argc, wchar_t** argv) {
+#ifdef CHVM_M70_HELD_RETIREMENT_TEST
+  if (argc == 2) {
+    const auto phase = held_retirement_fixture::parse(argv[1]);
+    if (phase != held_retirement_fixture::Phase::none) {
+      try {
+        held_retirement_fixture::run(phase);
+        return 0;
+      } catch (const chvm::m70_synthetic_host::Failure& e) {
+        // Fixed source diagnostic, never variable account or path contents.
+        std::cerr << "M70_HELD_RETIREMENT_FAILURE phase=" << static_cast<unsigned>(phase)
+                  << " stage=" << e.stage << " native=0x" << std::hex << e.code << std::dec << '\n';
+        return child_failure(Failure{e.stage, e.code});
+      }
+    }
+  }
+  if (argc != 1) return 64;  // No product or older research modes in this PE.
+#endif
   if (argc == 2) {
     using retirement_fixture::Phase;
     const auto phase = retirement_fixture::parse(argv[1]);
@@ -586,6 +606,29 @@ int wmain(int argc, wchar_t** argv) {
     made_base = true;
     copy_fixture(executable_path().c_str(), stage);
     wchar_t retirement_enabled[2]{};
+#ifdef CHVM_M70_HELD_RETIREMENT_TEST
+    if (argc == 1) {
+      profile_attempted = true;
+      std::array<DWORD, 5> pids{};
+      constexpr std::array roles{L"--m70-held-test-prepare", L"--m70-held-test-controls",
+          L"--m70-held-test-retire", L"--m70-held-test-cold", L"--m70-held-test-disputed"};
+      for (std::size_t i = 0; i < roles.size(); ++i) {
+        try {
+          pids[i] = full_m70_fixture::run_worker(roles[i], account, password, base, stage, sid);
+        } catch (const Failure& e) {
+          std::cerr << "M70_HELD_RETIREMENT_CHILD phase=" << (i + 1)
+                    << " status=0x" << std::hex << e.code << std::dec << '\n';
+          throw;
+        }
+        need(std::find(pids.begin(), pids.begin() + static_cast<std::ptrdiff_t>(i), pids[i]) ==
+             pids.begin() + static_cast<std::ptrdiff_t>(i), "separate verified standard-user child processes");
+      }
+      password.clear();
+      std::cout << "M70_HELD_RETIREMENT: 74 inert held files; same-ID no-replace retirement; "
+                   "busy receipt and occupied lease refused unchanged; cold retired and disputed state "
+                   "refused lookup/install without mutation. No real archive, deletion or browser launch.\n";
+    } else
+#endif
     if (GetEnvironmentVariableW(L"CHVM_TEST_M70_DUMMY_RETIREMENT", retirement_enabled, 2) == 1 &&
         retirement_enabled[0] == L'1') {
       profile_attempted = true;
