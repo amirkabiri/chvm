@@ -48,6 +48,18 @@ jobs:
           New-Item -Path $slot -ItemType Directory | Out-Null
           $env:CHVM_TEST_SLOT = $slot
           try {
+            # The ordinary PE is linked, inspected as data and deleted before any tests run.
+            # No binary is uploaded, published, executed, packed or retained for signing.
+            $proof = Join-Path $slot 'private-link'
+            New-Item -Path $proof -ItemType Directory | Out-Null
+            try {
+              cmd.exe /d /c scripts\research\windows-standard-user-home\link-private-m70.cmd
+              if ($LASTEXITCODE -ne 0) { throw 'Ordinary AMD64 link or manifest extraction failed' }
+              python -B scripts/research/windows-standard-user-home/inspect-private-m70-link.py $proof
+              if ($LASTEXITCODE -ne 0) { throw 'Private link fixed PE metadata refused' }
+            } finally {
+              Remove-Item -LiteralPath $proof -Recurse -Force
+            }
             $includes = Join-Path $slot 'held-retirement-includes'
             python -B scripts/research/windows-standard-user-home/make-held-retirement-fixture.py $includes
             if ($LASTEXITCODE -ne 0) { throw 'Isolated inert include generation failed' }
