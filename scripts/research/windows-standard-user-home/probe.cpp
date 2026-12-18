@@ -350,6 +350,7 @@ static std::wstring upper_ascii(std::wstring text) {
 #include "m70-dummy-retirement.hpp"
 #ifdef CHVM_M70_HELD_RETIREMENT_TEST
 #include "m70-held-retirement-fixture.hpp"
+#include "m70-held-disposition-fixture.hpp"
 #endif
 
 static_assert(chvm::m70_helper::parse(L"install-m70") == chvm::m70_helper::Intent::install);
@@ -519,6 +520,17 @@ static void log_retirement_error(retirement_fixture::Phase phase, DWORD status) 
 int wmain(int argc, wchar_t** argv) {
 #ifdef CHVM_M70_HELD_RETIREMENT_TEST
   if (argc == 2) {
+    const auto disposition = held_disposition_fixture::parse(argv[1]);
+    if (disposition != held_disposition_fixture::Phase::none) {
+      try {
+        held_disposition_fixture::run(disposition);
+        return 0;
+      } catch (const chvm::m70_synthetic_host::Failure& e) {
+        std::cerr << "M70_HELD_DISPOSITION_FAILURE phase=" << static_cast<unsigned>(disposition)
+                  << " stage=" << e.stage << " native=0x" << std::hex << e.code << std::dec << '\n';
+        return child_failure(Failure{e.stage, e.code});
+      }
+    }
     const auto phase = held_retirement_fixture::parse(argv[1]);
     if (phase != held_retirement_fixture::Phase::none) {
       try {
@@ -609,24 +621,46 @@ int wmain(int argc, wchar_t** argv) {
 #ifdef CHVM_M70_HELD_RETIREMENT_TEST
     if (argc == 1) {
       profile_attempted = true;
-      std::array<DWORD, 5> pids{};
-      constexpr std::array roles{L"--m70-held-test-prepare", L"--m70-held-test-controls",
-          L"--m70-held-test-retire", L"--m70-held-test-cold", L"--m70-held-test-disputed"};
-      for (std::size_t i = 0; i < roles.size(); ++i) {
-        try {
-          pids[i] = full_m70_fixture::run_worker(roles[i], account, password, base, stage, sid);
-        } catch (const Failure& e) {
-          std::cerr << "M70_HELD_RETIREMENT_CHILD phase=" << (i + 1)
-                    << " status=0x" << std::hex << e.code << std::dec << '\n';
-          throw;
+      auto verified_phases = [&](const auto& roles) {
+        std::array<DWORD, 5> pids{};
+        for (std::size_t i = 0; i < roles.size(); ++i) {
+          try {
+            pids[i] = full_m70_fixture::run_worker(roles[i], account, password, base, stage, sid);
+          } catch (const Failure& e) {
+            std::cerr << "M70_HELD_RETIREMENT_CHILD phase=" << (i + 1)
+                      << " status=0x" << std::hex << e.code << std::dec << '\n';
+            throw;
+          }
+          const auto previous = pids.begin() + static_cast<std::ptrdiff_t>(i);
+          need(std::find(pids.begin(), previous, pids[i]) == previous,
+               "separate verified standard-user child processes");
         }
-        need(std::find(pids.begin(), pids.begin() + static_cast<std::ptrdiff_t>(i), pids[i]) ==
-             pids.begin() + static_cast<std::ptrdiff_t>(i), "separate verified standard-user child processes");
+      };
+      wchar_t selected[16]{};
+      const auto mode = GetEnvironmentVariableW(L"CHVM_TEST_M70_HELD_DISPOSITION", selected, 16);
+      need(mode < 16, "fixed held disposition fixture mode");
+      if (mode == 0) {
+        constexpr std::array roles{L"--m70-held-test-prepare", L"--m70-held-test-controls",
+            L"--m70-held-test-retire", L"--m70-held-test-cold", L"--m70-held-test-disputed"};
+        verified_phases(roles);
+        std::cout << "M70_HELD_RETIREMENT: 74 inert held files; same-ID no-replace retirement; "
+                     "busy receipt and occupied lease refused unchanged; cold retired and disputed state "
+                     "refused lookup/install without mutation. No real archive, deletion or browser launch.\n";
+      } else if (std::wstring_view(selected) == L"complete") {
+        constexpr std::array roles{L"--m70-held-test-prepare", L"--m70-held-test-retire",
+            L"--m70-held-test-cold", L"--m70-held-test-erase", L"--m70-held-test-empty"};
+        verified_phases(roles);
+        std::cout << "M70_HELD_DISPOSITION: 74 same held dummy files and three empty children removed "
+                     "before payload and tombstone; independent reader sees empty synthetic wrapper.\n";
+      } else {
+        need(std::wstring_view(selected) == L"interrupted", "fixed interrupted fixture mode");
+        constexpr std::array roles{L"--m70-held-test-prepare", L"--m70-held-test-retire",
+            L"--m70-held-test-cold", L"--m70-held-test-interrupt", L"--m70-held-test-cold-partial"};
+        verified_phases(roles);
+        std::cout << "M70_HELD_PARTIAL: worker stopped after one held dummy file; cold retry, preflight, "
+                     "lookup and install refused; tombstone and 73 surviving identities/hashes unchanged.\n";
       }
       password.clear();
-      std::cout << "M70_HELD_RETIREMENT: 74 inert held files; same-ID no-replace retirement; "
-                   "busy receipt and occupied lease refused unchanged; cold retired and disputed state "
-                   "refused lookup/install without mutation. No real archive, deletion or browser launch.\n";
     } else
 #endif
     if (GetEnvironmentVariableW(L"CHVM_TEST_M70_DUMMY_RETIREMENT", retirement_enabled, 2) == 1 &&

@@ -46,6 +46,9 @@ files["transaction.hpp"] = swap_once(txn, '"chvm-native-stationary-m70-v2:587811
                                      '"chvm-held-retirement-ci-only-v1:"')
 files["stage.hpp"] = swap_once(files["stage.hpp"], "{'C', 'H', 'V', 'M', '7', '0', 'S', '1'}",
                               "{'I', 'N', 'E', 'R', 'T', '0', '0', '1'}")
+# Only the generated CI Stage grants access to already-held objects.
+files["stage.hpp"] = swap_once(files["stage.hpp"], " private:\n  void qualify_children",
+                               " private:\n  friend struct InertPostOrder;\n  void qualify_children")
 out.mkdir()
 for name, content in files.items():
     # The helper harness already includes the ordinary worker. Keep fixture

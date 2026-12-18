@@ -58,7 +58,15 @@ jobs:
             # Compile-time test-only harness; no fetched archive or product store.
             & (Join-Path $slot 'chvm-standard-home.exe')
             if ($LASTEXITCODE -ne 0) { throw 'Synthetic held worker retirement qualification refused' }
+            # Each invocation creates and cleans a new verified standard-user profile.
+            $env:CHVM_TEST_M70_HELD_DISPOSITION = 'complete'
+            & (Join-Path $slot 'chvm-standard-home.exe')
+            if ($LASTEXITCODE -ne 0) { throw 'Synthetic held complete disposition qualification refused' }
+            $env:CHVM_TEST_M70_HELD_DISPOSITION = 'interrupted'
+            & (Join-Path $slot 'chvm-standard-home.exe')
+            if ($LASTEXITCODE -ne 0) { throw 'Synthetic held partial disposition qualification refused' }
           } finally {
+            Remove-Item Env:CHVM_TEST_M70_HELD_DISPOSITION -ErrorAction SilentlyContinue
             $env:TEMP = $env:RUNNER_TEMP
             $env:TMP = $env:RUNNER_TEMP
             # Generated files are fixed, fresh include stubs, not account data.
