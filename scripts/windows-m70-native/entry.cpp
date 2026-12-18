@@ -1,5 +1,6 @@
 // Standalone candidate for native Windows x64. Not a packaged CLI entry.
 #include "held_disposition.hpp"
+#include "launch_handoff.hpp"
 #include "worker.hpp"
 
 namespace {
