@@ -219,10 +219,16 @@ static void run(Phase phase) {
   const bool is_complete = phase == Phase::retire_only || phase == Phase::cold_resume;
   if (phase == Phase::inspect) io::absent(root.value, complete_name, true);
   const wchar_t* const slot_leaf = is_complete ? complete_name : partial_name;
-  Handle wrapper(io::opened(root.value, slot_leaf, native::nt_open,
-                           native::read_directory | DELETE, true, busy_access));
-  const auto wrapper_id = io::admitted(wrapper.value, owner, root_id, true);
   const bool should_retire = phase == Phase::retire_only || phase == Phase::remove_one;
+  // Receipt rename adds an entry to the held wrapper. Match the proven
+  // native commit's destination access/share; neither retire phase removes
+  // the wrapper. Keep the DELETE-capable wrapper for cold removal only.
+  const auto wrapper_access = should_retire ? io::directory_data :
+      native::read_directory | (phase == Phase::cold_resume ? DELETE : 0U);
+  const auto wrapper_share = should_retire ? native::hold_directory : busy_access;
+  Handle wrapper(io::opened(root.value, slot_leaf, native::nt_open,
+                           wrapper_access, true, wrapper_share));
+  const auto wrapper_id = io::admitted(wrapper.value, owner, root_id, true);
   io::absent(wrapper.value, should_retire ? retired_name : ready_name, false);
   const wchar_t* const receipt_name = should_retire ? ready_name : retired_name;
   Handle receipt(io::opened(wrapper.value, receipt_name, native::nt_open,
