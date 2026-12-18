@@ -84,7 +84,12 @@ jobs:
             $env:CHVM_TEST_M70_ACTIVE_USE = 'abrupt'
             & (Join-Path $slot 'chvm-standard-home.exe')
             if ($LASTEXITCODE -ne 0) { throw 'Synthetic ambiguous active-use qualification refused' }
+            Remove-Item Env:CHVM_TEST_M70_ACTIVE_USE
+            $env:CHVM_TEST_M70_INERT_DETACH = '1'
+            & (Join-Path $slot 'chvm-standard-home.exe')
+            if ($LASTEXITCODE -ne 0) { throw 'Fixed inert debug image or suspension witness refused' }
           } finally {
+            Remove-Item Env:CHVM_TEST_M70_INERT_DETACH -ErrorAction SilentlyContinue
             Remove-Item Env:CHVM_TEST_M70_ACTIVE_USE -ErrorAction SilentlyContinue
             Remove-Item Env:CHVM_TEST_M70_HELD_DISPOSITION -ErrorAction SilentlyContinue
             $env:TEMP = $env:RUNNER_TEMP

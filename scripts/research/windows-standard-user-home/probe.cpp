@@ -352,6 +352,7 @@ static std::wstring upper_ascii(std::wstring text) {
 #include "m70-held-retirement-fixture.hpp"
 #include "m70-held-disposition-fixture.hpp"
 #include "m70-held-active-use-fixture.hpp"
+#include "m70-inert-debug-detach-fixture.hpp"
 #endif
 
 static_assert(chvm::m70_helper::parse(L"install-m70") == chvm::m70_helper::Intent::install);
@@ -521,9 +522,17 @@ static void log_retirement_error(retirement_fixture::Phase phase, DWORD status) 
 int wmain(int argc, wchar_t** argv) {
 #ifdef CHVM_M70_HELD_RETIREMENT_TEST
   try {
+    if (argc == 2 && std::wstring_view(argv[1]) == inert_debug_detach_fixture::child_role) {
+      inert_debug_detach_fixture::child();
+      return 0;
+    }
+    if (argc == 2 && std::wstring_view(argv[1]) == inert_debug_detach_fixture::controller_role) {
+      inert_debug_detach_fixture::controller();
+      return 0;
+    }
     if (held_active_fixture::run(argc, argv)) return 0;
   } catch (const chvm::m70_synthetic_host::Failure& e) {
-    std::cerr << "M70_ACTIVE_USE_FAILURE stage=" << e.stage
+    std::cerr << "M70_INERT_ROLE_FAILURE stage=" << e.stage
               << " status=0x" << std::hex << e.code << std::dec << '\n';
     return child_failure(Failure{e.stage, e.code});
   } catch (const Failure& e) {
@@ -652,7 +661,15 @@ int wmain(int argc, wchar_t** argv) {
       need(active_mode < 16, "fixed synthetic active-use mode");
       const auto mode = GetEnvironmentVariableW(L"CHVM_TEST_M70_HELD_DISPOSITION", selected, 16);
       need(mode < 16, "fixed held disposition fixture mode");
-      if (active_mode != 0) {
+      wchar_t detach[2]{};
+      const auto detach_mode = GetEnvironmentVariableW(L"CHVM_TEST_M70_INERT_DETACH", detach, 2);
+      if (detach_mode != 0) {
+        need(detach_mode == 1 && detach[0] == L'1' && mode == 0 && active_mode == 0,
+             "fixed inert detach mode only");
+        verified_phases(std::array{inert_debug_detach_fixture::controller_role});
+        std::cout << "M70_INERT_DEBUG_DETACH: initial event file ID matched held self; "
+                     "detached while explicitly suspended; one marker only after explicit release.\n";
+      } else if (active_mode != 0) {
         const bool abrupt = std::wstring_view(active) == L"abrupt";
         need(mode == 0 && (abrupt || std::wstring_view(active) == L"normal"), "fixed active-only mode");
         const std::array roles{L"--m70-held-test-prepare",
