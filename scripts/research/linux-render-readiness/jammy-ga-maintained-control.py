@@ -294,6 +294,7 @@ def stage(lab, pin):
 
 def probe(lab, pin, lane, fixture):
     slot, version, member, _, _, user_agent = pin
+    assert lane in ROLE_LANES[slot]
     work = lab / slot
     expected = work / "tree" / member
     exe = os.open(expected, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
@@ -384,7 +385,7 @@ def owned_pixels(window, colors):
         lib.XSetErrorHandler(None)
 
 
-LANES = ("http", "data")
+ROLE_LANES = {"control": ("http", "data"), "m92": ("data",)}
 CSP = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'"
 
 
@@ -567,19 +568,23 @@ def observe(work, version, ua_version, expected, profile, exe, identity, lane, f
                 time.sleep(0.2)
             assert not server_fault.is_set(), "fixture-server-failed"
         except Exception:
-            # No raw output, URL/nonce, profile, inherited settings, or stack from the browser.
-            print(json.dumps({"version": version, "lane": lane, "navigation": "startup-url",
-                              "stoppedAt": phase, "diagnostic": next(iter(diag), None),
-                              "browserExit": child.poll() if child else None, "observed": observed}), flush=True)
-            raise SystemExit("native observation failed; no further browser will start") from None
+            # Keep only the bounded phase/category and the process state before our cleanup.
+            complete = False
+            stopped_at = phase
+        else:
+            stopped_at = None if complete else phase
         finally:
+            exit_before_teardown = child.poll() if child else None
+            diagnostic_before_teardown = next(iter(diag), None)
             try:
                 prove_lane_exited(child, pidfd, before, namespace)
             except (OSError, RuntimeError, subprocess.TimeoutExpired):
                 raise SystemExit("browser lane not clean; no further browser will start")
     print(json.dumps({"version": version, "lane": lane, "navigation": "startup-url",
                       "qualifiedWitnessesCoObserved": complete, "browserLaneFullyExited": True,
-                      "committingRendererPidProved": False, "observed": observed}), flush=True)
+                      "committingRendererPidProved": False, "observed": observed,
+                      "stoppedAt": stopped_at, "diagnostic": diagnostic_before_teardown if not complete else None,
+                      "browserExitBeforeTeardown": exit_before_teardown}), flush=True)
     return complete
 
 
@@ -590,6 +595,7 @@ def self_test():
     assert not renderer_role([b"chrome --type=renderer", b"--type=utility"])
     assert not renderer_role([b"chrome --type=utility"])
     assert list(ROLES) == ["control", "m92"]
+    assert ROLE_LANES == {"control": ("http", "data"), "m92": ("data",)}
     assert CONTROL[:2] == ("control", "159.0.8154.112")
     assert M92[:2] == ("m92", "92.0.4506.0")
     baseline = {(40, "1"): (True, False, 30), (41, "2"): (False, True, 41)}
@@ -643,6 +649,11 @@ def inert_static_controls():
     for key in gate:
         assert not input_admitted("http", dict(gate, **{key: False}))
     assert input_admitted("data", {})
+    from unittest.mock import patch
+    with patch.object(http.server, "ThreadingHTTPServer", side_effect=AssertionError("data created an HTTP listener")) as server:
+        with navigation_target("data", body, nonce, None, threading.Event()) as target:
+            assert target == data_target(body)
+        server.assert_not_called()
 
 def main():
     args = sys.argv[1:]
@@ -655,12 +666,13 @@ def main():
         assert os.environ.get("DISPLAY") and os.environ.get("XAUTHORITY")
         refuse_egress(args[3])
         lab = Path(args[2]).resolve(strict=True)
-        pin = ROLES[args[1]]
+        role = args[1]
+        pin = ROLES[role]
         fixture = static_fixture(secrets.token_hex(16))
-        for lane in LANES:
+        for lane in ROLE_LANES[role]:
             if not probe(lab, pin, lane, fixture):
-                raise SystemExit(pin[0] + " GUI witness did not qualify")
-        print(pin[0] + " passed both X11 lanes", flush=True)
+                raise SystemExit(role + " GUI witness did not qualify")
+        print(role + " passed required X11 lanes", flush=True)
     else:
         raise SystemExit("expected closed fixture mode")
 

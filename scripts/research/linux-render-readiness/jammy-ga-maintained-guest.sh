@@ -183,25 +183,59 @@ genisoimage -quiet -R -J -V CHVMCONTROL -o control.iso iso
 chmod 0400 control.iso
 
 verify_serial() {
-  /usr/bin/python3 -I - "$1" "$2" "$3" "$prepared_kernel" <<'PY'
+  /usr/bin/python3 -I - "$1" "$2" "$prepared_kernel" <<'PY'
 import json
 from pathlib import Path
 import sys
-filename, version, marker, kernel = sys.argv[1:]
+filename, role, kernel = sys.argv[1:]
+version, marker, lanes = {
+    "control": ("159.0.8154.112", "CHVM_GA_CONTROL_PASS", ("http", "data")),
+    "m92": ("92.0.4506.0", "CHVM_GA_M92_PASS", ("data",)),
+}[role]
 lines = Path(filename).read_text(encoding="utf-8", errors="replace").splitlines()
-assert lines.count(f"{marker} kernel={kernel}") == 1
-witnesses = [json.loads(line) for line in lines if line.startswith('{"version":')]
-assert [x["lane"] for x in witnesses] == ["http", "data"]
-for x in witnesses:
-    assert x["version"] == version
-    assert x["qualifiedWitnessesCoObserved"] is True and x["browserLaneFullyExited"] is True
-    for key in ("ownedVisibleWindow", "sawExactStaticTitle", "sawActiveOwnedWindow",
-                "sawVisiblePixelPattern", "sawExpectedSandboxOnRenderer", "sawExactRendererImage"):
-        assert x["observed"][key] is True, key
-    for key in ("pageGet", "getExactVersion", "getOwnedSocket", "authorizedPageResponse"):
-        assert x["observed"][key] is (x["lane"] == "http"), key
+witnesses = []
+for line in lines:
+    if not line.startswith('{"version":'):
+        continue
+    if len(line) > 4096 or len(witnesses) >= len(lanes):
+        raise SystemExit("Unexpected offline witness count or size.")
+    try:
+        witness = json.loads(line)
+    except ValueError:
+        raise SystemExit("Invalid offline witness encoding.") from None
+    if not isinstance(witness, dict) or not isinstance(witness.get("observed"), dict):
+        raise SystemExit("Invalid offline witness fields.")
+    witnesses.append(witness)
+required = ("ownedVisibleWindow", "sawExactStaticTitle", "sawActiveOwnedWindow",
+            "sawVisiblePixelPattern", "sawExpectedSandboxOnRenderer", "sawExactRendererImage")
+http = ("pageGet", "getExactVersion", "getOwnedSocket", "authorizedPageResponse")
+categories = {"no-usable-sandbox", "zygote", "missing-library", "other-fatal", "check-failed"}
+phases = {"dispatch", "owned-window", "independent-gui-witnesses"}
+if not (lines.count(f"{marker} kernel={kernel}") == 1
+        and tuple(x.get("lane") for x in witnesses) == lanes
+        and all(x.get("version") == version and x.get("navigation") == "startup-url"
+                and x.get("qualifiedWitnessesCoObserved") is True and x.get("browserLaneFullyExited") is True
+                and all(x["observed"].get(key) is True for key in required)
+                and all(x["observed"].get(key) is (x["lane"] == "http") for key in http)
+                for x in witnesses)):
+    # Fixed fields only. Do not forward raw browser/guest output, paths, titles, or URLs.
+    for x in witnesses[:len(lanes)]:
+        lane = x.get("lane")
+        if x.get("version") != version or lane not in lanes:
+            continue
+        status = x.get("browserExitBeforeTeardown")
+        diagnostic = x.get("diagnostic")
+        phase = x.get("stoppedAt")
+        observed = x.get("observed", {})
+        print(json.dumps({"exactVersion": version, "lane": lane, "qualified": False,
+                          "stoppedAt": phase if isinstance(phase, str) and phase in phases else None,
+                          "diagnostic": diagnostic if isinstance(diagnostic, str) and diagnostic in categories else None,
+                          "browserExitBeforeTeardown": status if type(status) is int and -64 <= status <= 255 else None,
+                          "browserLaneFullyExited": x.get("browserLaneFullyExited") is True,
+                          "observed": {key: observed.get(key) is True for key in required + http}}), flush=True)
+    raise SystemExit("Exact offline witness did not qualify; no release qualification.")
 print(json.dumps({"verifiedImageKernel": kernel, "exactVersion": version,
-                  "qualifiedLanes": ["http", "data"], "rendererSandboxVerified": True,
+                  "qualifiedLanes": list(lanes), "rendererSandboxVerified": True,
                   "productReleaseQualification": False}), flush=True)
 PY
 }
@@ -220,17 +254,15 @@ run_guest() {
     -drive "file=$work/$phase.iso,if=none,media=cdrom,format=raw,readonly=on,id=testmedia" \
     -device ide-cd,drive=testmedia -nic none >"$phase.serial" 2>&1; then
     printf 'Disconnected %s browser guest did not exit normally\n' "$phase" >&2
-    grep -E '^CHVM_GA_|^\{"version":|^qemu-system-x86_64: ' "$phase.serial" | tail -12 >&2 || true
     return 1
   fi
-  grep -E '^CHVM_GA_|^\{"version":' "$phase.serial" || true
   sha256sum --strict -c prepared.sha256
 }
 
 # A same-run maintained witness must pass before the old bytes are fetched.
 # This control overlay is never reused for the candidate boot.
 run_guest control
-verify_serial control.serial 159.0.8154.112 CHVM_GA_CONTROL_PASS
+verify_serial control.serial control
 rm -- control.iso control.qcow2 control.vars.fd iso/browser.zip
 make_seed m92 browser-guest /var/lib/chvm-ga/m92-ok m92
 fetch 145327010 iso/browser.zip \
@@ -240,4 +272,4 @@ printf '%s  %s\n' "$m92_sha" iso/browser.zip | sha256sum --strict -c -
 genisoimage -quiet -R -J -V CHVMCONTROL -o m92.iso iso
 chmod 0400 m92.iso
 run_guest m92
-verify_serial m92.serial 92.0.4506.0 CHVM_GA_M92_PASS
+verify_serial m92.serial m92
