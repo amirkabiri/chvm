@@ -57,6 +57,9 @@ jobs:
               if ($LASTEXITCODE -ne 0) { throw 'Ordinary AMD64 link or manifest extraction failed' }
               python -B scripts/research/windows-standard-user-home/inspect-private-m70-link.py $proof
               if ($LASTEXITCODE -ne 0) { throw 'Private link fixed PE metadata refused' }
+              # This separate fixture reads the linked helper as data only.
+              & (Join-Path $proof 'm70-fixed-unsigned-wintrust.exe')
+              if ($LASTEXITCODE -ne 0) { throw 'Native fixed unsigned trust refusal not verified' }
               $node = (Get-Command node.exe -ErrorAction Stop).Source
               $npmRoot = Split-Path (Get-Command npm.cmd -ErrorAction Stop).Source
               $npmCli = Join-Path $npmRoot 'node_modules/npm/bin/npm-cli.js'
