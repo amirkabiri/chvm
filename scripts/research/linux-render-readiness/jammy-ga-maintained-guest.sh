@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-off read-only infrastructure test. No historical browser artifact or package.
+# One-off direct-browser qualification. No catalog, package or release action.
 set -euo pipefail
 umask 077
 test "$(id -u)" -ne 0
@@ -15,6 +15,7 @@ base=https://cloud-images.ubuntu.com/releases/jammy/release-20261213
 image_sha=3b788f8261b332ecda073aae2d3eed458b54a824479c045a4902bc4861932143
 signer=D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81
 cft_sha=6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb
+m92_sha=b713c7c06b9048f83ea981468fe161fcfa2f03302d4b5fe102984cde39b47a10
 fetch() {
   local bytes=$1 target=$2 url=$3
   curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
@@ -65,7 +66,10 @@ export DEBIAN_FRONTEND=noninteractive
   libpango-1.0-0 libpangocairo-1.0-0 fonts-liberation
 rm -- /var/lib/chvm-ga/ubuntu.list
 /usr/sbin/useradd -m -s /usr/sbin/nologin chvmcontrol
+/usr/sbin/useradd -m -s /usr/sbin/nologin chvmm92
 test "$(id -u chvmcontrol)" -ne 0
+test "$(id -u chvmm92)" -ne 0
+test "$(id -u chvmm92)" != "$(id -u chvmcontrol)"
 test "$(uname -r)" = '5.15.0-208-generic'
 latest="$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' 'linux-image-5.15.0-*-generic' \
   | sed -n -E 's/^installed linux-image-(5\.15\.0-[0-9]+-generic)$/\1/p' | sort -V | tail -1)"
@@ -74,9 +78,15 @@ printf '%s\n' "$latest" >/var/lib/chvm-ga/prepared
 printf '\nCHVM_GA_PREPARED kernel=%s\n' "$latest" >/dev/ttyS0
 GUEST
 
-cat >control-guest <<'GUEST'
+cat >browser-guest <<'GUEST'
 #!/bin/bash
 set -euo pipefail
+role=$1
+case "$role" in
+  control) user=chvmcontrol; marker=CHVM_GA_CONTROL_PASS ;;
+  m92) user=chvmm92; marker=CHVM_GA_M92_PASS ;;
+  *) exit 2 ;;
+esac
 . /etc/os-release
 test "$ID $VERSION_ID" = 'ubuntu 22.04'
 test "$(uname -m)" = x86_64
@@ -88,38 +98,42 @@ test -z "$(/usr/sbin/ip -4 route show default)"
 test -z "$(/usr/sbin/ip -6 route show default)"
 mkdir -m 0700 /mnt/chvm-offline
 mount -t iso9660 -o ro,nosuid,nodev,noexec /dev/sr0 /mnt/chvm-offline
-home="$(getent passwd chvmcontrol | cut -d: -f6)"
-test "$home" = /home/chvmcontrol
-lab="$home/control-lab"
-install -d -m 0700 -o chvmcontrol -g chvmcontrol "$lab" "$lab/control"
-install -m 0400 -o chvmcontrol -g chvmcontrol /mnt/chvm-offline/browser.zip "$lab/control/browser.zip"
-install -m 0400 -o chvmcontrol -g chvmcontrol /mnt/chvm-offline/observe.py "$lab/observe.py"
+home="$(getent passwd "$user" | cut -d: -f6)"
+test "$home" = "/home/$user"
+lab="$home/browser-lab"
+test ! -e "$lab"
+test ! -e /var/lib/chvm-ga/control-ok
+test ! -e /var/lib/chvm-ga/m92-ok
+install -d -m 0700 -o "$user" -g "$user" "$lab" "$lab/$role"
+install -m 0400 -o "$user" -g "$user" /mnt/chvm-offline/browser.zip "$lab/$role/browser.zip"
+install -m 0400 -o "$user" -g "$user" /mnt/chvm-offline/observe.py "$lab/observe.py"
 umount /mnt/chvm-offline
 before="$(readlink /proc/self/ns/net)"
-runuser -u chvmcontrol -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$home" \
-  /usr/bin/python3 -I "$lab/observe.py" --stage "$lab"
+runuser -u "$user" -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$home" \
+  /usr/bin/python3 -I "$lab/observe.py" --stage "$role" "$lab"
 # No emulated NIC, plus a separately checked private loopback namespace.
 # Neither the guest kernel policy nor browser sandbox settings are changed.
 unshare --net -- /bin/bash -ceu '
   /usr/sbin/ip link set lo up
-  exec /usr/sbin/runuser -u chvmcontrol -- /usr/bin/env -i HOME="$1" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+  exec /usr/sbin/runuser -u "$5" -- /usr/bin/env -i HOME="$1" PATH=/usr/bin:/bin LANG=C.UTF-8 \
     /usr/bin/xvfb-run -a --server-args="-screen 0 1024x768x24 -nolisten tcp" /bin/bash -ceu '"'"'
       /usr/bin/openbox --sm-disable >/dev/null 2>&1 &
       wm=$!
       trap "kill $wm 2>/dev/null || :" EXIT
       /usr/bin/env -i HOME="$1" PATH=/usr/bin:/bin LANG=C.UTF-8 DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
-        /usr/bin/python3 -I "$1/observe.py" --isolated "$1" "$2"
-    '"'"' sh "$2" "$3"
-' sh "$home" "$lab" "$before" >/dev/ttyS0
-touch /var/lib/chvm-ga/control-ok
-printf '\nCHVM_GA_CONTROL_PASS kernel=%s\n' "$(uname -r)" >/dev/ttyS0
+        /usr/bin/python3 -I "$1/observe.py" --isolated "$3" "$1" "$2"
+    '"'"' sh "$2" "$3" "$4"
+' sh "$home" "$lab" "$before" "$role" "$user" >/dev/ttyS0
+touch "/var/lib/chvm-ga/$role-ok"
+printf '\n%s kernel=%s\n' "$marker" "$(uname -r)" >/dev/ttyS0
 GUEST
 
 make_seed() {
-  local phase=$1 script=$2 marker=$3
-  python3 -I - "$phase" "$script" "$marker" <<'PY'
+  local phase=$1 script=$2 marker=$3 role=${4-}
+  python3 -I - "$phase" "$script" "$marker" "$role" <<'PY'
 import base64, json, pathlib, sys
-phase, script, marker = sys.argv[1:]
+phase, script, marker, role = sys.argv[1:]
+assert (phase == "prepare" and not role) or (phase == role and role in {"control", "m92"})
 path = "/var/lib/chvm-ga/" + script
 cloud = {
     "users": [], "disable_root": True, "ssh_pwauth": False,
@@ -127,8 +141,8 @@ cloud = {
     "apt": {"preserve_sources_list": True},
     "write_files": [{"path": path, "permissions": "0700", "encoding": "b64",
                       "content": base64.b64encode(pathlib.Path(script).read_bytes()).decode()}],
-    "runcmd": [[path]],
-    "power_state": {"mode": "poweroff", "condition": ["/usr/bin/test", "-f", marker],
+    "runcmd": [[path, role] if role else [path]],
+    "power_state": {"mode": "poweroff", "condition": True if role else ["/usr/bin/test", "-f", marker],
                     "timeout": 720},
 }
 pathlib.Path(phase + "-user").write_text("#cloud-config\n" + json.dumps(cloud) + "\n")
@@ -137,14 +151,15 @@ PY
   cloud-localds "$phase.seed" "$phase-user" "$phase-meta"
 }
 make_seed prepare prepare-guest /var/lib/chvm-ga/prepared
-make_seed control control-guest /var/lib/chvm-ga/control-ok
+make_seed control browser-guest /var/lib/chvm-ga/control-ok control
 
 test -r /usr/share/OVMF/OVMF_CODE_4M.fd
 cp -- /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
 args=(-machine q35,accel=tcg -cpu max -smp 3 -m 3072 -display none -vga none -serial stdio \
       -monitor none -no-reboot -drive "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd" \
-      -drive "if=pflash,format=raw,file=$work/vars.fd" -drive "file=$work/guest.qcow2,if=virtio,format=qcow2")
-if ! timeout --kill-after=10s 12m qemu-system-x86_64 "${args[@]}" \
+     )
+prep_disk=(-drive "if=pflash,format=raw,file=$work/vars.fd" -drive "file=$work/guest.qcow2,if=virtio,format=qcow2")
+if ! timeout --kill-after=10s 12m qemu-system-x86_64 "${args[@]}" "${prep_disk[@]}" \
   -drive "file=$work/prepare.seed,if=virtio,format=raw,readonly=on" \
   -netdev user,id=prep -device virtio-net-pci,netdev=prep,romfile= >prepare.serial 2>&1; then
   printf '%s\n' 'Canonical guest package preparation did not exit normally' >&2
@@ -154,6 +169,10 @@ fi
 prepared_kernel="$(tr -d '\r' <prepare.serial | sed -n -E 's/^CHVM_GA_PREPARED kernel=(5\.15\.0-[0-9]+-generic)$/\1/p')"
 [[ "$prepared_kernel" =~ ^5\.15\.0-[0-9]+-generic$ ]]
 
+# Preserve the exact prepared disk and UEFI state from the completed prep boot.
+# Neither networkless browser lane can write to either input or to the other lane.
+chmod 0400 guest.qcow2 vars.fd
+sha256sum guest.qcow2 vars.fd > prepared.sha256
 mkdir iso
 fetch 209036698 iso/browser.zip \
   'https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-linux64.zip?generation=1797461210035963'
@@ -161,14 +180,64 @@ test "$(stat -c %s iso/browser.zip)" = 209036698
 printf '%s  %s\n' "$cft_sha" iso/browser.zip | sha256sum --strict -c -
 cp -- "$fixture" iso/observe.py
 genisoimage -quiet -R -J -V CHVMCONTROL -o control.iso iso
-if ! timeout --kill-after=10s 10m qemu-system-x86_64 "${args[@]}" \
-  -drive "file=$work/control.seed,if=virtio,format=raw,readonly=on" \
-  -drive "file=$work/control.iso,if=none,media=cdrom,format=raw,readonly=on,id=controlmedia" -device ide-cd,drive=controlmedia \
-  -nic none >control.serial 2>&1; then
-  printf '%s\n' 'Disconnected maintained-browser control did not exit normally' >&2
-  grep -E '^CHVM_GA_|^\{"version":|^qemu-system-x86_64: ' control.serial | tail -12 >&2 || true
-  exit 1
-fi
-grep -E '^CHVM_GA_|^\{"version":' control.serial
-tr -d '\r' <control.serial | grep -Fx "CHVM_GA_CONTROL_PASS kernel=$prepared_kernel" >/dev/null
-test "$(grep -Ec '"qualifiedWitnessesCoObserved": true' control.serial)" = 2
+chmod 0400 control.iso
+
+verify_serial() {
+  /usr/bin/python3 -I - "$1" "$2" "$3" "$prepared_kernel" <<'PY'
+import json
+from pathlib import Path
+import sys
+filename, version, marker, kernel = sys.argv[1:]
+lines = Path(filename).read_text(encoding="utf-8", errors="replace").splitlines()
+assert lines.count(f"{marker} kernel={kernel}") == 1
+witnesses = [json.loads(line) for line in lines if line.startswith('{"version":')]
+assert [x["lane"] for x in witnesses] == ["http", "data"]
+for x in witnesses:
+    assert x["version"] == version
+    assert x["qualifiedWitnessesCoObserved"] is True and x["browserLaneFullyExited"] is True
+    for key in ("ownedVisibleWindow", "sawExactStaticTitle", "sawActiveOwnedWindow",
+                "sawVisiblePixelPattern", "sawExpectedSandboxOnRenderer", "sawExactRendererImage"):
+        assert x["observed"][key] is True, key
+    for key in ("pageGet", "getExactVersion", "getOwnedSocket", "authorizedPageResponse"):
+        assert x["observed"][key] is (x["lane"] == "http"), key
+print(json.dumps({"verifiedImageKernel": kernel, "exactVersion": version,
+                  "qualifiedLanes": ["http", "data"], "rendererSandboxVerified": True,
+                  "productReleaseQualification": False}), flush=True)
+PY
+}
+
+run_guest() {
+  local phase=$1
+  case "$phase" in control|m92) ;; *) return 2 ;; esac
+  sha256sum --strict -c prepared.sha256
+  qemu-img create -q -f qcow2 -F qcow2 -b "$work/guest.qcow2" "$phase.qcow2"
+  cp -- vars.fd "$phase.vars.fd"
+  chmod 0600 "$phase.vars.fd"
+  if ! timeout --kill-after=10s 10m qemu-system-x86_64 "${args[@]}" \
+    -drive "if=pflash,format=raw,file=$work/$phase.vars.fd" \
+    -drive "file=$work/$phase.qcow2,if=virtio,format=qcow2" \
+    -drive "file=$work/$phase.seed,if=virtio,format=raw,readonly=on" \
+    -drive "file=$work/$phase.iso,if=none,media=cdrom,format=raw,readonly=on,id=testmedia" \
+    -device ide-cd,drive=testmedia -nic none >"$phase.serial" 2>&1; then
+    printf 'Disconnected %s browser guest did not exit normally\n' "$phase" >&2
+    grep -E '^CHVM_GA_|^\{"version":|^qemu-system-x86_64: ' "$phase.serial" | tail -12 >&2 || true
+    return 1
+  fi
+  grep -E '^CHVM_GA_|^\{"version":' "$phase.serial" || true
+  sha256sum --strict -c prepared.sha256
+}
+
+# A same-run maintained witness must pass before the old bytes are fetched.
+# This control overlay is never reused for the candidate boot.
+run_guest control
+verify_serial control.serial 159.0.8154.112 CHVM_GA_CONTROL_PASS
+rm -- control.iso control.qcow2 control.vars.fd iso/browser.zip
+make_seed m92 browser-guest /var/lib/chvm-ga/m92-ok m92
+fetch 145327010 iso/browser.zip \
+  'https://storage.googleapis.com/chromium-browser-snapshots/Linux_x64/882387/chrome-linux.zip?generation=1620867776197269'
+test "$(stat -c %s iso/browser.zip)" = 145327010
+printf '%s  %s\n' "$m92_sha" iso/browser.zip | sha256sum --strict -c -
+genisoimage -quiet -R -J -V CHVMCONTROL -o m92.iso iso
+chmod 0400 m92.iso
+run_guest m92
+verify_serial m92.serial 92.0.4506.0 CHVM_GA_M92_PASS

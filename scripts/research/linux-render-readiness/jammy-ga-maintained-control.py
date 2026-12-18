@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exact maintained-browser X11 witness, not historical or product support."""
+"""Pinned maintained/M92 X11 evidence in separate disconnected guests."""
 import base64
 import errno
 import ctypes as ct
@@ -24,6 +24,9 @@ import time
 
 CONTROL = ("control", "159.0.8154.112", "chrome-linux64/chrome", 209036698,
            "6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb", "159.0.0.0")
+M92 = ("m92", "92.0.4506.0", "chrome-linux/chrome", 145327010,
+       "b713c7c06b9048f83ea981468fe161fcfa2f03302d4b5fe102984cde39b47a10", "92.0.4506.0")
+ROLES = {"control": CONTROL, "m92": M92}
 
 
 def run(*args, timeout=20):
@@ -586,7 +589,9 @@ def self_test():
     assert not renderer_role([b"chrome --type=renderer-fake", b"prefix--type=renderer"])
     assert not renderer_role([b"chrome --type=renderer", b"--type=utility"])
     assert not renderer_role([b"chrome --type=utility"])
-    assert CONTROL[0] == "control" and CONTROL[1] == "159.0.8154.112"
+    assert list(ROLES) == ["control", "m92"]
+    assert CONTROL[:2] == ("control", "159.0.8154.112")
+    assert M92[:2] == ("m92", "92.0.4506.0")
     baseline = {(40, "1"): (True, False, 30), (41, "2"): (False, True, 41)}
     assert lane_is_quiet(baseline, dict(baseline), 50)
     assert lane_is_quiet(baseline, dict(baseline), None)
@@ -640,22 +645,22 @@ def inert_static_controls():
     assert input_admitted("data", {})
 
 def main():
-    if sys.argv[1:] == ["--self-test"]:
+    args = sys.argv[1:]
+    if args == ["--self-test"]:
         self_test()
-    elif len(sys.argv) == 3 and sys.argv[1] == "--stage":
-        stage(Path(sys.argv[2]).resolve(strict=True), CONTROL)
-    elif len(sys.argv) == 4 and sys.argv[1] == "--isolated":
+    elif len(args) == 3 and args[0] == "--stage" and args[1] in ROLES:
+        stage(Path(args[2]).resolve(strict=True), ROLES[args[1]])
+    elif len(args) == 4 and args[0] == "--isolated" and args[1] in ROLES:
         assert set(os.environ) <= {"HOME", "PATH", "LANG", "XAUTHORITY", "DISPLAY"}
         assert os.environ.get("DISPLAY") and os.environ.get("XAUTHORITY")
-        refuse_egress(sys.argv[3])
-        # The guest has no NIC; the additional private network namespace is
-        # retained independently of the hypervisor boundary.
-        lab = Path(sys.argv[2]).resolve(strict=True)
+        refuse_egress(args[3])
+        lab = Path(args[2]).resolve(strict=True)
+        pin = ROLES[args[1]]
         fixture = static_fixture(secrets.token_hex(16))
         for lane in LANES:
-            if not probe(lab, CONTROL, lane, fixture):
-                raise SystemExit("maintained control did not qualify")
-        print("Maintained CfT positive control passed both X11 lanes", flush=True)
+            if not probe(lab, pin, lane, fixture):
+                raise SystemExit(pin[0] + " GUI witness did not qualify")
+        print(pin[0] + " passed both X11 lanes", flush=True)
     else:
         raise SystemExit("expected closed fixture mode")
 
