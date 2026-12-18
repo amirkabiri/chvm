@@ -1,51 +1,8 @@
 #pragma once
 
-// This friend exists only in the generated scratch copy. Ordinary Stage
-// cannot call it or expose its handles. No caller-supplied path is used.
-namespace chvm::m70_synthetic_native {
-struct InertPostOrder {
-  static void dispose(Handle& held, HANDLE parent, const std::wstring& fixed_name,
-                      PSID user, const FILE_ID_INFO& parent_id, bool directory) {
-    (void)m70_synthetic_io::admitted(held.value, user, parent_id, directory);
-    if (directory)
-      need(scan_held_directory(held.value, 0, [](std::wstring_view, bool) { return false; }),
-           "synthetic held directory is empty before disposition");
-    FILE_DISPOSITION_INFO disposition{TRUE};
-    win(SetFileInformationByHandle(held.value, FileDispositionInfo, &disposition,
-                                   static_cast<DWORD>(sizeof(disposition))),
-        "mark exactly one already-held synthetic object for disposition");
-    win(CloseHandle(std::exchange(held.value, INVALID_HANDLE_VALUE)),
-        "close exact synthetic disposition handle");
-    m70_synthetic_io::absent(parent, fixed_name, directory);
-  }
-
-  static void remove(Stage& tree, Handle& payload, HANDLE wrapper, PSID user,
-                     const FILE_ID_INFO& wrapper_id, bool interrupt) {
-    static_assert(inventory::kFiles.front().parent == inventory::Parent::root);
-    need(tree.complete() && tree.readback_ == ReadbackAccess::removal_preflight &&
-         tree.root_ == payload.value, "only a completely qualified inert removal tree");
-    for (std::size_t i = 0; i < inventory::kFiles.size(); ++i) {
-      const auto& spec = inventory::kFiles[i];
-      auto parent = tree.root_;
-      auto parent_id = tree.root_id_;
-      if (spec.parent != inventory::Parent::root) {
-        const auto found = std::find(tree.kParents.begin(), tree.kParents.end(), spec.parent);
-        need(found != tree.kParents.end(), "synthetic ordinal has a fixed admitted parent");
-        const auto group = static_cast<std::size_t>(found - tree.kParents.begin());
-        parent = tree.parents_[group]->value;
-        parent_id = tree.parent_ids_[group];
-      }
-      dispose(*tree.held_members_[i], parent, fixed_leaf(spec.leaf), user, parent_id, false);
-      if (interrupt && i == 0) ExitProcess(0);  // OS closes remaining held handles.
-    }
-    for (std::size_t i = 0; i < tree.kParents.size(); ++i) {
-      dispose(*tree.parents_[i], tree.root_, fixed_leaf(inventory::directory_name(tree.kParents[i])),
-              user, tree.root_id_, true);
-    }
-    dispose(payload, wrapper, payload_root, user, wrapper_id, true);
-  }
-};
-}  // namespace chvm::m70_synthetic_native
+// Compile the same held disposition source against only generated inert
+// namespace, inventory and receipt inputs. Never include the product header.
+#include <held_disposition.hpp>
 
 namespace held_disposition_fixture {
 namespace retire = held_retirement_fixture;
@@ -60,53 +17,6 @@ static Phase parse(std::wstring_view arg) {
   if (arg == L"--m70-held-test-interrupt") return Phase::interrupt;
   if (arg == L"--m70-held-test-cold-partial") return Phase::cold_partial;
   return Phase::none;
-}
-
-static void erase(const host::HostLease& h, bool interrupt) {
-  host::Handle store(hw::open_store(h, false));
-  const auto store_id = io::admitted(store.value, h.owner(), h.local_app_data_id(), true, true);
-  host::Handle lease(hw::take_lease(store.value, h.owner(), store_id, false));
-  std::array<hw::Slot, hw::slots.size()> state{};
-  for (std::size_t i = 0; i < state.size(); ++i)
-    hw::examine_slot(state[i], store.value, store_id, h.owner(), hw::slots[i]);
-  const auto index = hw::retirement::select(hw::retirement::Operation::inspect_retired,
-                                         state[0].state(), state[1].state());
-  // Only the first slot exists in this synthetic lane; do not reuse any
-  // existing or alternate slot, even if otherwise valid by worker policy.
-  host::need(index && *index == 0, "full inert disposition requires its one retired slot");
-  const auto& chosen = state[0];
-  auto* const wrapper = chosen.wrapper.value;
-  host::Handle tombstone(io::opened(wrapper, io::retired_receipt_leaf, host::nt_open,
-                                    io::file_reader | DELETE, false, FILE_SHARE_READ));
-  const auto before = io::admitted(tombstone.value, h.owner(), chosen.id, false);
-  host::need(host::identical(before, chosen.retired_id), "inert disposition retains original tombstone");
-  hw::qualify_wrapper(wrapper, chosen.id, h.owner(), io::retired_receipt_leaf);
-  host::Handle payload(io::opened(wrapper, hw::payload_root, host::nt_open,
-                                  host::read_directory | DELETE, true, FILE_SHARE_READ));
-  const auto payload_id = io::admitted(payload.value, h.owner(), chosen.id, true);
-  hw::Stage tree(payload.value, payload_id, h.owner(), false, hw::ReadbackAccess::removal_preflight);
-  // A partial tree fails here before any mutation, even after restart.
-  tree.rehash_existing();
-  tree.qualify_tree();
-  const auto record = hw::make_record(store_id, chosen.id, tree);
-  host::need(record.starts_with("chvm-held-retirement-ci-only-v1:") &&
-             hw::read_exact(tombstone.value, record.size()) == record,
-             "inert disposition only admits original complete synthetic ledger");
-  hw::qualify_wrapper(wrapper, chosen.id, h.owner(), io::retired_receipt_leaf);
-
-  hw::InertPostOrder::remove(tree, payload, wrapper, h.owner(), chosen.id, interrupt);
-  host::need(!interrupt, "interrupted worker must not reach tombstone");
-  // Payload absence was checked by the original held wrapper. Now require
-  // that the only remaining entry is the exact still-held tombstone.
-  host::need(hw::scan_held_directory(wrapper, 1, [](std::wstring_view name, bool directory) {
-    return !directory && name == io::retired_receipt_leaf;
-  }), "only original synthetic tombstone remains before final disposition");
-  host::need(host::identical(before, io::admitted(tombstone.value, h.owner(), chosen.id, false)) &&
-             hw::read_exact(tombstone.value, record.size()) == record,
-             "exact original tombstone still held at final disposition");
-  hw::InertPostOrder::dispose(tombstone, wrapper, io::retired_receipt_leaf, h.owner(), chosen.id, false);
-  // Intentionally leave the empty test wrapper. No production reinstall or
-  // durable cleanup semantics are inferred from the wrapper's existence.
 }
 
 struct PartialWitness {
@@ -165,9 +75,9 @@ static void run(Phase phase) {
   const auto h = host::HostLease::current_user();
   io::absent(h.local_app_data(), L"chvm-windows-x64-m70-v2", true);
   switch (phase) {
-    case Phase::erase: erase(h, false); break;
+    case Phase::erase: hw::remove_retired_transaction(h); break;
     case Phase::interrupt:
-      erase(h, true);
+      hw::remove_retired_tree_impl(h, [] { ExitProcess(0); });
       throw host::Failure{"inert interruption returned instead of exiting", 0};
     case Phase::empty: {
       const retire::Wrapper w(h);
@@ -179,7 +89,7 @@ static void run(Phase phase) {
     case Phase::cold_partial: {
       const auto before = inspect_partial(h);
       constexpr const char* open_failure = "open fixed leaf through held transaction directory";
-      retire::refuse(open_failure, [&] { erase(h, false); }, io::name_missing);
+      retire::refuse(open_failure, [&] { hw::remove_retired_transaction(h); }, io::name_missing);
       retire::refuse(open_failure, [&] { hw::verify_retired_cleanup_preflight(h); }, io::name_missing);
       retire::refuse("only one explicitly ready M70 attempt may be visible",
                      [&] { hw::locate_transaction(h); });
