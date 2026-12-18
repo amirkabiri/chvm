@@ -48,8 +48,8 @@ jobs:
           New-Item -Path $slot -ItemType Directory | Out-Null
           $env:CHVM_TEST_SLOT = $slot
           try {
-            # The ordinary PE is linked, inspected as data and deleted before any tests run.
-            # No binary is uploaded, published, executed, packed or retained for signing.
+            # Inspect the ordinary PE as data before the remaining native fixtures.
+            # Only a disposable offline fixture tar contains it; never execute, upload, or publish it.
             $proof = Join-Path $slot 'private-link'
             New-Item -Path $proof -ItemType Directory | Out-Null
             try {
@@ -57,6 +57,11 @@ jobs:
               if ($LASTEXITCODE -ne 0) { throw 'Ordinary AMD64 link or manifest extraction failed' }
               python -B scripts/research/windows-standard-user-home/inspect-private-m70-link.py $proof
               if ($LASTEXITCODE -ne 0) { throw 'Private link fixed PE metadata refused' }
+              $node = (Get-Command node.exe -ErrorAction Stop).Source
+              $npmRoot = Split-Path (Get-Command npm.cmd -ErrorAction Stop).Source
+              $npmCli = Join-Path $npmRoot 'node_modules/npm/bin/npm-cli.js'
+              python -B scripts/research/windows-standard-user-home/check-packed-helper-refusal.py (Join-Path $proof 'packed-refusal') (Join-Path $proof 'chvm-storage-win32-x64.exe') $node $npmCli
+              if ($LASTEXITCODE -ne 0) { throw 'Fixed packaged helper refusal not verified' }
             } finally {
               Remove-Item -LiteralPath $proof -Recurse -Force
             }
