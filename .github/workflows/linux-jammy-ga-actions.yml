@@ -1,4 +1,4 @@
-name: Jammy GA guest exact Chromium 92 data-only comparison
+name: Jammy GA guest Xorg modesetting comparison
 
 on:
   pull_request:
@@ -40,6 +40,6 @@ jobs:
           timeout 120s sudo --non-interactive "${apt[@]}" update -q --error-on=any
           timeout 150s sudo --non-interactive "${apt[@]}" install -q -y --no-install-recommends --no-remove \
             qemu-system-x86 qemu-utils cloud-image-utils genisoimage ubuntu-keyring ovmf
-      - name: Qualify both maintained lanes, then Chromium 92 data-only in a clean sibling guest
+      - name: Qualify maintained Xorg/DRM control, then Chromium 92 data-only
         shell: bash
         run: bash scripts/research/linux-render-readiness/jammy-ga-maintained-guest.sh

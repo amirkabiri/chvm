@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-off direct-browser qualification. No catalog, package or release action.
+# One-off Xorg/virtio DRM qualification. No catalog, package or release action.
 set -euo pipefail
 umask 077
 test "$(id -u)" -ne 0
@@ -59,12 +59,12 @@ export DEBIAN_FRONTEND=noninteractive
 "${apt[@]}" update -q --error-on=any
 "${apt[@]}" upgrade -q -y --with-new-pkgs --no-remove
 "${apt[@]}" install -q -y --no-install-recommends --no-remove \
-  xvfb xauth openbox xdotool libx11-6 libx11-xcb1 libxcomposite1 libxdamage1 \
+  xserver-xorg-core xserver-xorg-input-libinput libgl1-mesa-dri x11-xserver-utils kbd \
+  xauth openbox xdotool libx11-6 libx11-xcb1 libxcomposite1 libxdamage1 \
   libxfixes3 libxrandr2 libxrender1 libxext6 libxshmfence1 libxkbcommon0 libxcb1 \
   libasound2 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libcairo2 libcups2 \
   libdbus-1-3 libdrm2 libexpat1 libgbm1 libglib2.0-0 libgtk-3-0 libnspr4 libnss3 \
   libpango-1.0-0 libpangocairo-1.0-0 fonts-liberation
-rm -- /var/lib/chvm-ga/ubuntu.list
 /usr/sbin/useradd -m -s /usr/sbin/nologin chvmcontrol
 /usr/sbin/useradd -m -s /usr/sbin/nologin chvmm92
 test "$(id -u chvmcontrol)" -ne 0
@@ -74,6 +74,14 @@ test "$(uname -r)" = '5.15.0-208-generic'
 latest="$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' 'linux-image-5.15.0-*-generic' \
   | sed -n -E 's/^installed linux-image-(5\.15\.0-[0-9]+-generic)$/\1/p' | sort -V | tail -1)"
 [[ "$latest" =~ ^5\.15\.0-[0-9]+-generic$ ]]
+# Use only the signed official matching module if the cloud kernel package omitted it.
+if ! /usr/sbin/modinfo -k "$latest" virtio_gpu >/dev/null 2>&1; then
+  "${apt[@]}" install -q -y --no-install-recommends --no-remove "linux-modules-extra-$latest"
+fi
+/usr/sbin/modinfo -k "$latest" virtio_gpu >/dev/null
+test -x /usr/lib/xorg/Xorg
+test ! -x /usr/bin/Xvfb
+rm -- /var/lib/chvm-ga/ubuntu.list
 printf '%s\n' "$latest" >/var/lib/chvm-ga/prepared
 printf '\nCHVM_GA_PREPARED kernel=%s\n' "$latest" >/dev/ttyS0
 GUEST
@@ -111,19 +119,106 @@ umount /mnt/chvm-offline
 before="$(readlink /proc/self/ns/net)"
 runuser -u "$user" -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$home" \
   /usr/bin/python3 -I "$lab/observe.py" --stage "$role" "$lab"
-# No emulated NIC, plus a separately checked private loopback namespace.
-# Neither the guest kernel policy nor browser sandbox settings are changed.
+# Plain 2-D emulated display hardware, not virgl/passthrough. Xorg is the
+# distro's console X server; the window manager and browser run unprivileged.
+umask 077
+phase=drm-device
+trap 'printf "\nCHVM_GA_XORG_STOP phase=%s\n" "$phase" >/dev/ttyS0; /usr/bin/systemctl stop chvm-ga-xorg.service >/dev/null 2>&1 || true' EXIT
+test -x /usr/lib/xorg/Xorg
+test ! -x /usr/bin/Xvfb
+/usr/sbin/modprobe virtio_gpu
+drm=()
+for path in /sys/class/drm/card[0-9]*; do
+  card="${path##*/}"
+  [[ "$card" =~ ^card[0-9]+$ ]] || continue
+  [[ "$(readlink -f "$path/device/driver")" == */virtio_gpu ]] || continue
+  test -c "/dev/dri/$card"
+  drm+=("/dev/dri/$card")
+done
+test "${#drm[@]}" -eq 1
+drm="${drm[0]}"
+phase=xorg-start
+install -d -m 0700 /run/chvm-xorg
+test ! -e /tmp/.X11-unix/X71 && test ! -e /tmp/.X71-lock
+touch /run/chvm-xorg/auth
+/usr/bin/xauth -f /run/chvm-xorg/auth add :71 MIT-MAGIC-COOKIE-1 "$(/usr/bin/mcookie)"
+install -m 0400 -o "$user" -g "$user" /run/chvm-xorg/auth "$lab/Xauthority"
+cat >/run/chvm-xorg/xorg.conf <<XORG
+Section "Device"
+  Identifier "virtio-kms"
+  Driver "modesetting"
+  Option "kmsdev" "$drm"
+EndSection
+Section "Screen"
+  Identifier "virtio-screen"
+  Device "virtio-kms"
+  DefaultDepth 24
+EndSection
+XORG
+/usr/bin/chvt 7
+/usr/bin/systemd-run --quiet --unit=chvm-ga-xorg.service --property=Type=exec \
+  --property=StandardInput=tty --property=TTYPath=/dev/tty7 \
+  --property=StandardOutput=null --property=StandardError=null \
+  /usr/lib/xorg/Xorg :71 vt7 -keeptty -nolisten tcp -noreset \
+  -auth /run/chvm-xorg/auth -config /run/chvm-xorg/xorg.conf -logfile /run/chvm-xorg/Xorg.log
+
+drm_identity="$(stat -Lc %t:%T "$drm")"
+xorg_witness() {
+  local pid fd
+  pid="$(/usr/bin/systemctl show --property=MainPID --value chvm-ga-xorg.service)" || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  test "$(readlink -f "/proc/$pid/exe")" = /usr/lib/xorg/Xorg || return 1
+  test -S /tmp/.X11-unix/X71 || return 1
+  grep -Eq '\(II\) modeset\(0\):' /run/chvm-xorg/Xorg.log || return 1
+  for fd in "/proc/$pid"/fd/*; do
+    if test -c "$fd" && test "$(stat -Lc %t:%T "$fd")" = "$drm_identity"; then
+      printf '%s\n' "$pid"
+      return 0
+    fi
+  done
+  return 1
+}
+phase=xorg-drm-witness
+xorg_pid=
+for _ in {1..40}; do
+  if xorg_pid="$(xorg_witness)"; then break; fi
+  sleep 0.5
+done
+test -n "$xorg_pid"
+
+phase=active-connector
+# The pathname X socket survives the new network namespace. -nolisten tcp
+# and the private Xauthority cookie are mandatory; no xhost/ACL changes.
 unshare --net -- /bin/bash -ceu '
   /usr/sbin/ip link set lo up
   exec /usr/sbin/runuser -u "$5" -- /usr/bin/env -i HOME="$1" PATH=/usr/bin:/bin LANG=C.UTF-8 \
-    /usr/bin/xvfb-run -a --server-args="-screen 0 1024x768x24 -nolisten tcp" /bin/bash -ceu '"'"'
+    DISPLAY=:71 XAUTHORITY="$2/Xauthority" /bin/bash -ceu '"'"'
+      mode=
+      for _ in {1..20}; do
+        if mode="$(/usr/bin/timeout 2s /usr/bin/xrandr --current 2>/dev/null)"; then break; fi
+        sleep 0.5
+      done
+      test -n "$mode"
+      printf "%s\\n" "$mode" | /usr/bin/awk '"'"'"'"'"'"'"'"'
+        /^Virtual-[0-9]+ connected/ {
+          for (i=3; i<=NF; i++) if ($i ~ /^[0-9]+x[0-9]+[+]0[+]0$/) {
+            split($i, a, /[x+]/); if (a[1]>=1024 && a[2]>=768) n++
+          }
+        }
+        END {exit (n!=1)}
+      '"'"'"'"'"'"'"'"'
+      printf "\\nCHVM_GA_XORG_ACTIVE role=%s backend=Xorg-modesetting-virtio-gpu\\n" "$3"
       /usr/bin/openbox --sm-disable >/dev/null 2>&1 &
       wm=$!
       trap "kill $wm 2>/dev/null || :" EXIT
-      /usr/bin/env -i HOME="$1" PATH=/usr/bin:/bin LANG=C.UTF-8 DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
-        /usr/bin/python3 -I "$1/observe.py" --isolated "$3" "$1" "$2"
+      /usr/bin/python3 -I "$1/observe.py" --isolated "$3" "$1" "$2"
     '"'"' sh "$2" "$3" "$4"
 ' sh "$home" "$lab" "$before" "$role" "$user" >/dev/ttyS0
+phase=xorg-final-witness
+test "$(xorg_witness)" = "$xorg_pid"
+/usr/bin/systemctl stop chvm-ga-xorg.service
+trap - EXIT
+printf '\nCHVM_GA_XORG_RETIRED role=%s backend=Xorg-modesetting-virtio-gpu\n' "$role" >/dev/ttyS0
 touch "/var/lib/chvm-ga/$role-ok"
 printf '\n%s kernel=%s\n' "$marker" "$(uname -r)" >/dev/ttyS0
 GUEST
@@ -193,8 +288,8 @@ version, marker, lanes = {
     "m92": ("92.0.4506.0", "CHVM_GA_M92_PASS", ("data",)),
 }[role]
 lines = Path(filename).read_text(encoding="utf-8", errors="replace").splitlines()
-witnesses = []
-for line in lines:
+witnesses, witness_positions = [], []
+for index, line in enumerate(lines):
     if not line.startswith('{"version":'):
         continue
     if len(line) > 4096 or len(witnesses) >= len(lanes):
@@ -206,12 +301,20 @@ for line in lines:
     if not isinstance(witness, dict) or not isinstance(witness.get("observed"), dict):
         raise SystemExit("Invalid offline witness fields.")
     witnesses.append(witness)
+    witness_positions.append(index)
 required = ("ownedVisibleWindow", "sawExactStaticTitle", "sawActiveOwnedWindow",
             "sawVisiblePixelPattern", "sawExpectedSandboxOnRenderer", "sawExactRendererImage")
 http = ("pageGet", "getExactVersion", "getOwnedSocket", "authorizedPageResponse")
 categories = {"no-usable-sandbox", "zygote", "missing-library", "other-fatal", "check-failed"}
 phases = {"dispatch", "owned-window", "independent-gui-witnesses"}
-if not (lines.count(f"{marker} kernel={kernel}") == 1
+backend = "Xorg-modesetting-virtio-gpu"
+active = f"CHVM_GA_XORG_ACTIVE role={role} backend={backend}"
+retired = f"CHVM_GA_XORG_RETIRED role={role} backend={backend}"
+passed = f"{marker} kernel={kernel}"
+if not (all(lines.count(value) == 1 for value in (active, retired, passed))
+        and lines.index(active) < min(witness_positions, default=-1)
+        and max(witness_positions, default=-1) < lines.index(retired) < lines.index(passed)
+        and not any(line.startswith("CHVM_GA_XORG_STOP ") for line in lines)
         and tuple(x.get("lane") for x in witnesses) == lanes
         and all(x.get("version") == version and x.get("navigation") == "startup-url"
                 and x.get("qualifiedWitnessesCoObserved") is True and x.get("browserLaneFullyExited") is True
@@ -233,9 +336,14 @@ if not (lines.count(f"{marker} kernel={kernel}") == 1
                           "browserExitBeforeTeardown": status if type(status) is int and -64 <= status <= 255 else None,
                           "browserLaneFullyExited": x.get("browserLaneFullyExited") is True,
                           "observed": {key: observed.get(key) is True for key in required + http}}), flush=True)
-    raise SystemExit("Exact offline witness did not qualify; no release qualification.")
+    for stage in ("drm-device", "xorg-start", "xorg-drm-witness", "active-connector", "xorg-final-witness"):
+        if lines.count(f"CHVM_GA_XORG_STOP phase={stage}") == 1:
+            print(json.dumps({"exactVersion": version, "xorgStoppedAt": stage,
+                              "xorgActiveConnectorVerified": lines.count(f"CHVM_GA_XORG_ACTIVE role={role} backend={backend}") == 1}),
+                  flush=True)
+    raise SystemExit("Exact offline Xorg witness did not qualify; no release qualification.")
 print(json.dumps({"verifiedImageKernel": kernel, "exactVersion": version,
-                  "qualifiedLanes": list(lanes), "rendererSandboxVerified": True,
+                  "qualifiedLanes": list(lanes), "rendererSandboxVerified": True, "displayBackend": backend,
                   "productReleaseQualification": False}), flush=True)
 PY
 }
@@ -252,7 +360,7 @@ run_guest() {
     -drive "file=$work/$phase.qcow2,if=virtio,format=qcow2" \
     -drive "file=$work/$phase.seed,if=virtio,format=raw,readonly=on" \
     -drive "file=$work/$phase.iso,if=none,media=cdrom,format=raw,readonly=on,id=testmedia" \
-    -device ide-cd,drive=testmedia -nic none >"$phase.serial" 2>&1; then
+    -device ide-cd,drive=testmedia -device virtio-vga -nic none >"$phase.serial" 2>&1; then
     printf 'Disconnected %s browser guest did not exit normally\n' "$phase" >&2
     return 1
   fi
