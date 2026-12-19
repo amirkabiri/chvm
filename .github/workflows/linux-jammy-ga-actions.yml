@@ -15,7 +15,7 @@ jobs:
   maintained-and-m92:
     if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/linux-jammy-ga-actions' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
-    timeout-minutes: 42
+    timeout-minutes: 52
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
         with:
@@ -40,6 +40,6 @@ jobs:
           timeout 120s sudo --non-interactive "${apt[@]}" update -q --error-on=any
           timeout 150s sudo --non-interactive "${apt[@]}" install -q -y --no-install-recommends --no-remove \
             qemu-system-x86 qemu-utils cloud-image-utils genisoimage ubuntu-keyring ovmf
-      - name: Qualify maintained Xorg/DRM control, then Chromium 92 data-only
+      - name: Qualify maintained Chrome, shipped M93, then later M92 on Xorg/DRM
         shell: bash
         run: bash scripts/research/linux-render-readiness/jammy-ga-maintained-guest.sh

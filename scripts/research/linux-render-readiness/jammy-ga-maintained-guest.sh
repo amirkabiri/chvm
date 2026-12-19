@@ -15,7 +15,8 @@ base=https://cloud-images.ubuntu.com/releases/jammy/release-20261213
 image_sha=3b788f8261b332ecda073aae2d3eed458b54a824479c045a4902bc4861932143
 signer=D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81
 cft_sha=6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb
-m92_sha=b713c7c06b9048f83ea981468fe161fcfa2f03302d4b5fe102984cde39b47a10
+m93_sha=bb92dd89f02b7d9fcafadebf07994706555c96ccf9fe949572be04e4fa1ddaa2
+m92_sha=9122a031bcd8152d121fc4a6c8049ca857049b226150419947c341849ab37da9
 fetch() {
   local bytes=$1 target=$2 url=$3
   curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
@@ -66,8 +67,12 @@ export DEBIAN_FRONTEND=noninteractive
   libdbus-1-3 libdrm2 libexpat1 libgbm1 libglib2.0-0 libgtk-3-0 libnspr4 libnss3 \
   libpango-1.0-0 libpangocairo-1.0-0 fonts-liberation
 /usr/sbin/useradd -m -s /usr/sbin/nologin chvmcontrol
+/usr/sbin/useradd -m -s /usr/sbin/nologin chvmm93
 /usr/sbin/useradd -m -s /usr/sbin/nologin chvmm92
 test "$(id -u chvmcontrol)" -ne 0
+test "$(id -u chvmm93)" -ne 0
+test "$(id -u chvmm93)" != "$(id -u chvmcontrol)"
+test "$(id -u chvmm93)" != "$(id -u chvmm92)"
 test "$(id -u chvmm92)" -ne 0
 test "$(id -u chvmm92)" != "$(id -u chvmcontrol)"
 test "$(uname -r)" = '5.15.0-208-generic'
@@ -92,6 +97,7 @@ set -euo pipefail
 role=$1
 case "$role" in
   control) user=chvmcontrol; marker=CHVM_GA_CONTROL_PASS ;;
+  m93) user=chvmm93; marker=CHVM_GA_M93_PASS ;;
   m92) user=chvmm92; marker=CHVM_GA_M92_PASS ;;
   *) exit 2 ;;
 esac
@@ -111,6 +117,7 @@ test "$home" = "/home/$user"
 lab="$home/browser-lab"
 test ! -e "$lab"
 test ! -e /var/lib/chvm-ga/control-ok
+test ! -e /var/lib/chvm-ga/m93-ok
 test ! -e /var/lib/chvm-ga/m92-ok
 install -d -m 0700 -o "$user" -g "$user" "$lab" "$lab/$role"
 install -m 0400 -o "$user" -g "$user" /mnt/chvm-offline/browser.zip "$lab/$role/browser.zip"
@@ -229,7 +236,7 @@ make_seed() {
   python3 -I - "$phase" "$script" "$marker" "$role" <<'PY'
 import base64, json, pathlib, sys
 phase, script, marker, role = sys.argv[1:]
-assert (phase == "prepare" and not role) or (phase == role and role in {"control", "m92"})
+assert (phase == "prepare" and not role) or (phase == role and role in {"control", "m93", "m92"})
 path = "/var/lib/chvm-ga/" + script
 cloud = {
     "users": [], "disable_root": True, "ssh_pwauth": False,
@@ -284,9 +291,10 @@ import json
 from pathlib import Path
 import sys
 filename, role, kernel = sys.argv[1:]
-version, marker, lanes = {
-    "control": ("159.0.8154.112", "CHVM_GA_CONTROL_PASS", ("http", "data")),
-    "m92": ("92.0.4506.0", "CHVM_GA_M92_PASS", ("data",)),
+version, revision, marker, lanes = {
+    "control": ("159.0.8154.112", None, "CHVM_GA_CONTROL_PASS", ("http", "data")),
+    "m93": ("93.0.4532.0", 888991, "CHVM_GA_M93_PASS", ("data",)),
+    "m92": ("92.0.4515.0", 885292, "CHVM_GA_M92_PASS", ("data",)),
 }[role]
 lines = Path(filename).read_text(encoding="utf-8", errors="replace").splitlines()
 witnesses, witness_positions = [], []
@@ -361,7 +369,7 @@ if not (all(lines.count(value) == 1 for value in (active, retired, passed))
         diagnostic = x.get("diagnostic")
         phase = x.get("stoppedAt")
         observed = x.get("observed", {})
-        print(json.dumps({"exactVersion": version, "lane": lane, "qualified": False,
+        print(json.dumps({"exactVersion": version, "exactSnapshotRevision": revision, "lane": lane, "qualified": False,
                           "stoppedAt": phase if isinstance(phase, str) and phase in phases else None,
                           "diagnostic": diagnostic if isinstance(diagnostic, str) and diagnostic in categories else None,
                           "browserExitBeforeTeardown": status if type(status) is int and -64 <= status <= 255 else None,
@@ -374,7 +382,7 @@ if not (all(lines.count(value) == 1 for value in (active, retired, passed))
                               "xorgActiveConnectorVerified": lines.count(f"CHVM_GA_XORG_ACTIVE role={role} backend={backend}") == 1}),
                   flush=True)
     raise SystemExit("Exact offline Xorg witness did not qualify; no release qualification.")
-print(json.dumps({"verifiedImageKernel": kernel, "exactVersion": version,
+print(json.dumps({"verifiedImageKernel": kernel, "exactVersion": version, "exactSnapshotRevision": revision,
                   "qualifiedLanes": list(lanes), "rendererSandboxVerified": True, "displayBackend": backend,
                   "productReleaseQualification": False}), flush=True)
 PY
@@ -382,7 +390,7 @@ PY
 
 run_guest() {
   local phase=$1
-  case "$phase" in control|m92) ;; *) return 2 ;; esac
+  case "$phase" in control|m93|m92) ;; *) return 2 ;; esac
   sha256sum --strict -c prepared.sha256
   qemu-img create -q -f qcow2 -F qcow2 -b "$work/guest.qcow2" "$phase.qcow2"
   cp -- vars.fd "$phase.vars.fd"
@@ -399,17 +407,31 @@ run_guest() {
   sha256sum --strict -c prepared.sha256
 }
 
-# A same-run maintained witness must pass before the old bytes are fetched.
-# This control overlay is never reused for the candidate boot.
+# No historical archive is fetched until both maintained lanes pass.
 run_guest control
 verify_serial control.serial control
 rm -- control.iso control.qcow2 control.vars.fd iso/browser.zip
+
+# Gate the later M92 candidate on the nearest already shipped M93 snapshot,
+# tested with the same data fixture and identically prepared Xorg/DRM guest.
+make_seed m93 browser-guest /var/lib/chvm-ga/m93-ok m93
+fetch 146202363 iso/browser.zip \
+  'https://storage.googleapis.com/chromium-browser-snapshots/Linux_x64/888991/chrome-linux.zip?generation=1622756222334857'
+test "$(stat -c %s iso/browser.zip)" = 146202363
+printf '%s  %s\n' "$m93_sha" iso/browser.zip | sha256sum --strict -c -
+genisoimage -quiet -R -J -V CHVMM93 -o m93.iso iso
+chmod 0400 m93.iso
+run_guest m93
+verify_serial m93.serial m93
+rm -- m93.iso m93.qcow2 m93.vars.fd iso/browser.zip
+
+# Candidate is never staged in the prep, maintained, or M93 overlays.
 make_seed m92 browser-guest /var/lib/chvm-ga/m92-ok m92
-fetch 145327010 iso/browser.zip \
-  'https://storage.googleapis.com/chromium-browser-snapshots/Linux_x64/882387/chrome-linux.zip?generation=1620867776197269'
-test "$(stat -c %s iso/browser.zip)" = 145327010
+fetch 145820959 iso/browser.zip \
+  'https://storage.googleapis.com/chromium-browser-snapshots/Linux_x64/885292/chrome-linux.zip?generation=1621556096601725'
+test "$(stat -c %s iso/browser.zip)" = 145820959
 printf '%s  %s\n' "$m92_sha" iso/browser.zip | sha256sum --strict -c -
-genisoimage -quiet -R -J -V CHVMCONTROL -o m92.iso iso
+genisoimage -quiet -R -J -V CHVMM92 -o m92.iso iso
 chmod 0400 m92.iso
 run_guest m92
 verify_serial m92.serial m92

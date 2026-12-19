@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pinned maintained/M92 X11 evidence in separate disconnected guests."""
+"""Pinned maintained/M93/later-M92 X11 evidence in separate disconnected guests."""
 import base64
 import errno
 import ctypes as ct
@@ -24,9 +24,11 @@ import time
 
 CONTROL = ("control", "159.0.8154.112", "chrome-linux64/chrome", 209036698,
            "6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb", "159.0.0.0")
-M92 = ("m92", "92.0.4506.0", "chrome-linux/chrome", 145327010,
-       "b713c7c06b9048f83ea981468fe161fcfa2f03302d4b5fe102984cde39b47a10", "92.0.4506.0")
-ROLES = {"control": CONTROL, "m92": M92}
+M93 = ("m93", "93.0.4532.0", "chrome-linux/chrome", 146202363,
+       "bb92dd89f02b7d9fcafadebf07994706555c96ccf9fe949572be04e4fa1ddaa2", "93.0.4532.0")
+M92 = ("m92", "92.0.4515.0", "chrome-linux/chrome", 145820959,
+       "9122a031bcd8152d121fc4a6c8049ca857049b226150419947c341849ab37da9", "92.0.4515.0")
+ROLES = {"control": CONTROL, "m93": M93, "m92": M92}
 
 
 def run(*args, timeout=20):
@@ -424,7 +426,7 @@ def owned_pixels(window, colors):
         lib.XSetErrorHandler(previous_handler)
 
 
-ROLE_LANES = {"control": ("http", "data"), "m92": ("data",)}
+ROLE_LANES = {"control": ("http", "data"), "m93": ("data",), "m92": ("data",)}
 CSP = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'"
 
 
@@ -637,10 +639,11 @@ def self_test():
     assert not renderer_role([b"chrome --type=renderer-fake", b"prefix--type=renderer"])
     assert not renderer_role([b"chrome --type=renderer", b"--type=utility"])
     assert not renderer_role([b"chrome --type=utility"])
-    assert list(ROLES) == ["control", "m92"]
-    assert ROLE_LANES == {"control": ("http", "data"), "m92": ("data",)}
+    assert list(ROLES) == ["control", "m93", "m92"]
+    assert ROLE_LANES == {"control": ("http", "data"), "m93": ("data",), "m92": ("data",)}
     assert CONTROL[:2] == ("control", "159.0.8154.112")
-    assert M92[:2] == ("m92", "92.0.4506.0")
+    assert M93[:2] == ("m93", "93.0.4532.0")
+    assert M92[:2] == ("m92", "92.0.4515.0")
     baseline = {(40, "1"): (True, False, 30), (41, "2"): (False, True, 41)}
     assert lane_is_quiet(baseline, dict(baseline), 50)
     assert lane_is_quiet(baseline, dict(baseline), None)
