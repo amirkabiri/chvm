@@ -10,7 +10,7 @@ Install and open a specific Chromium version without replacing your everyday Chr
 
 ## Quick start
 
-Node.js 20+ on Apple Silicon Mac (arm64 Node.js) or Windows x64.
+Node.js 22 LTS recommended (20+ supported) on Apple Silicon Mac (arm64 Node.js) or Windows x64.
 
 ```text
 npm install -g chvm
