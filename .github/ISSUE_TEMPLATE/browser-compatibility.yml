@@ -45,6 +45,12 @@ body:
     validations:
       required: true
   - type: input
+    id: resolved-artifact
+    attributes:
+      label: Resolved browser artifact
+      description: Enter only the resolved snapshot revision or the exact version selected for a managed Chrome for Testing or Firefox build. Leave blank if unknown, if chvm did not resolve an artifact, or for a system browser. Do not paste paths or full command output.
+      placeholder: "r888991"
+  - type: input
     id: running-version
     attributes:
       label: Version reported by the running browser
