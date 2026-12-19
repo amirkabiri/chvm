@@ -348,6 +348,12 @@ static std::wstring upper_ascii(std::wstring text) {
 #include "../../windows-m70-native/worker.hpp"
 #include "full-m70-held-fixture.hpp"
 #include "m70-dummy-retirement.hpp"
+#ifdef CHVM_M70_HELD_RETIREMENT_TEST
+#include "m70-held-retirement-fixture.hpp"
+#include "m70-held-disposition-fixture.hpp"
+#include "m70-held-active-use-fixture.hpp"
+#include "m70-inert-debug-detach-fixture.hpp"
+#endif
 
 static_assert(chvm::m70_helper::parse(L"install-m70") == chvm::m70_helper::Intent::install);
 static_assert(chvm::m70_helper::parse(L"locate-m70") == chvm::m70_helper::Intent::locate);
@@ -514,6 +520,51 @@ static void log_retirement_error(retirement_fixture::Phase phase, DWORD status) 
 }
 
 int wmain(int argc, wchar_t** argv) {
+#ifdef CHVM_M70_HELD_RETIREMENT_TEST
+  try {
+    if (argc == 2 && std::wstring_view(argv[1]) == inert_debug_detach_fixture::child_role) {
+      inert_debug_detach_fixture::child();
+      return 0;
+    }
+    if (argc == 2 && std::wstring_view(argv[1]) == inert_debug_detach_fixture::controller_role) {
+      inert_debug_detach_fixture::controller();
+      return 0;
+    }
+    if (held_active_fixture::run(argc, argv)) return 0;
+  } catch (const chvm::m70_synthetic_host::Failure& e) {
+    std::cerr << "M70_INERT_ROLE_FAILURE stage=" << e.stage
+              << " status=0x" << std::hex << e.code << std::dec << '\n';
+    return child_failure(Failure{e.stage, e.code});
+  } catch (const Failure& e) {
+    return child_failure(e);
+  }
+  if (argc == 2) {
+    const auto disposition = held_disposition_fixture::parse(argv[1]);
+    if (disposition != held_disposition_fixture::Phase::none) {
+      try {
+        held_disposition_fixture::run(disposition);
+        return 0;
+      } catch (const chvm::m70_synthetic_host::Failure& e) {
+        std::cerr << "M70_HELD_DISPOSITION_FAILURE phase=" << static_cast<unsigned>(disposition)
+                  << " stage=" << e.stage << " native=0x" << std::hex << e.code << std::dec << '\n';
+        return child_failure(Failure{e.stage, e.code});
+      }
+    }
+    const auto phase = held_retirement_fixture::parse(argv[1]);
+    if (phase != held_retirement_fixture::Phase::none) {
+      try {
+        held_retirement_fixture::run(phase);
+        return 0;
+      } catch (const chvm::m70_synthetic_host::Failure& e) {
+        // Fixed source diagnostic, never variable account or path contents.
+        std::cerr << "M70_HELD_RETIREMENT_FAILURE phase=" << static_cast<unsigned>(phase)
+                  << " stage=" << e.stage << " native=0x" << std::hex << e.code << std::dec << '\n';
+        return child_failure(Failure{e.stage, e.code});
+      }
+    }
+  }
+  if (argc != 1) return 64;  // No product or older research modes in this PE.
+#endif
   if (argc == 2) {
     using retirement_fixture::Phase;
     const auto phase = retirement_fixture::parse(argv[1]);
@@ -586,6 +637,74 @@ int wmain(int argc, wchar_t** argv) {
     made_base = true;
     copy_fixture(executable_path().c_str(), stage);
     wchar_t retirement_enabled[2]{};
+#ifdef CHVM_M70_HELD_RETIREMENT_TEST
+    if (argc == 1) {
+      profile_attempted = true;
+      auto verified_phases = [&](const auto& roles) {
+        std::array<DWORD, 5> pids{};
+        for (std::size_t i = 0; i < roles.size(); ++i) {
+          try {
+            pids[i] = full_m70_fixture::run_worker(roles[i], account, password, base, stage, sid);
+          } catch (const Failure& e) {
+            std::cerr << "M70_HELD_RETIREMENT_CHILD phase=" << (i + 1)
+                      << " status=0x" << std::hex << e.code << std::dec << '\n';
+            throw;
+          }
+          const auto previous = pids.begin() + static_cast<std::ptrdiff_t>(i);
+          need(std::find(pids.begin(), previous, pids[i]) == previous,
+               "separate verified standard-user child processes");
+        }
+      };
+      wchar_t selected[16]{};
+      wchar_t active[16]{};
+      const auto active_mode = GetEnvironmentVariableW(L"CHVM_TEST_M70_ACTIVE_USE", active, 16);
+      need(active_mode < 16, "fixed synthetic active-use mode");
+      const auto mode = GetEnvironmentVariableW(L"CHVM_TEST_M70_HELD_DISPOSITION", selected, 16);
+      need(mode < 16, "fixed held disposition fixture mode");
+      wchar_t detach[2]{};
+      const auto detach_mode = GetEnvironmentVariableW(L"CHVM_TEST_M70_INERT_DETACH", detach, 2);
+      if (detach_mode != 0) {
+        need(detach_mode == 1 && detach[0] == L'1' && mode == 0 && active_mode == 0,
+             "fixed inert detach mode only");
+        verified_phases(std::array{inert_debug_detach_fixture::controller_role});
+        std::cout << "M70_INERT_DEBUG_DETACH: initial event file ID matched held self; "
+                     "detached while explicitly suspended; one marker only after explicit release.\n";
+      } else if (active_mode != 0) {
+        const bool abrupt = std::wstring_view(active) == L"abrupt";
+        need(mode == 0 && (abrupt || std::wstring_view(active) == L"normal"), "fixed active-only mode");
+        const std::array roles{L"--m70-held-test-prepare",
+            abrupt ? L"--m70-active-controller-abrupt" : L"--m70-active-controller-normal"};
+        verified_phases(roles);
+        if (abrupt)
+          std::cout << "M70_ACTIVE_USE_AMBIGUOUS: child responded after supervisor death, "
+                       "cold native lease acquired but armed-without-completion refused.\n";
+        else
+          std::cout << "M70_ACTIVE_USE_NORMAL: exact native lease refused cold contenders before "
+                       "and after attributable child exit; matching completion permitted cold admission.\n";
+      } else if (mode == 0) {
+        constexpr std::array roles{L"--m70-held-test-prepare", L"--m70-held-test-controls",
+            L"--m70-held-test-retire", L"--m70-held-test-cold", L"--m70-held-test-disputed"};
+        verified_phases(roles);
+        std::cout << "M70_HELD_RETIREMENT: 74 inert held files; same-ID no-replace retirement; "
+                     "busy receipt and occupied lease refused unchanged; cold retired and disputed state "
+                     "refused lookup/install without mutation. No real archive, deletion or browser launch.\n";
+      } else if (std::wstring_view(selected) == L"complete") {
+        constexpr std::array roles{L"--m70-held-test-prepare", L"--m70-held-test-retire",
+            L"--m70-held-test-cold", L"--m70-held-test-erase", L"--m70-held-test-empty"};
+        verified_phases(roles);
+        std::cout << "M70_HELD_DISPOSITION: 74 same held dummy files and three empty children removed "
+                     "before payload and tombstone; independent reader sees empty synthetic wrapper.\n";
+      } else {
+        need(std::wstring_view(selected) == L"interrupted", "fixed interrupted fixture mode");
+        constexpr std::array roles{L"--m70-held-test-prepare", L"--m70-held-test-retire",
+            L"--m70-held-test-cold", L"--m70-held-test-interrupt", L"--m70-held-test-cold-partial"};
+        verified_phases(roles);
+        std::cout << "M70_HELD_PARTIAL: worker stopped after one held dummy file; cold retry, preflight, "
+                     "lookup and install refused; tombstone and 73 surviving identities/hashes unchanged.\n";
+      }
+      password.clear();
+    } else
+#endif
     if (GetEnvironmentVariableW(L"CHVM_TEST_M70_DUMMY_RETIREMENT", retirement_enabled, 2) == 1 &&
         retirement_enabled[0] == L'1') {
       profile_attempted = true;

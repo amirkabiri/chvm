@@ -1,4 +1,4 @@
-name: Windows dummy receipt retirement
+name: Windows inert held worker retirement
 on:
   pull_request:
     paths:
@@ -34,7 +34,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Exact test checkout missing' }
           $helperCommit = git -C qualification-base rev-parse HEAD
           if ($LASTEXITCODE -ne 0 -or $helperCommit -ne 'cad18223a2384067a346c1127a57a1602863226d') { throw 'Wrong helper checkout' }
-      - name: Verify dummy receipt retirement and held recovery as a standard user
+      - name: Verify exact held retirement worker with a synthetic tree
         working-directory: source
         shell: pwsh
         run: |
@@ -48,19 +48,66 @@ jobs:
           New-Item -Path $slot -ItemType Directory | Out-Null
           $env:CHVM_TEST_SLOT = $slot
           try {
-            cmd.exe /d /c scripts\research\windows-standard-user-home\compile.cmd
+            # Inspect the ordinary PE as data before the remaining native fixtures.
+            # Only a disposable offline fixture tar contains it; never execute, upload, or publish it.
+            $proof = Join-Path $slot 'private-link'
+            New-Item -Path $proof -ItemType Directory | Out-Null
+            try {
+              cmd.exe /d /c scripts\research\windows-standard-user-home\link-private-m70.cmd
+              if ($LASTEXITCODE -ne 0) { throw 'Ordinary AMD64 link or manifest extraction failed' }
+              python -B scripts/research/windows-standard-user-home/inspect-private-m70-link.py $proof
+              if ($LASTEXITCODE -ne 0) { throw 'Private link fixed PE metadata refused' }
+              # This separate fixture reads the linked helper as data only.
+              & (Join-Path $proof 'm70-fixed-unsigned-wintrust.exe')
+              if ($LASTEXITCODE -ne 0) { throw 'Native fixed unsigned trust refusal not verified' }
+              $node = (Get-Command node.exe -ErrorAction Stop).Source
+              $npmRoot = Split-Path (Get-Command npm.cmd -ErrorAction Stop).Source
+              $npmCli = Join-Path $npmRoot 'node_modules/npm/bin/npm-cli.js'
+              python -B scripts/research/windows-standard-user-home/check-packed-helper-refusal.py (Join-Path $proof 'packed-refusal') (Join-Path $proof 'chvm-storage-win32-x64.exe') $node $npmCli
+              if ($LASTEXITCODE -ne 0) { throw 'Fixed packaged helper refusal not verified' }
+            } finally {
+              Remove-Item -LiteralPath $proof -Recurse -Force
+            }
+            $includes = Join-Path $slot 'held-retirement-includes'
+            python -B scripts/research/windows-standard-user-home/make-held-retirement-fixture.py $includes
+            if ($LASTEXITCODE -ne 0) { throw 'Isolated inert include generation failed' }
+            cmd.exe /d /c scripts\research\windows-standard-user-home\compile-held-retirement.cmd
             if ($LASTEXITCODE -ne 0) { throw 'Home ancestry fixture build failed' }
             $env:TEMP = $slot
             $env:TMP = $slot
-            # Run only the fixed dummy-profile phases. No fetch, spool, install,
-            # browser launch, or product state is used by this qualification.
-            $env:CHVM_TEST_M70_DUMMY_RETIREMENT = '1'
+            # Compile-time test-only harness; no fetched archive or product store.
             & (Join-Path $slot 'chvm-standard-home.exe')
-            if ($LASTEXITCODE -ne 0) { throw 'Dummy receipt retirement or cold recovery refused' }
+            if ($LASTEXITCODE -ne 0) { throw 'Synthetic held worker retirement qualification refused' }
+            # Each invocation creates and cleans a new verified standard-user profile.
+            $env:CHVM_TEST_M70_HELD_DISPOSITION = 'complete'
+            & (Join-Path $slot 'chvm-standard-home.exe')
+            if ($LASTEXITCODE -ne 0) { throw 'Synthetic held complete disposition qualification refused' }
+            $env:CHVM_TEST_M70_HELD_DISPOSITION = 'interrupted'
+            & (Join-Path $slot 'chvm-standard-home.exe')
+            if ($LASTEXITCODE -ne 0) { throw 'Synthetic held partial disposition qualification refused' }
+            Remove-Item Env:CHVM_TEST_M70_HELD_DISPOSITION
+            $env:CHVM_TEST_M70_ACTIVE_USE = 'normal'
+            & (Join-Path $slot 'chvm-standard-home.exe')
+            if ($LASTEXITCODE -ne 0) { throw 'Synthetic normal active-use qualification refused' }
+            $env:CHVM_TEST_M70_ACTIVE_USE = 'abrupt'
+            & (Join-Path $slot 'chvm-standard-home.exe')
+            if ($LASTEXITCODE -ne 0) { throw 'Synthetic ambiguous active-use qualification refused' }
+            Remove-Item Env:CHVM_TEST_M70_ACTIVE_USE
+            $env:CHVM_TEST_M70_INERT_DETACH = '1'
+            & (Join-Path $slot 'chvm-standard-home.exe')
+            if ($LASTEXITCODE -ne 0) { throw 'Fixed inert debug image or suspension witness refused' }
           } finally {
-            Remove-Item Env:CHVM_TEST_M70_DUMMY_RETIREMENT -ErrorAction SilentlyContinue
+            Remove-Item Env:CHVM_TEST_M70_INERT_DETACH -ErrorAction SilentlyContinue
+            Remove-Item Env:CHVM_TEST_M70_ACTIVE_USE -ErrorAction SilentlyContinue
+            Remove-Item Env:CHVM_TEST_M70_HELD_DISPOSITION -ErrorAction SilentlyContinue
             $env:TEMP = $env:RUNNER_TEMP
             $env:TMP = $env:RUNNER_TEMP
+            # Generated files are fixed, fresh include stubs, not account data.
+            $includes = Join-Path $slot 'held-retirement-includes'
+            if (Test-Path -LiteralPath $includes) {
+              Get-ChildItem -LiteralPath $includes -File | Remove-Item -Force
+              Remove-Item -LiteralPath $includes
+            }
             # The native fixture cleans its exact disposable user's profile.
             Get-ChildItem -LiteralPath $slot -File | Remove-Item -Force
             if (@(Get-ChildItem -LiteralPath $slot -Force).Count -eq 0) {

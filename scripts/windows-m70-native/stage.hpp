@@ -329,6 +329,8 @@ class Stage {
   bool complete() const { return !failed_ && state_.complete(); }
 
  private:
+  friend struct HeldPostOrder;
+  friend class ManagedLaunchReady;
   void qualify_children(HANDLE directory, const FILE_ID_INFO& expected_directory,
                         inventory::Parent group) const {
     need(m70_host::identical(expected_directory, m70_io::admitted(directory, user_, root_id_, true)),

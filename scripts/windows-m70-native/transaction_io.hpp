@@ -25,7 +25,7 @@ constexpr ACCESS_MASK directory_data = read_directory | FILE_ADD_FILE | FILE_ADD
 constexpr ACCESS_MASK file_reader = FILE_READ_DATA | FILE_READ_ATTRIBUTES | READ_CONTROL;
 constexpr ACCESS_MASK file_writer = file_reader | FILE_WRITE_DATA | DELETE;
 
-struct OpenResult { HANDLE handle; NTSTATUS status; };
+struct OpenResult { HANDLE handle; NTSTATUS status; ULONG_PTR information; };
 
 static OpenResult attempt(HANDLE root, const std::wstring& name, ULONG disposition,
                           ACCESS_MASK access, bool directory, DWORD sharing = hold_directory,
@@ -46,7 +46,7 @@ static OpenResult attempt(HANDLE root, const std::wstring& name, ULONG dispositi
     FILE_ATTRIBUTE_NORMAL, sharing, disposition,
     nt_synchronous_nonalert | nt_open_reparse | (directory ? nt_directory : nt_regular),
     nullptr, 0);
-  return {handle, status};
+  return {handle, status, io.Information};
 }
 
 static HANDLE opened(HANDLE root, const std::wstring& name, ULONG disposition,
@@ -118,8 +118,10 @@ using NativeSetInformation = NTSTATUS (NTAPI *)(HANDLE, PIO_STATUS_BLOCK, PVOID,
 struct PromotionResult { bool committed; DWORD code; };
 
 constexpr auto final_receipt_leaf = L"stationary-ready.receipt";
+constexpr auto retired_receipt_leaf = L"stationary-retired.receipt";
+enum class ReceiptDestination { ready, retired };
 
-[[maybe_unused]] static PromotionResult promote_receipt(HANDLE pending, HANDLE parent) {
+static PromotionResult rename_receipt(HANDLE receipt, HANDLE parent, ReceiptDestination destination) {
   // Use the native relative rename contract directly. The initial Win32
   // SetFileInformationByHandle wrapper refused this root-relative shape on
   // the stock runner. There is no path fallback and no extended flags.
@@ -128,7 +130,8 @@ constexpr auto final_receipt_leaf = L"stationary-ready.receipt";
   NativeSetInformation set_info = nullptr;
   static_assert(sizeof(set_info) == sizeof(proc));
   std::memcpy(&set_info, &proc, sizeof(set_info));
-  const std::wstring name(final_receipt_leaf);
+  const std::wstring name(destination == ReceiptDestination::ready ?
+                          final_receipt_leaf : retired_receipt_leaf);
   need(single_leaf(name) && name.size() < 64, "fixed relative promotion destination");
   NativeRenameInfo info{};
   info.replace_if_exists = FALSE;
@@ -136,10 +139,17 @@ constexpr auto final_receipt_leaf = L"stationary-ready.receipt";
   info.name_size = static_cast<ULONG>(name.size() * sizeof(wchar_t));
   std::memcpy(info.name, name.data(), info.name_size);
   IO_STATUS_BLOCK io{};
-  const auto status = set_info(pending, &io, &info, static_cast<ULONG>(sizeof(info)),
+  const auto status = set_info(receipt, &io, &info, static_cast<ULONG>(sizeof(info)),
                                static_cast<FILE_INFORMATION_CLASS>(10));  // FileRenameInformation
   return {status >= 0, static_cast<DWORD>(status)};
 }
 
+[[maybe_unused]] static PromotionResult promote_receipt(HANDLE pending, HANDLE parent) {
+  return rename_receipt(pending, parent, ReceiptDestination::ready);
+}
+
+[[maybe_unused]] static PromotionResult retire_receipt(HANDLE ready, HANDLE parent) {
+  return rename_receipt(ready, parent, ReceiptDestination::retired);
+}
 
 }  // namespace chvm::m70_io

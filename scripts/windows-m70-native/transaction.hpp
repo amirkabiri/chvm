@@ -1,8 +1,10 @@
 #pragma once
 #include "stage.hpp"
+#include "retirement_policy.hpp"
 
 namespace chvm::m70_native {
 using m70_host::hold_directory;
+namespace retirement = chvm::m70_retirement;
 
 // Fixed private namespace. A second fresh slot can recover one interruption
 // without inspecting, adopting, reopening for writes, or removing its data.
@@ -67,16 +69,18 @@ static std::string make_record(const FILE_ID_INFO& store_id, const FILE_ID_INFO&
          id_text(wrapper) + ":" + tree.held_identity_digest() + "\n";
 }
 
-static void qualify_wrapper(HANDLE wrapper, const FILE_ID_INFO& wrapper_id, PSID user) {
+static void qualify_wrapper(HANDLE wrapper, const FILE_ID_INFO& wrapper_id, PSID user,
+                            const wchar_t* receipt_leaf = m70_io::final_receipt_leaf) {
   need(m70_host::identical(wrapper_id, m70_io::admitted(wrapper, user, wrapper_id, true)),
        "exact inherited M70 attempt remains held");
-  need(scan_held_directory(wrapper, 2, [](std::wstring_view name, bool directory) {
-    return directory ? name == payload_root : name == m70_io::final_receipt_leaf;
+  need(scan_held_directory(wrapper, 2, [receipt_leaf](std::wstring_view name, bool directory) {
+    return directory ? name == payload_root : name == receipt_leaf;
   }), "committed wrapper contains only the exact payload and receipt");
 }
 
-static HANDLE open_store(const m70_host::HostLease& host, bool writing) {
+static HANDLE open_store(const m70_host::HostLease& host, bool writing, bool* created = nullptr) {
   if (!writing) return m70_io::opened(host.local_app_data(), store_leaf, nt_open, read_directory, true);
+  need(created != nullptr, "newly created store evidence is required before lease creation");
   auto* user = host.owner();
   LocalAllocation sid, descriptor;
   LPWSTR encoded_owner = nullptr;
@@ -91,8 +95,19 @@ static HANDLE open_store(const m70_host::HostLease& host, bool writing) {
   // FILE_OPEN_IF applies the protected DACL only when creating the root. An
   // existing root is opened without replacing its object or access policy.
   constexpr ULONG open_if = 3;
-  return m70_io::opened(host.local_app_data(), store_leaf, open_if,
-                 m70_io::directory_data, true, hold_directory, policy);
+  const auto out = m70_io::attempt(host.local_app_data(), store_leaf, open_if,
+                    m70_io::directory_data, true, hold_directory, policy);
+  Handle held(out.handle);
+  need(out.status >= 0 && held.value && held.value != INVALID_HANDLE_VALUE,
+       "open direct M70 transaction store", static_cast<DWORD>(out.status));
+  // NtCreateFile reports FILE_OPENED (1) or FILE_CREATED (2) on success
+  // with FILE_OPEN_IF. Only the process which created this root may create
+  // its lease. An existing damaged store stays untouched and unavailable.
+  constexpr ULONG_PTR file_opened = 1, file_created = 2;
+  need(out.information == file_opened || out.information == file_created,
+       "verify exact native store disposition");
+  *created = out.information == file_created;
+  return std::exchange(held.value, INVALID_HANDLE_VALUE);
 }
 
 static HANDLE take_lease(HANDLE store, PSID user, const FILE_ID_INFO& store_id, bool writing) {
@@ -111,8 +126,15 @@ static HANDLE take_lease(HANDLE store, PSID user, const FILE_ID_INFO& store_id, 
 struct Slot {
   Handle wrapper{INVALID_HANDLE_VALUE};
   FILE_ID_INFO id{};
-  bool committed = false;
+  bool committed = false;  // Preserved for the existing private fixture.
+  bool retired = false;
   FILE_ID_INFO receipt_id{};
+  FILE_ID_INFO retired_id{};
+
+  retirement::SlotState state() const {
+    return retirement::classify(wrapper.value && wrapper.value != INVALID_HANDLE_VALUE,
+                                committed, retired);
+  }
 };
 
 static bool is_absent(const m70_io::OpenResult& result) {
@@ -122,38 +144,42 @@ static bool is_absent(const m70_io::OpenResult& result) {
 }
 
 static void examine_slot(Slot& slot, HANDLE store, const FILE_ID_INFO& store_id,
-                         PSID user, const wchar_t* leaf) {
-  const auto attempt = m70_io::attempt(store, leaf, nt_open, read_directory, true);
+                         PSID user, const wchar_t* slot_leaf) {
+  const auto attempt = m70_io::attempt(store, slot_leaf, nt_open, read_directory, true);
   slot.wrapper.value = attempt.handle;
   if (is_absent(attempt)) return;
   need(attempt.status >= 0 && attempt.handle && attempt.handle != INVALID_HANDLE_VALUE,
        "existing M70 attempt must be a held direct directory", static_cast<DWORD>(attempt.status));
   slot.id = m70_io::admitted(slot.wrapper.value, user, store_id, true);
-  const auto record = m70_io::attempt(slot.wrapper.value, m70_io::final_receipt_leaf,
-                                    nt_open, m70_io::file_reader, false, FILE_SHARE_READ);
-  Handle receipt(record.handle);
-  if (is_absent(record)) return;
-  need(record.status >= 0 && record.handle && record.handle != INVALID_HANDLE_VALUE,
-       "existing stationary receipt must be a held direct file", static_cast<DWORD>(record.status));
-  slot.receipt_id = m70_io::admitted(receipt.value, user, slot.id, false);
-  slot.committed = true;
+  auto observe_receipt = [&](const wchar_t* receipt_leaf, FILE_ID_INFO& id) {
+    const auto record = m70_io::attempt(slot.wrapper.value, receipt_leaf, nt_open,
+                                        m70_io::file_reader, false, FILE_SHARE_READ);
+    Handle receipt(record.handle);
+    if (is_absent(record)) return false;
+    need(record.status >= 0 && record.handle && record.handle != INVALID_HANDLE_VALUE,
+         "existing stationary receipt must be a held direct file", static_cast<DWORD>(record.status));
+    id = m70_io::admitted(receipt.value, user, slot.id, false);
+    return true;
+  };
+  slot.committed = observe_receipt(m70_io::final_receipt_leaf, slot.receipt_id);
+  slot.retired = observe_receipt(m70_io::retired_receipt_leaf, slot.retired_id);
 }
 
 template<class Read>
 void install_transaction(const m70_host::HostLease& host, Read&& read) {
   auto* user = host.owner();
-  Handle store(open_store(host, true));
+  bool created = false;
+  Handle store(open_store(host, true, &created));
   const auto store_id = m70_io::admitted(store.value, user, host.local_app_data_id(), true, true);
-  Handle lease(take_lease(store.value, user, store_id, true));
+  Handle lease(take_lease(store.value, user, store_id, created));
   std::array<Slot, slots.size()> previous{};
   for (std::size_t i = 0; i < slots.size(); ++i)
     examine_slot(previous[i], store.value, store_id, user, slots[i]);
-  need(!previous[0].committed && !previous[1].committed,
-       "preserve existing committed M70 receipt; read it with locate instead");
-  need(previous[1].wrapper.value == INVALID_HANDLE_VALUE || !previous[1].wrapper.value,
-       "both M70 attempts are unavailable; keep existing bytes unchanged");
-  const bool retry = previous[0].wrapper.value && previous[0].wrapper.value != INVALID_HANDLE_VALUE;
-  Handle wrapper(m70_io::opened(store.value, slots[retry ? 1 : 0], nt_create,
+  const auto index = retirement::select(retirement::Operation::install,
+                                        previous[0].state(), previous[1].state());
+  need(index.has_value(), "installed, retired or disputed M70 state cannot be reused for install");
+  const bool retry = *index == 1;
+  Handle wrapper(m70_io::opened(store.value, slots[*index], nt_create,
                                 m70_io::directory_data, true));
   const auto wrapper_id = m70_io::admitted(wrapper.value, user, store_id, true);
   if (retry) need(!m70_host::identical(wrapper_id, previous[0].id),
@@ -181,6 +207,7 @@ void install_transaction(const m70_host::HostLease& host, Read&& read) {
     need(m70_host::identical(previous[0].id, m70_io::admitted(previous[0].wrapper.value, user, store_id, true)),
          "prior incomplete M70 attempt remains held unchanged");
     m70_io::absent(previous[0].wrapper.value, m70_io::final_receipt_leaf, false);
+    m70_io::absent(previous[0].wrapper.value, m70_io::retired_receipt_leaf, false);
   }
   const auto commit = m70_io::promote_receipt(pending->value, wrapper.value);
   need(commit.committed, "publish exact no-replace receipt", commit.code);
@@ -199,18 +226,18 @@ void install_transaction(const m70_host::HostLease& host, Read&& read) {
   std::array<Slot, slots.size()> found{};
   for (std::size_t i = 0; i < slots.size(); ++i)
     examine_slot(found[i], store.value, store_id, user, slots[i]);
-  need(found[0].committed != found[1].committed,
-       "only one receipt-gated M70 attempt may be visible");
-  if (found[1].committed)
-    need(found[0].wrapper.value && found[0].wrapper.value != INVALID_HANDLE_VALUE,
-         "the second M70 attempt must have an untouched predecessor");
-  const auto& selected = found[found[0].committed ? 0 : 1];
+  const auto index = retirement::select(retirement::Operation::locate_or_retire,
+                                        found[0].state(), found[1].state());
+  need(index.has_value(), "only one explicitly ready M70 attempt may be visible");
+  const auto& selected = found[*index];
   const auto& wrapper = selected.wrapper;
   const auto wrapper_id = selected.id;
   // A receipt is required before touching any payload bytes.
   Handle receipt(m70_io::opened(wrapper.value, m70_io::final_receipt_leaf, nt_open,
                                 m70_io::file_reader, false, FILE_SHARE_READ));
   const auto before = m70_io::admitted(receipt.value, user, wrapper_id, false);
+  need(m70_host::identical(before, selected.receipt_id),
+       "cold lookup reopens only the originally observed M70 receipt");
   qualify_wrapper(wrapper.value, wrapper_id, user);
   Handle payload(m70_io::opened(wrapper.value, payload_root, nt_open, read_directory, true));
   const auto payload_id = m70_io::admitted(payload.value, user, wrapper_id, true);
@@ -236,13 +263,10 @@ void install_transaction(const m70_host::HostLease& host, Read&& read) {
   std::array<Slot, slots.size()> found{};
   for (std::size_t i = 0; i < slots.size(); ++i)
     examine_slot(found[i], store.value, store_id, user, slots[i]);
-  need(found[0].committed != found[1].committed,
-       "removal preflight requires exactly one committed M70 slot");
-  if (found[1].committed)
-    need(found[0].wrapper.value && found[0].wrapper.value != INVALID_HANDLE_VALUE,
-         "a committed second slot requires its untouched predecessor");
-  const auto index = found[0].committed ? 0U : 1U;
-  auto& selected = found[index];
+  const auto index = retirement::select(retirement::Operation::locate_or_retire,
+                                        found[0].state(), found[1].state());
+  need(index.has_value(), "removal preflight requires one undisputed ready M70 slot");
+  auto& selected = found[*index];
 
   // The initial read-only wrapper handle disallows DELETE opens. Close only
   // that handle, then require the new held wrapper and receipt to be the
@@ -251,7 +275,7 @@ void install_transaction(const m70_host::HostLease& host, Read&& read) {
   const auto receipt_id = selected.receipt_id;
   win(CloseHandle(std::exchange(selected.wrapper.value, INVALID_HANDLE_VALUE)),
       "drop selected read hold before reopening same M70 wrapper");
-  Handle wrapper(m70_io::opened(store.value, slots[index], nt_open,
+  Handle wrapper(m70_io::opened(store.value, slots[*index], nt_open,
                                 read_directory | DELETE, true, FILE_SHARE_READ));
   need(m70_host::identical(wrapper_id, m70_io::admitted(wrapper.value, user, store_id, true)),
        "removal preflight retains only the original committed wrapper");
@@ -271,6 +295,99 @@ void install_transaction(const m70_host::HostLease& host, Read&& read) {
        m70_host::identical(receipt_id, m70_io::admitted(receipt.value, user, wrapper_id, false)),
        "removal preflight receipt binds the exact held payload identities");
   qualify_wrapper(wrapper.value, wrapper_id, user);
+}
+
+// Unbound native research: only the proven no-replace receipt transition.
+// This function never deletes bytes. A later fresh process may inspect a
+// retired tree, but nothing here can silently resume a partial deletion.
+[[maybe_unused]] static void retire_transaction(const m70_host::HostLease& host) {
+  auto* user = host.owner();
+  Handle store(open_store(host, false));
+  const auto store_id = m70_io::admitted(store.value, user, host.local_app_data_id(), true, true);
+  Handle lease(take_lease(store.value, user, store_id, false));
+  std::array<Slot, slots.size()> found{};
+  for (std::size_t i = 0; i < slots.size(); ++i)
+    examine_slot(found[i], store.value, store_id, user, slots[i]);
+  const auto index = retirement::select(retirement::Operation::locate_or_retire,
+                                        found[0].state(), found[1].state());
+  need(index.has_value(), "retirement requires one undisputed ready M70 slot");
+  auto& selected = found[*index];
+  const auto wrapper_id = selected.id;
+  const auto before = selected.receipt_id;
+  win(CloseHandle(std::exchange(selected.wrapper.value, INVALID_HANDLE_VALUE)),
+      "drop selected read hold before reopening same M70 wrapper for retirement");
+  // Use the same held destination access as original commit and the dummy
+  // retirement proof. Rename modifies only the receipt, not its wrapper.
+  Handle wrapper(m70_io::opened(store.value, slots[*index], nt_open,
+                                m70_io::directory_data, true, hold_directory));
+  need(m70_host::identical(wrapper_id, m70_io::admitted(wrapper.value, user, store_id, true)),
+       "retirement keeps the originally observed wrapper identity");
+  Handle receipt(m70_io::opened(wrapper.value, m70_io::final_receipt_leaf, nt_open,
+                                m70_io::file_reader | DELETE, false, FILE_SHARE_READ));
+  need(m70_host::identical(before, m70_io::admitted(receipt.value, user, wrapper_id, false)),
+       "retirement keeps the originally observed receipt identity");
+  qualify_wrapper(wrapper.value, wrapper_id, user);
+  Handle payload(m70_io::opened(wrapper.value, payload_root, nt_open,
+                                 read_directory | DELETE, true, FILE_SHARE_READ));
+  const auto payload_id = m70_io::admitted(payload.value, user, wrapper_id, true);
+  Stage tree(payload.value, payload_id, user, false, ReadbackAccess::removal_preflight);
+  tree.rehash_existing();
+  tree.qualify_tree();
+  const auto expected = make_record(store_id, wrapper_id, tree);
+  need(read_exact(receipt.value, expected.size()) == expected &&
+       m70_host::identical(before, m70_io::admitted(receipt.value, user, wrapper_id, false)),
+       "retirement only admits the complete exact receipt-bound tree");
+  qualify_wrapper(wrapper.value, wrapper_id, user);
+  m70_io::absent(wrapper.value, m70_io::retired_receipt_leaf, false);
+  const auto moved = m70_io::retire_receipt(receipt.value, wrapper.value);
+  need(moved.committed, "no-replace retirement of the held receipt", moved.code);
+  m70_io::absent(wrapper.value, m70_io::final_receipt_leaf, false);
+  Handle rebound(m70_io::opened(wrapper.value, m70_io::retired_receipt_leaf, nt_open,
+                                m70_io::file_reader, false, shared));
+  need(m70_host::identical(before, m70_io::admitted(rebound.value, user, wrapper_id, false)) &&
+       read_exact(rebound.value, expected.size()) == expected,
+       "retirement preserves the exact original receipt object and bytes");
+  qualify_wrapper(wrapper.value, wrapper_id, user, m70_io::retired_receipt_leaf);
+}
+
+[[maybe_unused]] static void verify_retired_cleanup_preflight(const m70_host::HostLease& host) {
+  auto* user = host.owner();
+  Handle store(open_store(host, false));
+  const auto store_id = m70_io::admitted(store.value, user, host.local_app_data_id(), true, true);
+  Handle lease(take_lease(store.value, user, store_id, false));
+  std::array<Slot, slots.size()> found{};
+  for (std::size_t i = 0; i < slots.size(); ++i)
+    examine_slot(found[i], store.value, store_id, user, slots[i]);
+  const auto index = retirement::select(retirement::Operation::inspect_retired,
+                                        found[0].state(), found[1].state());
+  need(index.has_value(), "cleanup preflight requires one undisputed retired M70 slot");
+  auto& selected = found[*index];
+  const auto wrapper_id = selected.id;
+  const auto before = selected.retired_id;
+  win(CloseHandle(std::exchange(selected.wrapper.value, INVALID_HANDLE_VALUE)),
+      "drop selected read hold before reopening same retired M70 wrapper");
+  Handle wrapper(m70_io::opened(store.value, slots[*index], nt_open,
+                                read_directory | DELETE, true, FILE_SHARE_READ));
+  need(m70_host::identical(wrapper_id, m70_io::admitted(wrapper.value, user, store_id, true)),
+       "cleanup retains only the original retired wrapper");
+  Handle receipt(m70_io::opened(wrapper.value, m70_io::retired_receipt_leaf, nt_open,
+                                m70_io::file_reader | DELETE, false, FILE_SHARE_READ));
+  need(m70_host::identical(before, m70_io::admitted(receipt.value, user, wrapper_id, false)),
+       "cleanup retains only the originally observed retired receipt");
+  qualify_wrapper(wrapper.value, wrapper_id, user, m70_io::retired_receipt_leaf);
+  Handle payload(m70_io::opened(wrapper.value, payload_root, nt_open,
+                                read_directory | DELETE, true, FILE_SHARE_READ));
+  const auto payload_id = m70_io::admitted(payload.value, user, wrapper_id, true);
+  Stage tree(payload.value, payload_id, user, false, ReadbackAccess::removal_preflight);
+  // A missing or changed member refuses here. No invented evidence about
+  // which files were already removed; the tombstone stays and blocks lookup.
+  tree.rehash_existing();
+  tree.qualify_tree();
+  const auto expected = make_record(store_id, wrapper_id, tree);
+  need(read_exact(receipt.value, expected.size()) == expected &&
+       m70_host::identical(before, m70_io::admitted(receipt.value, user, wrapper_id, false)),
+       "cleanup preflight requires the still-complete retired receipt-bound tree");
+  qualify_wrapper(wrapper.value, wrapper_id, user, m70_io::retired_receipt_leaf);
 }
 
 }  // namespace chvm::m70_native
