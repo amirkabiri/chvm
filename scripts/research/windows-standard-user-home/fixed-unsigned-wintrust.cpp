@@ -120,7 +120,22 @@ struct Evidence {
   FILETIME timestamp_as_of{};
 };
 
-static DWORD validated_depth(const CRYPT_PROVIDER_SGNR* signer) {
+static void report_chain(const char* role, const CRYPT_PROVIDER_SGNR* signer) {
+  const auto* chain = signer ? signer->pChainContext : nullptr;
+  const auto* first = chain && chain->cChain && chain->rgpChain ? chain->rgpChain[0] : nullptr;
+  constexpr DWORD missing = 0xffffffffu;
+  std::cerr << "M70_NATIVE_TRUST_CHAIN role=" << role
+            << " chain_error=0x" << std::hex << (chain ? chain->TrustStatus.dwErrorStatus : missing)
+            << " first_error=0x" << (first ? first->TrustStatus.dwErrorStatus : missing)
+            << std::dec << " chain_count=" << (chain ? chain->cChain : 0u)
+            << " first_element_count=" << (first ? first->cElement : 0u)
+            << " verify_time_present=" << (signer && (signer->sftVerifyAsOf.dwHighDateTime ||
+                                                      signer->sftVerifyAsOf.dwLowDateTime) ? 1 : 0)
+            << '\n';
+}
+
+static DWORD validated_depth(const char* role, const CRYPT_PROVIDER_SGNR* signer) {
+  report_chain(role, signer);
   need(signer && signer->dwError == ERROR_SUCCESS && signer->psSigner &&
        signer->csCertChain >= 2 && signer->pasCertChain && signer->pChainContext,
        "provider supplied successful signer and certificate chain");
@@ -146,10 +161,11 @@ static Evidence extract_evidence(HANDLE state) {
   auto* provider = from_state(state);
   need(provider != nullptr && provider->csSigners == 1, "one exact selected provider signer");
   const auto* signer = from_chain(provider, 0, FALSE, 0);
-  const DWORD publisher_depth = validated_depth(signer);
+  const DWORD publisher_depth = validated_depth("publisher", signer);
+  if (signer->csCounterSigners != 1) report_chain("timestamp", nullptr);
   need(signer->csCounterSigners == 1, "one provider-authenticated timestamp countersigner");
   const auto* timestamp = from_chain(provider, 0, TRUE, 0);
-  const DWORD timestamp_depth = validated_depth(timestamp);
+  const DWORD timestamp_depth = validated_depth("timestamp", timestamp);
   need((timestamp->dwSignerType & SGNR_TYPE_TIMESTAMP) != 0, "timestamp-classified provider countersigner");
   return {publisher_depth, timestamp_depth, signer->sftVerifyAsOf, timestamp->sftVerifyAsOf};
 }
