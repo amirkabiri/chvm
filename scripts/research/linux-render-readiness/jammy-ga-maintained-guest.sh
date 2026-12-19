@@ -211,7 +211,8 @@ unshare --net -- /bin/bash -ceu '
       /usr/bin/openbox --sm-disable >/dev/null 2>&1 &
       wm=$!
       trap "kill $wm 2>/dev/null || :" EXIT
-      /usr/bin/python3 -I "$1/observe.py" --isolated "$3" "$1" "$2"
+      /usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
+        /usr/bin/python3 -I "$1/observe.py" --isolated "$3" "$1" "$2"
     '"'"' sh "$2" "$3" "$4"
 ' sh "$home" "$lab" "$before" "$role" "$user" >/dev/ttyS0
 phase=xorg-final-witness
