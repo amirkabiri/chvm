@@ -308,6 +308,35 @@ required = ("ownedVisibleWindow", "sawExactStaticTitle", "sawActiveOwnedWindow",
 http = ("pageGet", "getExactVersion", "getOwnedSocket", "authorizedPageResponse")
 categories = {"no-usable-sandbox", "zygote", "missing-library", "other-fatal", "check-failed"}
 phases = {"dispatch", "owned-window", "independent-gui-witnesses"}
+paint_categories = {"not-attempted", "display-unavailable", "x-protocol-error",
+                    "window-geometry-unavailable", "screen-geometry-unavailable", "screen-translation-unavailable",
+                    "depth-not-24", "size-out-of-bounds", "outside-screen", "image-unavailable",
+                    "pattern-not-found", "matched"}
+paint_ranges = {"width": (1, 65535), "height": (1, 65535), "depth": (1, 64),
+                "rootWidth": (1, 65535), "rootHeight": (1, 65535),
+                "x": (-65535, 65535), "y": (-65535, 65535)}
+def safe_paint(x):
+    paint = x.get("paint")
+    if not isinstance(paint, dict):
+        return {}
+    note = {}
+    for k, (lo, hi) in paint_ranges.items():
+        v = paint.get(k)
+        if type(v) is int and lo <= v <= hi:
+            note[k] = v
+    category = paint.get("category")
+    if isinstance(category, str) and category in paint_categories:
+        note["category"] = category
+    return note
+
+def bounded_match(x):
+    paint = safe_paint(x)
+    return (paint.keys() == paint_ranges.keys() | {"category"}
+            and paint["category"] == "matched" and paint["depth"] == 24
+            and paint["width"] <= 1024 and paint["height"] <= 768
+            and 0 <= paint["x"] <= paint["rootWidth"] - paint["width"]
+            and 0 <= paint["y"] <= paint["rootHeight"] - paint["height"])
+
 backend = "Xorg-modesetting-virtio-gpu"
 active = f"CHVM_GA_XORG_ACTIVE role={role} backend={backend}"
 retired = f"CHVM_GA_XORG_RETIRED role={role} backend={backend}"
@@ -320,6 +349,7 @@ if not (all(lines.count(value) == 1 for value in (active, retired, passed))
         and all(x.get("version") == version and x.get("navigation") == "startup-url"
                 and x.get("qualifiedWitnessesCoObserved") is True and x.get("browserLaneFullyExited") is True
                 and all(x["observed"].get(key) is True for key in required)
+                and bounded_match(x)
                 and all(x["observed"].get(key) is (x["lane"] == "http") for key in http)
                 for x in witnesses)):
     # Fixed fields only. Do not forward raw browser/guest output, paths, titles, or URLs.
@@ -336,6 +366,7 @@ if not (all(lines.count(value) == 1 for value in (active, retired, passed))
                           "diagnostic": diagnostic if isinstance(diagnostic, str) and diagnostic in categories else None,
                           "browserExitBeforeTeardown": status if type(status) is int and -64 <= status <= 255 else None,
                           "browserLaneFullyExited": x.get("browserLaneFullyExited") is True,
+                          "paint": safe_paint(x),
                           "observed": {key: observed.get(key) is True for key in required + http}}), flush=True)
     for stage in ("drm-device", "xorg-start", "xorg-drm-witness", "active-connector", "xorg-final-witness"):
         if lines.count(f"CHVM_GA_XORG_STOP phase={stage}") == 1:

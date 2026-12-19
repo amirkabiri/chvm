@@ -331,6 +331,16 @@ def pixel_pattern(pixel, width, height, colors):
     return False
 
 
+def capture_geometry(width, height, depth, x, y, root_width, root_height):
+    if depth != 24:
+        return "depth-not-24"
+    if not (1 <= width <= 1024 and 1 <= height <= 768):
+        return "size-out-of-bounds"
+    if not (0 <= x and 0 <= y and x + width <= root_width and y + height <= root_height):
+        return "outside-screen"
+    return None
+
+
 def owned_pixels(window, colors):
     assert window.isdecimal()
     lib = ct.CDLL("libX11.so.6")
@@ -341,6 +351,8 @@ def owned_pixels(window, colors):
         "XGetGeometry": ([handle, ulong, ct.POINTER(ulong), ct.POINTER(integer),
                           ct.POINTER(integer), ct.POINTER(uint), ct.POINTER(uint),
                           ct.POINTER(uint), ct.POINTER(uint)], integer),
+        "XTranslateCoordinates": ([handle, ulong, ulong, integer, integer,
+                                  ct.POINTER(integer), ct.POINTER(integer), ct.POINTER(ulong)], integer),
         "XGetImage": ([handle, ulong, integer, integer, uint, uint, ulong, integer], handle),
         "XGetPixel": ([handle, integer, integer], ulong),
         "XDestroyImage": ([handle], integer),
@@ -349,40 +361,67 @@ def owned_pixels(window, colors):
         function = getattr(lib, name)
         function.argtypes, function.restype = args, result
 
-    protocol_errors = []
+    protocol_errors = False
     callback_type = ct.CFUNCTYPE(integer, handle, handle)
     def reject_error(_display, _event):
-        protocol_errors.append(True)
+        nonlocal protocol_errors
+        protocol_errors = True
         return 0
     callback = callback_type(reject_error)
     lib.XSetErrorHandler.argtypes = [callback_type]
     lib.XSetErrorHandler.restype = handle
-    lib.XSetErrorHandler(callback)
-    display = lib.XOpenDisplay(None)
-    assert display, "paint-observer-display-missing"
-    try:
+    previous_handler = lib.XSetErrorHandler(callback)
+    display = None
+    info = {}
+
+    def result(category):
+        return {"category": "x-protocol-error" if protocol_errors else category, **info}
+
+    def geometry(drawable):
         root, x, y = ulong(), integer(), integer()
         width, height, border, depth = uint(), uint(), uint(), uint()
-        if not lib.XGetGeometry(display, int(window), ct.byref(root), ct.byref(x), ct.byref(y),
+        if not lib.XGetGeometry(display, drawable, ct.byref(root), ct.byref(x), ct.byref(y),
                                 ct.byref(width), ct.byref(height), ct.byref(border), ct.byref(depth)):
-            return False
-        if protocol_errors or depth.value != 24 or not (1 <= width.value <= 1024 and 1 <= height.value <= 768):
-            return False
-        image = lib.XGetImage(display, int(window), 0, 0, width.value, height.value, 0xffffff, 2)
+            return None
+        return root.value, width.value, height.value, depth.value
+
+    try:
+        display = lib.XOpenDisplay(None)
+        if not display:
+            return result("display-unavailable")
+        bounds = geometry(int(window))
+        if bounds is None or protocol_errors:
+            return result("window-geometry-unavailable")
+        root, width, height, depth = bounds
+        info.update(width=width, height=height, depth=depth)
+        screen = geometry(root)
+        if screen is None or protocol_errors:
+            return result("screen-geometry-unavailable")
+        _, root_width, root_height, _ = screen
+        info.update(rootWidth=root_width, rootHeight=root_height)
+        x, y, child = integer(), integer(), ulong()
+        if not lib.XTranslateCoordinates(display, int(window), root, 0, 0, ct.byref(x), ct.byref(y),
+                                         ct.byref(child)) or protocol_errors:
+            return result("screen-translation-unavailable")
+        info.update(x=x.value, y=y.value)
+        if rejected := capture_geometry(width, height, depth, x.value, y.value, root_width, root_height):
+            return result(rejected)
+        image = lib.XGetImage(display, int(window), 0, 0, width, height, 0xffffff, 2)
         if not image:
-            return False
+            return result("image-unavailable")
         try:
             if protocol_errors:
-                return False
-            return pixel_pattern(lambda px, py: lib.XGetPixel(image, px, py),
-                                 width.value, height.value, colors)
+                return result("x-protocol-error")
+            match = pixel_pattern(lambda px, py: lib.XGetPixel(image, px, py), width, height, colors)
+            return result("matched" if match else "pattern-not-found")
         finally:
             lib.XDestroyImage(image)
     finally:
-        lib.XCloseDisplay(display)
-        # Xlib's handler is global; do not leave a pointer to a collected callback.
+        if display:
+            lib.XCloseDisplay(display)
+        # Xlib's handler is global; restore it before releasing the callback.
         lib.XSetErrorHandler.argtypes = [handle]
-        lib.XSetErrorHandler(None)
+        lib.XSetErrorHandler(previous_handler)
 
 
 ROLE_LANES = {"control": ("http", "data"), "m92": ("data",)}
@@ -490,13 +529,15 @@ def observe(work, version, ua_version, expected, profile, exe, identity, lane, f
         before = runtime_snapshot(namespace)
         phase = "dispatch"
         diag = []
+        paint = {"category": "not-attempted"}
         try:
             st = expected.lstat()
             assert (st.st_dev, st.st_ino) == identity
             env = {k: os.environ[k] for k in ("DISPLAY", "XAUTHORITY")}
             env.update(PATH="/usr/bin:/bin", LANG="C.UTF-8", HOME=str(work))
             args = [str(expected), "--user-data-dir=" + str(profile), "--no-first-run",
-                    "--no-default-browser-check", "--disable-background-networking", target]
+                    "--no-default-browser-check", "--disable-background-networking",
+                    "--window-size=800,600", "--window-position=24,24", "--force-device-scale-factor=1", target]
             child = subprocess.Popen(args, executable="/proc/self/fd/" + str(exe), pass_fds=(exe,),
                                      env=env, start_new_session=True, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
@@ -552,7 +593,9 @@ def observe(work, version, ua_version, expected, profile, exe, identity, lane, f
                     active = subprocess.run(["xdotool", "getactivewindow"], text=True, capture_output=True, timeout=3)
                     active_now = active.returncode == 0 and active.stdout.strip() == window
                     observed["sawActiveOwnedWindow"] |= active_now
-                    painted_now = active_now and owned_pixels(window, colors)
+                    if active_now:
+                        paint = owned_pixels(window, colors)
+                    painted_now = active_now and paint["category"] == "matched"
                     observed["sawVisiblePixelPattern"] |= painted_now
                     if renderer and active_now and painted_now and exact_title_now:
                         pid, lineage = renderer
@@ -584,7 +627,7 @@ def observe(work, version, ua_version, expected, profile, exe, identity, lane, f
                       "qualifiedWitnessesCoObserved": complete, "browserLaneFullyExited": True,
                       "committingRendererPidProved": False, "observed": observed,
                       "stoppedAt": stopped_at, "diagnostic": diagnostic_before_teardown if not complete else None,
-                      "browserExitBeforeTeardown": exit_before_teardown}), flush=True)
+                      "browserExitBeforeTeardown": exit_before_teardown, "paint": paint}), flush=True)
     return complete
 
 
@@ -615,6 +658,13 @@ def self_test():
     assert not pixel_pattern(fixture, 128, 90, COLORS[::-1])
     assert not pixel_pattern(lambda px, py: fixture(px, py) if py < y0 + TILE else 0, 128, 90, COLORS)
     assert not pixel_pattern(lambda px, py: COLORS[0], 128, 90, COLORS)
+    for solid in (0, 0xffffff, *COLORS):
+        assert not pixel_pattern(lambda px, py: solid, 800, 600, COLORS)
+    assert capture_geometry(800, 600, 24, 24, 24, 1024, 768) is None
+    assert capture_geometry(800, 600, 32, 24, 24, 1024, 768) == "depth-not-24"
+    assert capture_geometry(1025, 600, 24, 24, 24, 1280, 768) == "size-out-of-bounds"
+    assert capture_geometry(800, 600, 24, -1, 24, 1024, 768) == "outside-screen"
+    assert capture_geometry(800, 600, 24, 24, 169, 1024, 768) == "outside-screen"
     inert_static_controls()
     print("Inert renderer, quiet-lane, PID birth, paint-oracle, and static fixture controls passed")
 
