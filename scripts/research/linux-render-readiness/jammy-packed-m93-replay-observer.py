@@ -142,6 +142,21 @@ def windows(pid):
     return result.stdout.split() if result.returncode == 0 else []
 
 
+def occupied_identity(path, home, cli, *, empty=False):
+    # Parent is root-owned; the harness supplies only this literal sibling.
+    assert path == home.parent / "occupied-preview"
+    assert path.resolve(strict=True) == path and home.resolve(strict=True) == home
+    parent, current_home, target = path.parent.lstat(), home.lstat(), path.lstat()
+    assert stat.S_ISDIR(parent.st_mode) and parent.st_uid == 0 and not parent.st_mode & 0o022
+    assert stat.S_ISDIR(target.st_mode) and stat.S_IMODE(target.st_mode) == 0o700
+    assert target.st_uid == os.getuid() and target.st_gid == os.getgid()
+    assert target.st_dev == parent.st_dev == current_home.st_dev
+    assert target.st_ino != current_home.st_ino and target.st_dev != Path(cli).resolve(strict=True).stat().st_dev
+    if empty:
+        assert not any(path.iterdir())
+    return target.st_dev, target.st_ino
+
+
 def main():
     assert len(sys.argv) == 3 and os.environ.get("DISPLAY")
     runtime = load_controls()
@@ -170,16 +185,17 @@ def main():
     assert (provider / PIN / "verified-artifact.json").read_bytes() == receipt
     assert not (home / "installed.json").exists()
     occupied = home.parent / "occupied-preview"
+    original_occupied = occupied_identity(occupied, home, cli, empty=True)
     target = occupied
-    for part in ("", "providers", PROVIDER, PIN):
-        if part:
-            target = target / part
+    for part in ("providers", PROVIDER, PIN):
+        target = target / part
         target.mkdir(mode=0o700)
     target_stat = target.stat()
     blocked = subprocess.run((cli, "install", *request), text=True, capture_output=True, timeout=15,
                              env={**os.environ, "CHVM_HOME": str(occupied)})
     assert blocked.returncode == 1 and "does not match" in blocked.stderr and not list(target.iterdir())
     assert (target.stat().st_dev, target.stat().st_ino) == (target_stat.st_dev, target_stat.st_ino)
+    assert occupied_identity(occupied, home, cli) == original_occupied
     print(json.dumps({"packedExactLocator": True, "offlineInstallReuse": True, "unchangedReceipt": True,
                       "existingEmptyDestinationRefused": True}), flush=True)
 

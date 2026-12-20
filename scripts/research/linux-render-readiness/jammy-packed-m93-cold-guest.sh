@@ -87,6 +87,18 @@ fi
 runuser -u chvmstage -- /usr/bin/env -i HOME="$consumer/consumer" PATH=/usr/bin:/bin LANG=C.UTF-8 \
   /usr/bin/python3 -I - "$phase" "$digest" <"$observer"
 if [[ "$phase" = replay ]]; then
+  # Keep the root of the replay COW volume unwritable to chvmstage. Only
+  # provision the exact sibling used for the occupied-destination refusal.
+  test "$(stat -c %u "$volume")" = 0
+  volume_mode="$(stat -c %a "$volume")"
+  [[ "$volume_mode" =~ ^[0-7]{3,4}$ ]]
+  (( (8#$volume_mode & 8#022) == 0 ))
+  occupied="$volume/occupied-preview"
+  mkdir -m 0700 -- "$occupied"
+  chown --no-dereference 1750:1750 "$occupied"
+  test "$(realpath -- "$occupied")" = "$occupied"
+  test "$(stat -c %u:%g:%a "$occupied")" = '1750:1750:700'
+  test "$(stat -c %d "$occupied")" = "$(stat -c %d "$volume/home with spaces")"
   umount -- "$input"
   input_mounted=no
   trap - EXIT
