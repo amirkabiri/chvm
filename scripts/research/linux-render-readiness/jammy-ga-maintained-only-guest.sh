@@ -91,6 +91,7 @@ set -euo pipefail
 role=$1
 case "$role" in
   control) user=chvmcontrol; marker=CHVM_GA_CONTROL_PASS ;;
+  packed) user=chvmstage; marker=CHVM_GA_PACKED_PASS ;;
   *) exit 2 ;;
 esac
 . /etc/os-release
@@ -102,25 +103,36 @@ test "$(cat /sys/module/apparmor/parameters/enabled)" = Y
 test "$(ls -1 /sys/class/net)" = lo
 test -z "$(/usr/sbin/ip -4 route show default)"
 test -z "$(/usr/sbin/ip -6 route show default)"
-mkdir -m 0700 /mnt/chvm-offline
-mount -t iso9660 -o ro,nosuid,nodev,noexec /dev/sr0 /mnt/chvm-offline
-home="$(getent passwd "$user" | cut -d: -f6)"
-test "$home" = "/home/$user"
-lab="$home/browser-lab"
-test ! -e "$lab"
-test ! -e /var/lib/chvm-ga/control-ok
-install -d -m 0700 -o "$user" -g "$user" "$lab" "$lab/$role"
-install -m 0400 -o "$user" -g "$user" /mnt/chvm-offline/browser.zip "$lab/$role/browser.zip"
-install -m 0400 -o "$user" -g "$user" /mnt/chvm-offline/observe.py "$lab/observe.py"
-umount /mnt/chvm-offline
-before="$(readlink /proc/self/ns/net)"
-runuser -u "$user" -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$home" \
-  /usr/bin/python3 -I "$lab/observe.py" --stage "$role" "$lab"
+if [[ "$role" = control ]]; then
+  mkdir -m 0700 /mnt/chvm-offline
+  mount -t iso9660 -o ro,nosuid,nodev,noexec /dev/sr0 /mnt/chvm-offline
+  home="$(getent passwd "$user" | cut -d: -f6)"
+  test "$home" = "/home/$user"
+  lab="$home/browser-lab"
+  test ! -e "$lab"
+  test ! -e /var/lib/chvm-ga/control-ok
+  install -d -m 0700 -o "$user" -g "$user" "$lab" "$lab/$role"
+  install -m 0400 -o "$user" -g "$user" /mnt/chvm-offline/browser.zip "$lab/$role/browser.zip"
+  install -m 0400 -o "$user" -g "$user" /mnt/chvm-offline/observe.py "$lab/observe.py"
+  umount /mnt/chvm-offline
+  before="$(readlink /proc/self/ns/net)"
+  runuser -u "$user" -- /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$home" \
+    /usr/bin/python3 -I "$lab/observe.py" --stage "$role" "$lab"
+else
+  [[ "$2" =~ ^[a-f0-9]{64}$ ]]  # Packed tar digest from trusted same-run host.
+  /var/lib/chvm-packed-m93-cold-guest.sh "$2" "$(/usr/bin/uname -r)" replay
+  home=/var/lib/chvm-packed-cold/consumer
+  lab="$home/browser-lab"
+  install -d -m 0700 -o "$user" -g "$user" "$lab"
+  before="$(readlink /proc/self/ns/net)"
+fi
 # Plain 2-D emulated display hardware, not virgl/passthrough. Xorg is the
 # distro's console X server; the window manager and browser run unprivileged.
 umask 077
 phase=drm-device
-trap 'printf "\nCHVM_GA_XORG_STOP phase=%s\n" "$phase" >/dev/ttyS0; /usr/bin/systemctl stop chvm-ga-xorg.service >/dev/null 2>&1 || true' EXIT
+trap 'printf "\nCHVM_GA_XORG_STOP phase=%s\n" "$phase" >/dev/ttyS0
+      /usr/bin/systemctl stop chvm-ga-xorg.service >/dev/null 2>&1 || true
+      if [[ "$role" = packed ]]; then umount -- /mnt/chvm-packed-data >/dev/null 2>&1 || true; fi' EXIT
 test -x /usr/lib/xorg/Xorg
 test ! -x /usr/bin/Xvfb
 /usr/sbin/modprobe virtio_gpu
@@ -208,8 +220,16 @@ unshare --net -- /bin/bash -ceu '
       /usr/bin/openbox --sm-disable >/dev/null 2>&1 &
       wm=$!
       trap "kill $wm 2>/dev/null || :" EXIT
-      /usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
-        /usr/bin/python3 -I "$1/observe.py" --isolated "$3" "$1" "$2"
+      if [[ "$3" = control ]]; then
+        /usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
+          /usr/bin/python3 -I "$1/observe.py" --isolated "$3" "$1" "$2"
+      else
+        /usr/bin/env -i HOME="$HOME" CHVM_HOME="/mnt/chvm-packed-data/home with spaces" \
+          PATH=/opt/chvm-verified-node-22.24.0/bin:/usr/bin:/bin LANG=C.UTF-8 CI=1 \
+          CHVM_DISABLE_UPDATE_CHECK=1 DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
+          /usr/bin/python3 -I -B /var/lib/chvm-packed-m93-replay-observer.py \
+          "$HOME/node_modules/.bin/chvm" "$2"
+      fi
     '"'"' sh "$2" "$3" "$4"
 ' sh "$home" "$lab" "$before" "$role" "$user" >/dev/ttyS0
 phase=xorg-final-witness
@@ -219,6 +239,10 @@ test "$(/usr/bin/systemctl show --property=MainPID --value chvm-ga-xorg.service)
 test ! -S /tmp/.X11-unix/X71
 trap - EXIT
 printf '\nCHVM_GA_XORG_RETIRED role=%s backend=Xorg-modesetting-virtio-gpu\n' "$role" >/dev/ttyS0
+if [[ "$role" = packed ]]; then
+  sync -f /mnt/chvm-packed-data
+  umount -- /mnt/chvm-packed-data
+fi
 touch "/var/lib/chvm-ga/$role-ok"
 printf '\n%s kernel=%s\n' "$marker" "$(uname -r)" >/dev/ttyS0
 GUEST

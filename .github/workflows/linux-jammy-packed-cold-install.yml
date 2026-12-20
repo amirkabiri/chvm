@@ -1,4 +1,4 @@
-name: Maintained Jammy control and exact packed M93 install-only
+name: Maintained Jammy control and exact packed M93 offline GUI replay
 
 on:
   pull_request:
@@ -10,6 +10,7 @@ on:
       - 'scripts/research/linux-render-readiness/jammy-packed-m93-cold-host.sh'
       - 'scripts/research/linux-render-readiness/jammy-packed-m93-cold-guest.sh'
       - 'scripts/research/linux-render-readiness/jammy-packed-m93-cold-guest.py'
+      - 'scripts/research/linux-render-readiness/jammy-packed-m93-replay-observer.py'
 
 permissions:
   contents: read
@@ -18,7 +19,7 @@ jobs:
   install-only:
     if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/linux-jammy-packed-cold' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
-    timeout-minutes: 52
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
         with:
@@ -50,6 +51,6 @@ jobs:
           timeout 120s sudo --non-interactive "${apt[@]}" update -q --error-on=any
           timeout 150s sudo --non-interactive "${apt[@]}" install -q -y --no-install-recommends --no-remove \
             qemu-system-x86 qemu-utils cloud-image-utils genisoimage ubuntu-keyring ovmf e2fsprogs
-      - name: Prove isolated maintained GUI control then try packed M93 install and lookup only
+      - name: Qualify maintained control, packed install-only, then disconnected packed GUI replay
         shell: bash
         run: bash scripts/research/linux-render-readiness/jammy-ga-maintained-only-guest.sh

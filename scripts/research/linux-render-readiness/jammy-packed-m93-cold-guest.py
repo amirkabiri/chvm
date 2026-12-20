@@ -60,24 +60,26 @@ def pinned_read(path, max_bytes, uid, mode=None):
         return stream.read(max_bytes + 1)
 
 
-def do_cold_install(digest):
+def do_cold_install(digest, replay=False):
     uid = os.getuid()
     assert uid == os.geteuid() != 0
     assert set(os.environ) <= {"HOME", "PATH", "LANG"}
     assert HOME.resolve(strict=True) == HOME and CONSUMER.resolve(strict=True) == CONSUMER
-    assert not list(HOME.iterdir()) and not list(CONSUMER.iterdir())
+    assert not list(CONSUMER.iterdir())
+    assert bool(list(HOME.iterdir())) == replay
     assert HOME.stat().st_uid == CONSUMER.stat().st_uid == uid
     assert HOME.stat().st_dev != CONSUMER.stat().st_dev
-    with tempfile.TemporaryDirectory(prefix=".noexec-", dir=HOME) as d:
-        canary = Path(d) / "inert"
-        canary.write_bytes(b"#!/bin/false\n")
-        canary.chmod(0o500)
-        try:
-            subprocess.run([str(canary)], check=False, timeout=2)
-        except OSError as exc:
-            assert exc.errno == errno.EACCES
-        else:
-            raise AssertionError("staging filesystem permitted inert execution")
+    if not replay:
+        with tempfile.TemporaryDirectory(prefix=".noexec-", dir=HOME) as d:
+            canary = Path(d) / "inert"
+            canary.write_bytes(b"#!/bin/false\n")
+            canary.chmod(0o500)
+            try:
+                subprocess.run([str(canary)], check=False, timeout=2)
+            except OSError as exc:
+                assert exc.errno == errno.EACCES
+            else:
+                raise AssertionError("staging filesystem permitted inert execution")
     data = pinned_read(PACK, 2_000_000, 0)
     expected_version, cli_digest = exact_package(data, digest)
     # Consumer is executable; only the installed-browser disk (HOME) is noexec.
@@ -100,9 +102,10 @@ def do_cold_install(digest):
     assert cli.is_symlink() and cli.resolve(strict=True) == cli_file
     assert hashlib.sha256(pinned_read(cli_file, 12_000_000, uid)).hexdigest() == cli_digest
     assert run(cli, "--version") == expected_version
-    assert not list(HOME.iterdir())
+    assert bool(list(HOME.iterdir())) == replay
     target = ("93", "--provider", PROVIDER)
-    run(cli, "install", *target, timeout=360)
+    if not replay:
+        run(cli, "install", *target, timeout=360)
     install = HOME / "providers" / PROVIDER / VERSION
     expected = install / "chrome-linux/chrome"
     receipt_file = install / "verified-artifact.json"
@@ -167,8 +170,8 @@ if __name__ == "__main__":
             candidate = Path(sys.argv[2])
             with os.fdopen(os.open(candidate, os.O_RDONLY | os.O_NOFOLLOW), "rb") as src:
                 exact_package(src.read(2_000_001), sys.argv[3])
-        elif len(sys.argv) == 2:
-            do_cold_install(sys.argv[1])
+        elif len(sys.argv) == 3 and sys.argv[1] in {"cold", "replay"}:
+            do_cold_install(sys.argv[2], replay=(sys.argv[1] == "replay"))
         else:
             raise AssertionError("closed cold-install entry point")
     except (AssertionError, KeyError, OSError, ValueError, tarfile.TarError, subprocess.TimeoutExpired):

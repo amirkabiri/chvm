@@ -3,7 +3,9 @@
 # complete same-run maintained control proof and immutable toolchain and package.
 set -euo pipefail
 umask 077
-test "$#" = 2
+test "$#" = 3
+phase=$3
+case "$phase" in cold) mode=noexec ;; replay) mode=exec ;; *) exit 2 ;; esac
 digest=$1
 [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
 test "$(id -u)" = 0
@@ -14,6 +16,11 @@ test "$ID $VERSION_ID" = 'ubuntu 22.04'
 test "$(uname -r)" = "$2"
 test "$(cat /sys/module/apparmor/parameters/enabled)" = Y
 test -z "${DISPLAY-}${XAUTHORITY-}${WAYLAND_DISPLAY-}"
+if [[ "$phase" = replay ]]; then
+  test "$(ls -1 /sys/class/net)" = lo
+  test -z "$(/usr/sbin/ip -4 route show default)"
+  test -z "$(/usr/sbin/ip -6 route show default)"
+fi
 
 # Fixed separate volume; no caller-supplied block path, wrappers or proxy.
 disk=/dev/disk/by-id/virtio-chvm-packed-stage
@@ -38,7 +45,7 @@ stage_mounted=no
 input_mounted=no
 trap 'if [[ "$stage_mounted" = yes ]]; then umount -- "$volume" || true; fi
       if [[ "$input_mounted" = yes ]]; then umount -- "$input" || true; fi' EXIT
-mount -t ext4 -o rw,nodev,nosuid,noexec "$disk" "$volume"
+mount -t ext4 -o "rw,nodev,nosuid,$mode" "$disk" "$volume"
 stage_mounted=yes
 mount -t iso9660 -o ro,nodev,nosuid,noexec /dev/sr0 "$input"
 input_mounted=yes
@@ -46,7 +53,12 @@ test "$(findmnt -nr --mountpoint "$volume" -o FSTYPE)" = ext4
 test "$(findmnt -nr --mountpoint "$input" -o FSTYPE)" = iso9660
 stage_opts="$(findmnt -nr --mountpoint "$volume" -o VFS-OPTIONS)"
 input_opts="$(findmnt -nr --mountpoint "$input" -o VFS-OPTIONS)"
-for flag in rw noexec nosuid nodev; do [[ ",$stage_opts," == *",$flag,"* ]]; done
+for flag in rw nosuid nodev; do [[ ",$stage_opts," == *",$flag,"* ]]; done
+if [[ "$phase" = cold ]]; then
+  [[ ",$stage_opts," == *,noexec,* ]]
+else
+  [[ ",$stage_opts," != *,noexec,* ]]
+fi
 for flag in ro noexec nosuid nodev; do [[ ",$input_opts," == *",$flag,"* ]]; done
 test "$(ls -A "$input")" = "$(printf '%s\n' chvm.tgz node.tar.xz)"
 test "$(stat -c %s "$input/node.tar.xz")" = 31188248
@@ -59,9 +71,21 @@ for path in "$tool" "$tool/bin/node" "$tool/lib/node_modules/npm/bin/npm-cli.js"
   test "$(stat -c %u "$path")" = 0
 done
 test "$(stat -c %d "$volume")" != "$(stat -c %d "$consumer")"
-install -d -m 0700 -o chvmstage -g chvmstage "$volume/home with spaces" "$consumer/consumer"
+install -d -m 0700 -o chvmstage -g chvmstage "$consumer/consumer"
+if [[ "$phase" = cold ]]; then
+  install -d -m 0700 -o chvmstage -g chvmstage "$volume/home with spaces"
+else
+  test "$(realpath -- "$volume/home with spaces")" = "$volume/home with spaces"
+  test "$(stat -c %u:%a "$volume/home with spaces")" = '1750:700'
+fi
 runuser -u chvmstage -- /usr/bin/env -i HOME="$consumer/consumer" PATH=/usr/bin:/bin LANG=C.UTF-8 \
-  /usr/bin/python3 -I - "$digest" <"$observer"
+  /usr/bin/python3 -I - "$phase" "$digest" <"$observer"
+if [[ "$phase" = replay ]]; then
+  umount -- "$input"
+  input_mounted=no
+  trap - EXIT
+  exit 0 # The no-NIC GUI guest owns retirement of its writable COW mount.
+fi
 sync -f "$volume"
 umount -- "$volume"
 stage_mounted=no

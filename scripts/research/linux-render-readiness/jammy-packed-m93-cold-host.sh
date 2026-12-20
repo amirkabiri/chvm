@@ -91,7 +91,7 @@ for ext in ("sh", "py"):
                     "content": base64.b64encode(source).decode()})
 cloud = {"users": [], "disable_root": True, "ssh_pwauth": False,
          "package_update": False, "package_upgrade": False, "apt": {"preserve_sources_list": True},
-         "write_files": sources, "runcmd": [[bound + ".sh", digest, kernel]],
+         "write_files": sources, "runcmd": [[bound + ".sh", digest, kernel, "cold"]],
          "power_state": {"mode": "poweroff", "condition": True, "timeout": 660}}
 pathlib.Path("cold-user").write_text("#cloud-config\n" + json.dumps(cloud) + "\n")
 pathlib.Path("cold-meta").write_text("instance-id: chvm-packed-m93-cold-v1\n")
@@ -122,3 +122,82 @@ sha256sum --strict -c packed-data.sha256
 # The connected system overlay, firmware and seed are never reused.
 rm -- cold.qcow2 cold.vars.fd cold.seed cold-user cold-meta
 printf 'Verified exact packed M93 install and lookup only; no browser launch (%s).\n' "$digest"
+
+# The sealed filesystem survives only as immutable backing. Start a fresh OS
+# sibling from prepared Canonical state, not the connected cold overlay.
+test ! -e cold.qcow2
+test ! -e cold.vars.fd
+sha256sum --strict -c prepared.sha256 packed-media.sha256 packed-data.sha256
+qemu-img create -q -f qcow2 -F qcow2 -b "$work/guest.qcow2" replay.qcow2
+qemu-img create -q -f qcow2 -F raw -b "$work/packed-data.raw" replay-data.qcow2
+cp -- vars.fd replay.vars.fd
+chmod 0600 replay.vars.fd
+/usr/bin/python3 -I - "$scripts" "$digest" <<'PY'
+import base64, json, pathlib, sys
+folder, digest = sys.argv[1:]
+source = pathlib.Path(folder)
+paths = {
+    "browser-guest": pathlib.Path("browser-guest"),
+    "chvm-packed-m93-cold-guest.sh": source / "jammy-packed-m93-cold-guest.sh",
+    "chvm-packed-m93-cold-guest.py": source / "jammy-packed-m93-cold-guest.py",
+    "chvm-packed-m93-replay-observer.py": source / "jammy-packed-m93-replay-observer.py",
+    "chvm-replay-runtime.py": source / "jammy-ga-maintained-only-control.py",
+}
+files = [{"path": "/var/lib/" + name,
+          "permissions": "0700" if name == "browser-guest" or name.endswith(".sh") else "0444",
+          "encoding": "b64", "content": base64.b64encode(path.read_bytes()).decode()}
+         for name, path in paths.items()]
+cloud = {"users": [], "disable_root": True, "ssh_pwauth": False,
+         "package_update": False, "package_upgrade": False, "apt": {"preserve_sources_list": True},
+         "write_files": files, "runcmd": [["/var/lib/browser-guest", "packed", digest]],
+         "power_state": {"mode": "poweroff", "condition": True, "timeout": 600}}
+pathlib.Path("replay-user").write_text("#cloud-config\n" + json.dumps(cloud) + "\n")
+pathlib.Path("replay-meta").write_text("instance-id: chvm-packed-m93-replay-v1\n")
+PY
+cloud-localds replay.seed replay-user replay-meta
+if ! timeout --kill-after=10s 10m qemu-system-x86_64 \
+  -machine q35,accel=tcg -cpu max -smp 3 -m 3072 -display none -vga none -serial stdio -monitor none -no-reboot \
+  -drive "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd" \
+  -drive "if=pflash,format=raw,file=$work/replay.vars.fd" \
+  -drive "file=$work/replay.qcow2,if=virtio,format=qcow2" \
+  -drive "file=$work/replay.seed,if=virtio,format=raw,readonly=on" \
+  -drive "file=$work/packed-immutable.iso,if=none,media=cdrom,format=raw,readonly=on,id=packedmedia" \
+  -device ide-cd,drive=packedmedia \
+  -drive "file=$work/replay-data.qcow2,if=none,format=qcow2,id=stagevolume" \
+  -device virtio-blk-pci,drive=stagevolume,serial=chvm-packed-stage \
+  -device virtio-vga -nic none >replay.serial 2>&1; then
+  printf '%s\n' 'Disconnected packed GUI replay did not power off normally' >&2
+  exit 1
+fi
+sha256sum --strict -c prepared.sha256 packed-media.sha256 packed-data.sha256
+/usr/bin/python3 -I - "$kernel" "$digest" <<'PY'
+import json, pathlib, sys
+kernel, digest = sys.argv[1:]
+lines = pathlib.Path("replay.serial").read_text(errors="replace").splitlines()
+backend = "Xorg-modesetting-virtio-gpu"
+active = f"CHVM_GA_XORG_ACTIVE role=packed backend={backend}"
+retired = f"CHVM_GA_XORG_RETIRED role=packed backend={backend}"
+passed = f"CHVM_GA_PACKED_PASS kernel={kernel}"
+assert all(lines.count(marker) == 1 for marker in (active, retired, passed))
+assert not any(row.startswith("CHVM_GA_XORG_STOP ") for row in lines)
+def only(prefix):
+    [(index, raw)] = [(i, row) for i, row in enumerate(lines) if row.startswith(prefix)]
+    assert len(raw) < 4096
+    return index, json.loads(raw)
+i, pre = only('{"packedExactLocator":')
+j, post = only('{"packedGuiObservations":')
+assert lines.index(active) < i < j < lines.index(retired) < lines.index(passed)
+keys = {"packedExactLocator", "offlineInstallReuse", "unchangedReceipt", "existingEmptyDestinationRefused"}
+assert set(pre) == keys and all(pre[key] is True for key in keys)
+obs = ("ownedVisibleWindow", "pageGet", "getExactVersion", "getOwnedSocket", "pagePost", "postExactVersion",
+       "postOwnedSocket", "postLayout137", "sawBrowserDescendant", "sawRendererDescendant",
+       "sawExpectedSandboxOnRenderer", "sawExactRendererImage", "sawLocalPageTitle")
+assert set(post["packedGuiObservations"]) == set(obs)
+assert all(post["packedGuiObservations"][key] is True for key in obs)
+assert post["browserVersion"] == "93.0.4532.0" and post["trustedNonceLayout"] == 137
+assert post["cleanRetirement"] is True and post["unchangedReceiptAfterOpen"] is True
+print(json.dumps({"mode": "packed-m93-offline-gui-replay", "revision": "888991",
+                  "kernel": kernel, "tarSha256": digest, "renderedTrustedFixture": True,
+                  "disconnected": True, "cleanRetirement": True, "releasePublished": False}))
+PY
+rm -- replay.qcow2 replay-data.qcow2 replay.vars.fd replay.seed replay-user replay-meta
