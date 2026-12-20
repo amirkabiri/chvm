@@ -1,0 +1,45 @@
+name: Jammy GA inert ext4 and noexec replay
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+    paths:
+      - '.github/workflows/linux-jammy-inert-noexec.yml'
+      - 'scripts/research/linux-render-readiness/jammy-inert-noexec-run.sh'
+      - 'scripts/research/linux-render-readiness/jammy-inert-noexec-guest.sh'
+
+permissions:
+  contents: read
+
+jobs:
+  replay-inert:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/linux-jammy-inert-noexec' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 19
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - name: Add signed Ubuntu host-only VM and disk utilities
+        shell: bash
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          test "$ID $VERSION_ID" = 'ubuntu 24.04'
+          src="$(mktemp "$RUNNER_TEMP/chvm-inert-host.XXXXXX.list")"
+          trap 'rm -f -- "$src"' EXIT
+          chmod 0644 "$src"
+          printf '%s\n' \
+            'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main universe' \
+            'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble-updates main universe' \
+            'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu noble-security main universe' \
+            >"$src"
+          apt=(apt-get -o "Dir::Etc::sourcelist=$src" -o Dir::Etc::sourceparts=-)
+          timeout 120s sudo --non-interactive "${apt[@]}" update -q --error-on=any
+          timeout 150s sudo --non-interactive "${apt[@]}" install -q -y --no-install-recommends --no-remove \
+            qemu-system-x86 qemu-utils cloud-image-utils genisoimage ubuntu-keyring ovmf e2fsprogs
+      - name: Stage and replay harmless fixture on an authenticated stock guest
+        shell: bash
+        run: |
+          dir=scripts/research/linux-render-readiness
+          bash "$dir/jammy-inert-noexec-run.sh" "$dir/jammy-inert-noexec-guest.sh"
