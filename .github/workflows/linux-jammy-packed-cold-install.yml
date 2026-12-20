@@ -1,0 +1,55 @@
+name: Maintained Jammy control and exact packed M93 install-only
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+    paths:
+      - '.github/workflows/linux-jammy-packed-cold-install.yml'
+      - 'scripts/research/linux-render-readiness/jammy-ga-maintained-only-guest.sh'
+      - 'scripts/research/linux-render-readiness/jammy-ga-maintained-only-control.py'
+      - 'scripts/research/linux-render-readiness/jammy-packed-m93-cold-host.sh'
+      - 'scripts/research/linux-render-readiness/jammy-packed-m93-cold-guest.sh'
+      - 'scripts/research/linux-render-readiness/jammy-packed-m93-cold-guest.py'
+
+permissions:
+  contents: read
+
+jobs:
+  install-only:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/linux-jammy-packed-cold' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 52
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - name: Resolve locked build dependencies (no pack and no browser media)
+        shell: bash
+        run: timeout 180s pnpm install --frozen-lockfile --ignore-scripts
+      - name: Add signed Ubuntu host-only VM and disk utilities
+        shell: bash
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          test "$ID $VERSION_ID" = 'ubuntu 24.04'
+          src="$(mktemp "$RUNNER_TEMP/chvm-packed-host.XXXXXX.list")"
+          trap 'rm -f -- "$src"' EXIT
+          chmod 0644 "$src"
+          printf '%s\n' \
+            'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main universe' \
+            'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble-updates main universe' \
+            'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu noble-security main universe' \
+            >"$src"
+          apt=(apt-get -o "Dir::Etc::sourcelist=$src" -o Dir::Etc::sourceparts=-)
+          timeout 120s sudo --non-interactive "${apt[@]}" update -q --error-on=any
+          timeout 150s sudo --non-interactive "${apt[@]}" install -q -y --no-install-recommends --no-remove \
+            qemu-system-x86 qemu-utils cloud-image-utils genisoimage ubuntu-keyring ovmf e2fsprogs
+      - name: Prove isolated maintained GUI control then try packed M93 install and lookup only
+        shell: bash
+        run: bash scripts/research/linux-render-readiness/jammy-ga-maintained-only-guest.sh
