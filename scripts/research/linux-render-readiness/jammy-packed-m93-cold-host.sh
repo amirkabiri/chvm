@@ -178,24 +178,49 @@ backend = "Xorg-modesetting-virtio-gpu"
 active = f"CHVM_GA_XORG_ACTIVE role=packed backend={backend}"
 retired = f"CHVM_GA_XORG_RETIRED role=packed backend={backend}"
 passed = f"CHVM_GA_PACKED_PASS kernel={kernel}"
-assert all(lines.count(marker) == 1 for marker in (active, retired, passed))
-assert not any(row.startswith("CHVM_GA_XORG_STOP ") for row in lines)
-def only(prefix):
-    [(index, raw)] = [(i, row) for i, row in enumerate(lines) if row.startswith(prefix)]
-    assert len(raw) < 4096
-    return index, json.loads(raw)
-i, pre = only('{"packedExactLocator":')
-j, post = only('{"packedGuiObservations":')
-assert lines.index(active) < i < j < lines.index(retired) < lines.index(passed)
-keys = {"packedExactLocator", "offlineInstallReuse", "unchangedReceipt", "existingEmptyDestinationRefused"}
-assert set(pre) == keys and all(pre[key] is True for key in keys)
-obs = ("ownedVisibleWindow", "pageGet", "getExactVersion", "getOwnedSocket", "pagePost", "postExactVersion",
-       "postOwnedSocket", "postLayout137", "sawBrowserDescendant", "sawRendererDescendant",
-       "sawExpectedSandboxOnRenderer", "sawExactRendererImage", "sawLocalPageTitle")
-assert set(post["packedGuiObservations"]) == set(obs)
-assert all(post["packedGuiObservations"][key] is True for key in obs)
-assert post["browserVersion"] == "93.0.4532.0" and post["trustedNonceLayout"] == 137
-assert post["cleanRetirement"] is True and post["unchangedReceiptAfterOpen"] is True
+def bounded_count(prefix, exact=True):
+    return min(2, sum(row == prefix if exact else row.startswith(prefix) for row in lines))
+
+
+def diagnose(check):
+    phases = ("guest-entry", "stock-no-nic-admitted", "cow-and-media-mounted",
+              "offline-tool-entry", "offline-tool-and-receipt")
+    xorg_stops = ("drm-device", "xorg-start", "xorg-drm-witness", "active-connector", "xorg-final-witness")
+    counts = {name: bounded_count("CHVM_PACKED_REPLAY_PHASE " + name) for name in phases}
+    counts.update(xorgActive=bounded_count(active), xorgRetired=bounded_count(retired),
+                  guestPass=bounded_count(passed), installedCommand=bounded_count('{"packedExactLocator":', False),
+                  renderAndRetirement=bounded_count('{"packedGuiObservations":', False))
+    print(json.dumps({"packedReplayFailedGate": check, "markerCountsCappedAt2": counts,
+                      "xorgStopPhases": [v for v in xorg_stops if bounded_count("CHVM_GA_XORG_STOP phase=" + v)]}),
+          file=sys.stderr, flush=True)
+
+
+check = "guest-markers"
+try:
+    assert all(lines.count(marker) == 1 for marker in (active, retired, passed))
+    assert not any(row.startswith("CHVM_GA_XORG_STOP ") for row in lines)
+    check = "witness-shape-and-order"
+    def only(prefix):
+        [(index, raw)] = [(i, row) for i, row in enumerate(lines) if row.startswith(prefix)]
+        assert len(raw) < 4096
+        return index, json.loads(raw)
+    i, pre = only('{"packedExactLocator":')
+    j, post = only('{"packedGuiObservations":')
+    assert lines.index(active) < i < j < lines.index(retired) < lines.index(passed)
+    check = "installed-command-witness"
+    keys = {"packedExactLocator", "offlineInstallReuse", "unchangedReceipt", "existingEmptyDestinationRefused"}
+    assert set(pre) == keys and all(pre[key] is True for key in keys)
+    check = "render-and-retirement-witness"
+    obs = ("ownedVisibleWindow", "pageGet", "getExactVersion", "getOwnedSocket", "pagePost", "postExactVersion",
+           "postOwnedSocket", "postLayout137", "sawBrowserDescendant", "sawRendererDescendant",
+           "sawExpectedSandboxOnRenderer", "sawExactRendererImage", "sawLocalPageTitle")
+    assert set(post["packedGuiObservations"]) == set(obs)
+    assert all(post["packedGuiObservations"][key] is True for key in obs)
+    assert post["browserVersion"] == "93.0.4532.0" and post["trustedNonceLayout"] == 137
+    assert post["cleanRetirement"] is True and post["unchangedReceiptAfterOpen"] is True
+except (AssertionError, KeyError, TypeError, ValueError):
+    diagnose(check)
+    raise SystemExit("Disconnected packed replay did not qualify.") from None
 print(json.dumps({"mode": "packed-m93-offline-gui-replay", "revision": "888991",
                   "kernel": kernel, "tarSha256": digest, "renderedTrustedFixture": True,
                   "disconnected": True, "cleanRetirement": True, "releasePublished": False}))

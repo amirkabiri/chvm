@@ -60,6 +60,9 @@ else
   [[ ",$stage_opts," != *,noexec,* ]]
 fi
 for flag in ro noexec nosuid nodev; do [[ ",$input_opts," == *",$flag,"* ]]; done
+if [[ "$phase" = replay ]]; then
+  printf '\nCHVM_PACKED_REPLAY_PHASE cow-and-media-mounted\n' >/dev/ttyS0
+fi
 test "$(ls -A "$input")" = "$(printf '%s\n' chvm.tgz node.tar.xz)"
 test "$(stat -c %s "$input/node.tar.xz")" = 31188248
 printf '%s  %s\n' d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2 "$input/node.tar.xz" | sha256sum --strict -c -
@@ -77,6 +80,9 @@ if [[ "$phase" = cold ]]; then
 else
   test "$(realpath -- "$volume/home with spaces")" = "$volume/home with spaces"
   test "$(stat -c %u:%a "$volume/home with spaces")" = '1750:700'
+fi
+if [[ "$phase" = replay ]]; then
+  printf '\nCHVM_PACKED_REPLAY_PHASE offline-tool-entry\n' >/dev/ttyS0
 fi
 runuser -u chvmstage -- /usr/bin/env -i HOME="$consumer/consumer" PATH=/usr/bin:/bin LANG=C.UTF-8 \
   /usr/bin/python3 -I - "$phase" "$digest" <"$observer"

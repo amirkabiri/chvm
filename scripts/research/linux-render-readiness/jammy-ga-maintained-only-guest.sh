@@ -91,7 +91,10 @@ set -euo pipefail
 role=$1
 case "$role" in
   control) user=chvmcontrol; marker=CHVM_GA_CONTROL_PASS ;;
-  packed) user=chvmstage; marker=CHVM_GA_PACKED_PASS ;;
+  packed)
+    user=chvmstage; marker=CHVM_GA_PACKED_PASS
+    printf '\nCHVM_PACKED_REPLAY_PHASE guest-entry\n' >/dev/ttyS0
+    ;;
   *) exit 2 ;;
 esac
 . /etc/os-release
@@ -120,7 +123,9 @@ if [[ "$role" = control ]]; then
     /usr/bin/python3 -I "$lab/observe.py" --stage "$role" "$lab"
 else
   [[ "$2" =~ ^[a-f0-9]{64}$ ]]  # Packed tar digest from trusted same-run host.
+  printf '\nCHVM_PACKED_REPLAY_PHASE stock-no-nic-admitted\n' >/dev/ttyS0
   /var/lib/chvm-packed-m93-cold-guest.sh "$2" "$(/usr/bin/uname -r)" replay
+  printf '\nCHVM_PACKED_REPLAY_PHASE offline-tool-and-receipt\n' >/dev/ttyS0
   home=/var/lib/chvm-packed-cold/consumer
   lab="$home/browser-lab"
   install -d -m 0700 -o "$user" -g "$user" "$lab"
