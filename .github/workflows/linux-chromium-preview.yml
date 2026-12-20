@@ -10,6 +10,12 @@ on:
       - 'src/commands/which.ts'
       - 'src/commands/open.ts'
       - 'tests/smoke/linux_chromium_preview_gui.py'
+      - 'scripts/research/linux-render-readiness/jammy-ga-maintained-only-guest.sh'
+      - 'scripts/research/linux-render-readiness/jammy-ga-maintained-only-control.py'
+      - 'scripts/research/linux-render-readiness/jammy-packed-m93-cold-host.sh'
+      - 'scripts/research/linux-render-readiness/jammy-packed-m93-cold-guest.sh'
+      - 'scripts/research/linux-render-readiness/jammy-packed-m93-cold-guest.py'
+      - 'scripts/research/linux-render-readiness/jammy-packed-m93-replay-observer.py'
 
 permissions:
   contents: read
@@ -17,8 +23,8 @@ permissions:
 jobs:
   packed-preview:
     if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-22.04
-    timeout-minutes: 12
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
         with:
@@ -29,55 +35,27 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22.24.0'
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - name: Prepare dedicated X11 observer without changing browser protections
+      - name: Resolve locked build dependencies (no pack and no browser media)
+        shell: bash
+        run: timeout 180s pnpm install --frozen-lockfile --ignore-scripts
+      - name: Add signed Ubuntu host-only VM and disk utilities
         shell: bash
         run: |
           set -euo pipefail
           . /etc/os-release
-          test "$ID $VERSION_ID" = 'ubuntu 22.04'
-          test "$ImageVersion" = '20261207.385.1'
-          test "$(uname -m)" = x86_64
-          test "$(id -u)" -ne 0
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends xvfb xauth openbox xdotool
-      - name: Pack and install exact reviewed Linux Chromium without launching it
+          test "$ID $VERSION_ID" = 'ubuntu 24.04'
+          src="$(mktemp "$RUNNER_TEMP/chvm-packed-host.XXXXXX.list")"
+          trap 'rm -f -- "$src"' EXIT
+          chmod 0644 "$src"
+          printf '%s\n' \
+            'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main universe' \
+            'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble-updates main universe' \
+            'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu noble-security main universe' \
+            >"$src"
+          apt=(apt-get -o "Dir::Etc::sourcelist=$src" -o Dir::Etc::sourceparts=-)
+          timeout 120s sudo --non-interactive "${apt[@]}" update -q --error-on=any
+          timeout 150s sudo --non-interactive "${apt[@]}" install -q -y --no-install-recommends --no-remove \
+            qemu-system-x86 qemu-utils cloud-image-utils genisoimage ubuntu-keyring ovmf e2fsprogs
+      - name: Qualify maintained control, packed install-only, then disconnected packed GUI replay
         shell: bash
-        run: |
-          set -euo pipefail
-          lab="$(mktemp -d "$RUNNER_TEMP/chvm-packed-linux-preview.XXXXXXXX")"
-          printf 'PREVIEW_LAB=%s\n' "$lab" >> "$GITHUB_ENV"
-          npm pack --offline --ignore-scripts --pack-destination "$lab"
-          packages=("$lab"/chvm-*.tgz)
-          test "$(find "$lab" -maxdepth 1 -name 'chvm-*.tgz' -type f | wc -l)" = 1
-          mkdir "$lab/consumer"
-          npm install --offline --ignore-scripts --no-audit --no-fund --no-save \
-            --no-package-lock --prefix "$lab/consumer" "${packages[0]}"
-          export CHVM_HOME="$lab/home with spaces"
-          cli="$lab/consumer/node_modules/.bin/chvm"
-          "$cli" install 93 --provider chromium-linux-preview
-          "$cli" which 93 --provider chromium-linux-preview --json
-          test ! -e "$CHVM_HOME/installed.json"
-          test ! -e "$CHVM_HOME/providers/chromium-linux-preview/launch-profiles"
-      - name: Validate offline reuse and real packed open via X11 and trusted loopback page
-        shell: bash
-        run: |
-          set -euo pipefail
-          host_net="$(readlink /proc/self/ns/net)"
-          node_dir="$(dirname "$(readlink -f "$(command -v node)")")"
-          sudo --non-interactive unshare --net -- /bin/bash -ceu '
-            /usr/sbin/ip link set lo up
-            exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i \
-              PATH="$2:/usr/bin:/bin" LANG=C.UTF-8 HOME="$3" CHVM_HOME="$3/home with spaces" \
-              /usr/bin/xvfb-run -a --server-args="-screen 0 1024x768x24 -nolisten tcp" /bin/bash -ceu "
-                /usr/bin/openbox --sm-disable >/dev/null 2>&1 &
-                wm=\$!
-                trap \"kill \$wm 2>/dev/null || true\" EXIT
-                /usr/bin/python3 \"\$1\" \"\$2\" \"\$3\"
-              " sh "$4" "$3/consumer/node_modules/.bin/chvm" "$5"
-          ' sh "$(id -un)" "$node_dir" "$PREVIEW_LAB" "$GITHUB_WORKSPACE/tests/smoke/linux_chromium_preview_gui.py" "$host_net"
-      - name: Remove disposable files
-        if: always() && env.PREVIEW_LAB != ''
-        shell: bash
-        run: rm -rf -- "$PREVIEW_LAB"
+        run: bash scripts/research/linux-render-readiness/jammy-ga-maintained-only-guest.sh
