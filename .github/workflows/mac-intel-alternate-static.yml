@@ -1,0 +1,35 @@
+name: macOS Intel Chromium alternate archive evidence
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/mac-intel-alternate-static.yml'
+      - 'scripts/inspect-mac-intel-alternates.py'
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        pin: [m50, m80]
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - name: Verify source, complete ZIP hashes and inert bundle identity
+        shell: bash
+        env:
+          PIN: ${{ matrix.pin }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(id -u)" -ne 0
+          sw_vers
+          printf 'Runner image %s\n' "${ImageVersion:-unreported}"
+          python3 -I -B scripts/inspect-mac-intel-alternates.py "$PIN"
