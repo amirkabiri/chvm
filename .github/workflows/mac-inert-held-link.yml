@@ -1,0 +1,32 @@
+name: Check inert Darwin symlink descriptor identity
+on:
+  pull_request:
+    types: [opened, synchronize]
+    paths:
+      - '.github/workflows/mac-inert-held-link.yml'
+      - 'scripts/research/preview-homes/inert-held-link.c'
+permissions:
+  contents: read
+jobs:
+  held-link:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/darwin-inert-held-link' && github.run_attempt == '1'
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - name: Check stock APFS and compare held and no-follow link identities
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(uname -s):$(uname -m)" == Darwin:arm64 && "$(id -u)" != 0 ]]
+          [[ "$(sw_vers -productVersion)" == 26.* ]]
+          sw_vers
+          umask 077
+          scratch="$(mktemp -d "$RUNNER_TEMP/chvm-inert-held-link.XXXXXXXX")"
+          trap 'rm -r -- "$scratch"' EXIT
+          /bin/mkdir -m 0700 "$scratch/fixture"
+          /usr/bin/clang -D_DARWIN_C_SOURCE -std=c11 -Wall -Wextra -Werror \
+            "$GITHUB_WORKSPACE/scripts/research/preview-homes/inert-held-link.c" -o "$scratch/check"
+          /usr/bin/env -i HOME="$scratch" PATH=/usr/bin:/bin LC_ALL=C "$scratch/check" "$scratch/fixture"
