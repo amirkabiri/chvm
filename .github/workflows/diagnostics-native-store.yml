@@ -1,0 +1,30 @@
+name: macOS diagnostics storage candidate
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/diagnostics-native-store.yml'
+      - 'src/native/macos/**'
+      - 'tests/native/macos-diagnostic-store.sh'
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [macos-26, xcode-27]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify the unpublished helper against synthetic records
+        run: |
+          git rev-parse HEAD
+          sw_vers -productVersion
+          bash tests/native/macos-diagnostic-store.sh
