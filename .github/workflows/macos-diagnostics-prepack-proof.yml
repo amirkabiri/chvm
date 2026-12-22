@@ -1,0 +1,138 @@
+name: Read-only macOS diagnostics prepack seam
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/macos-diagnostics-prepack-proof.yml'
+      - 'scripts/release/mac-diagnostics-*.mjs'
+      - 'scripts/release/npm-artifact.mjs'
+      - 'scripts/check-packed-cli.mjs'
+      - 'tests/native/macos-prepack/**'
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-26
+    timeout-minutes: 6
+    outputs:
+      source: ${{ steps.fixture.outputs.source }}
+      sha256: ${{ steps.fixture.outputs.sha256 }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and ad-hoc sign the inert helper
+        id: fixture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = arm64
+          out="$RUNNER_TEMP/prepack-native"
+          mkdir "$out"
+          xcrun clang -std=c17 -Os -Wall -Wextra -Werror -arch arm64 -mmacosx-version-min=26.0 tests/native/macos-prepack/probe.c -o "$out/probe"
+          codesign --force --sign - --identifier org.chvm.prepack-fixture "$out/probe"
+          codesign --verify --strict "$out/probe"
+          test "$(lipo -archs "$out/probe")" = arm64
+          hash=$(shasum -a 256 "$out/probe" | cut -d' ' -f1)
+          printf 'source=%s\nsha256=%s\n' "$GITHUB_SHA" "$hash" >> "$GITHUB_OUTPUT"
+          printf '{"schemaVersion":1,"sourceSha":"%s","target":"darwin-arm64","helperSha256":"%s"}\n' "$GITHUB_SHA" "$hash" > "$out/handoff.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload
+        with:
+          name: mac-diagnostics-prepack-native
+          path: ${{ runner.temp }}/prepack-native
+          if-no-files-found: error
+
+  stage:
+    needs: native
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      version: ${{ steps.seal.outputs.version }}
+      integrity: ${{ steps.seal.outputs.integrity }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061 # v4.2.0
+        with:
+          version: 10.14.0
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.native.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/prepack-native
+      - name: Exercise the real after-build stage without registry writes
+        id: seal
+        env:
+          NATIVE_SOURCE: ${{ needs.native.outputs.source }}
+          NATIVE_SHA256: ${{ needs.native.outputs.sha256 }}
+          SENTRY_CLI_NO_TELEMETRY: '1'
+        run: |
+          set -euo pipefail
+          test "$NATIVE_SOURCE" = "$GITHUB_SHA"
+          out="$RUNNER_TEMP/prepack-sealed"
+          node tests/native/macos-prepack/stage.mjs "$RUNNER_TEMP/prepack-native" "$NATIVE_SOURCE" "$NATIVE_SHA256" "$out"
+          git diff --exit-code
+          printf 'version=%s\nintegrity=%s\n' "$(jq -er .version "$out/binding.json")" "$(jq -er .integrity "$out/binding.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload
+        with:
+          name: mac-diagnostics-prepack-sealed
+          path: ${{ runner.temp }}/prepack-sealed
+          if-no-files-found: error
+
+  consume:
+    needs: [native, stage]
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.stage.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/prepack-sealed
+      - name: Verify installed CLI entry point and exact native signature offline
+        env:
+          SOURCE: ${{ needs.native.outputs.source }}
+          HASH: ${{ needs.native.outputs.sha256 }}
+          VERSION: ${{ needs.stage.outputs.version }}
+          INTEGRITY: ${{ needs.stage.outputs.integrity }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(uname -m)" = arm64
+          cd "$RUNNER_TEMP/prepack-sealed"
+          test "$(jq -er .sourceSha binding.json)" = "$SOURCE"
+          test "$(jq -er .nativeSha256 binding.json)" = "$HASH"
+          test "$(jq -er .version binding.json)" = "$VERSION"
+          test "$(jq -er .integrity binding.json)" = "$INTEGRITY"
+          bundle="$PWD/candidate.tgz"
+          test "sha512-$(/usr/bin/openssl dgst -sha512 -binary "$bundle" | /usr/bin/openssl base64 -A)" = "$INTEGRITY"
+          cd "$GITHUB_WORKSPACE"
+          npm run test:pack -- "$bundle" "$VERSION" "$INTEGRITY" --mac-diagnostics-sha256 "$HASH"
+          dest=$(mktemp -d "$RUNNER_TEMP/prepack-installed.XXXXXX")
+          trap '/bin/rm -rf -- "$dest"' EXIT
+          npm install --prefix "$dest" --offline --ignore-scripts --no-audit --no-fund "$bundle"
+          helper="$dest/node_modules/chvm/dist/chvm-diagnostics-macos-arm64"
+          test "$(shasum -a 256 "$helper" | cut -d' ' -f1)" = "$HASH"
+          test "$(lipo -archs "$helper")" = arm64
+          codesign --verify --strict "$helper"
+          codesign --display --verbose=4 "$helper" 2>&1 | grep -Fx 'Identifier=org.chvm.prepack-fixture'
+          test "$("$helper" packaging-proof)" = 'chvm native packaging fixture'
