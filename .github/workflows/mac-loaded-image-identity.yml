@@ -1,0 +1,44 @@
+name: macOS inert loaded image identity
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/mac-loaded-image-identity.yml'
+      - 'scripts/research/mac-loaded-image-identity/**'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate the suspended loaded identity of two signed inert images
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = arm64
+          sw_vers -productVersion
+          lab=$(mktemp -d)
+          trap 'rm -rf -- "$lab"' EXIT
+          lab=$(cd "$lab"; pwd -P)
+          for kind in exact different; do
+            printf '#include <stdio.h>\nint main(void) { puts("%s fixture ran"); return 0; }\n' "$kind" > "$lab/marker.c"
+            xcrun clang -std=c17 -Os -Wall -Wextra -Werror -arch arm64 "$lab/marker.c" -o "$lab/$kind"
+            codesign --force --sign - --identifier "org.chvm.inert-loaded-image.$kind" "$lab/$kind"
+            codesign --verify --strict "$lab/$kind"
+            test "$(lipo -archs "$lab/$kind")" = arm64
+          done
+          exact=$(codesign -dv --verbose=4 "$lab/exact" 2>&1 | sed -n 's/^CDHash=//p')
+          different=$(codesign -dv --verbose=4 "$lab/different" 2>&1 | sed -n 's/^CDHash=//p')
+          [[ "$exact" =~ ^[0-9a-f]{40}$ && "$different" =~ ^[0-9a-f]{40}$ && "$exact" != "$different" ]]
+          xcrun clang -std=c17 -Os -Wall -Wextra -Werror -arch arm64 \
+            scripts/research/mac-loaded-image-identity/suspended.c \
+            -framework Security -framework CoreFoundation -o "$lab/probe"
+          "$lab/probe" "$lab/exact" "$exact" admit
+          "$lab/probe" "$lab/different" "$exact" refuse
