@@ -1,0 +1,52 @@
+name: Verify full M70 inventory in the signed Apple interpreter
+on:
+  pull_request:
+    types: [opened, synchronize]
+    paths:
+      - '.github/workflows/apple-silicon-m70-full-tree-commit.yml'
+      - 'scripts/research/preview-homes/verify-m70-full-tree-commit.py'
+      - 'scripts/research/preview-homes/m70-*'
+permissions:
+  contents: read
+jobs:
+  held-tree:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/darwin-m70-native-inventory' && (github.run_attempt == '1' || github.run_attempt == '2')
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.11'
+          architecture: arm64
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.24.0'
+      - name: Verify and atomically commit one exact M70 scratch tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(uname -s):$(uname -m)" == Darwin:arm64 && "$(id -u)" != 0 ]]
+          [[ "$(sw_vers -productVersion)" == 26.* ]]
+          umask 077
+          scratch="$(mktemp -d "$RUNNER_TEMP/chvm-m70-held.XXXXXXXX")"
+          sha='2878816a49e2eeaac4f9e689d05668eb51d0e5e0d1c071756d3a4dfcf35cfcd0'
+          generation='1535675102590813'
+          url="https://storage.googleapis.com/download/storage/v1/b/chromium-browser-snapshots/o/Mac%2F587811%2Fchrome-mac.zip?alt=media&generation=$generation"
+          cd -- "$scratch"
+          /usr/bin/clang -std=c11 -D_DARWIN_C_SOURCE -Wall -Wextra -Werror \
+            "$GITHUB_WORKSPACE/scripts/research/preview-homes/m70-atomic-abi.c" -o "$scratch/measure-abi"
+          /usr/bin/env -i HOME="$scratch" PATH=/usr/bin:/bin LC_ALL=C "$scratch/measure-abi"
+          /usr/bin/clang -dynamiclib -std=c11 -D_DARWIN_C_SOURCE -Wall -Wextra -Werror \
+            "$GITHUB_WORKSPACE/scripts/research/preview-homes/m70-descriptor-no-acl.c" -o acl-fixture.dylib
+          /usr/bin/curl --fail --silent --show-error --max-time 90 --max-filesize 86617705 \
+            --proto '=https' --header 'Accept-Encoding: identity' --dump-header headers --output browser.zip "$url"
+          tr -d '\r' < headers | grep -iq "^x-goog-generation: $generation$"
+          test "$(stat -f '%z' browser.zip)" -eq 86617705
+          printf '%s  browser.zip\n' "$sha" | shasum -a 256 --check --status
+          runner_python="$(command -v python3)"
+          runner_node="$(command -v node)"
+          /usr/bin/env -i HOME="$scratch" PATH=/usr/bin:/bin LC_ALL=C "$runner_python" -I -B \
+            "$GITHUB_WORKSPACE/scripts/research/preview-homes/verify-m70-full-tree-commit.py" "$GITHUB_WORKSPACE" "$runner_node"
