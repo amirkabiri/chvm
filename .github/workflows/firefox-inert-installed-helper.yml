@@ -1,0 +1,41 @@
+name: Check private Firefox helper installed identity
+on:
+  pull_request:
+    types: [opened, synchronize]
+    paths:
+      - '.github/workflows/firefox-inert-installed-helper.yml'
+      - 'scripts/research/firefox-held-receipt/installed-helper-native.*'
+permissions:
+  contents: read
+jobs:
+  installed-identity:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/firefox-inert-installed-helper' && github.run_attempt == '1'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - name: Check immutable installed inode with a private inert package
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(uname -s):$(uname -m)" == Linux:x86_64 && "$(id -u)" != 0 ]]
+          . /etc/os-release
+          [[ "$ID" == ubuntu && "$VERSION_ID" == 26.04 ]]
+          printf 'Stock OS: %s; kernel: %s; image: %s\n' "$PRETTY_NAME" "$(uname -r)" "${ImageVersion:-unknown}"
+          umask 077
+          scratch="$(mktemp -d "$RUNNER_TEMP/chvm-inert-helper.XXXXXXXX")"
+          trap 'rm -r -- "$scratch"' EXIT
+          fs="$(findmnt -n -o FSTYPE --target "$scratch")"
+          printf 'scratch filesystem: %s\n' "$fs"
+          if [[ "$fs" != ext4 ]]; then
+            printf 'Stock scratch is not ext4; installed-identity test not qualified.\n' >&2
+            exit 77
+          fi
+          fixture="$GITHUB_WORKSPACE/scripts/research/firefox-held-receipt/installed-helper-native"
+          /usr/bin/cc -std=c11 -Wall -Wextra -Werror -o "$scratch/helper" "$fixture.c"
+          hash="$(sha256sum "$scratch/helper" | cut -d' ' -f1)"
+          cd -- "$scratch"
+          /usr/bin/timeout 30s /usr/bin/env -i HOME="$scratch" LC_ALL=C PATH=/usr/bin:/bin \
+            /usr/bin/python3 -I -B "$fixture.py" "$scratch/helper" "$hash" "$scratch"
