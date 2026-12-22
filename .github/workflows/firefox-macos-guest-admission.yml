@@ -1,0 +1,41 @@
+name: Firefox Apple Silicon isolated-guest admission
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/firefox-macos-guest-admission.yml
+      - scripts/research/firefox-esr-mac-guest.mjs
+      - scripts/research/firefox-esr-mac-guest.test.mjs
+
+permissions:
+  contents: read
+
+jobs:
+  refuse-connected:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - run: node --test scripts/research/firefox-esr-mac-guest.test.mjs
+      - name: Assert stock Apple Silicon runner refuses before reading a candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(id -u)" -ne 0
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          if node scripts/research/firefox-esr-mac-guest.mjs --offline-guest \
+            --archive "$work/nonexistent.dmg" >"$work/out" 2>"$work/err"; then
+            echo 'Unexpected admission for a connected host.' >&2
+            exit 1
+          fi
+          test ! -s "$work/out"
+          grep -Fx 'The guest must have only loopback addresses. Remove its network adapter first.' "$work/err"
+          echo 'Refused before reading the absent image; no browser executed.'
