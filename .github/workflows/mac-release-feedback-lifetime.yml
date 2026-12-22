@@ -1,0 +1,68 @@
+name: macOS private installed feedback lifetime
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/mac-release-feedback-lifetime.yml'
+      - 'scripts/research/mac-release-lifetime/**'
+      - 'src/cli.ts'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'amirkabiri/chvm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - name: Sign, seal, and use the exact private installed helper
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = arm64
+          sw_vers -productVersion
+          ref=ffa8b6f969a4756ca5b7662f507faa3a45876536
+          git fetch --no-tags --depth 1 origin "$ref"
+          test "$(git rev-parse FETCH_HEAD)" = "$ref"
+          out=$(mktemp -d "$HOME/chvm-private-release-lifetime.XXXXXX")
+          trap 'rm -rf -- "$out"' EXIT
+          chmod 700 "$out"
+          for spec in diagnostic-record.h:1390a011437129913ff05da6c43a0d9399030e1e diagnostic-store.c:2f84e89ed2663347014a979f9743dd5a1db77003; do
+            name=${spec%:*}
+            oid=${spec##*:}
+            test "$(git rev-parse "$ref:src/native/macos/$name")" = "$oid"
+            git cat-file blob "$oid" > "$out/$name"
+            test "$(git hash-object "$out/$name")" = "$oid"
+          done
+          fixture=scripts/research/mac-release-lifetime
+          python3 "$fixture/prepare.py" native "$out" "$out/diagnostic-store.c"
+          for name in candidate diagnostic-store; do
+            xcrun clang -std=c17 -Os -Wall -Wextra -Werror -arch arm64 -mmacosx-version-min=26.0 "$out/$name.c" -o "$out/$name"
+            codesign --force --sign - --identifier "org.chvm.private-lifetime.$name" "$out/$name"
+            codesign --verify --strict "$out/$name"
+            test "$(lipo -archs "$out/$name")" = arm64
+          done
+          hash=$(shasum -a 256 "$out/candidate" | cut -d' ' -f1)
+          python3 "$fixture/prepare.py" cli "$out/source" "$hash"
+          (cd "$out/source"; pnpm build)
+          install -m 755 "$out/candidate" "$out/source/dist/chvm-diagnostics-macos-arm64"
+          (cd "$out/source"; npm pack --offline --ignore-scripts --json --pack-destination "$out" > "$out/pack.json")
+          file=$(jq -er '.[0].filename' "$out/pack.json")
+          [[ "$file" =~ ^chvm-private-mac-lifetime-fixture-[0-9]+\.[0-9]+\.[0-9]+\.tgz$ ]]
+          integrity=$(jq -er '.[0].integrity' "$out/pack.json")
+          test "sha512-$(openssl dgst -sha512 -binary "$out/$file" | openssl base64 -A)" = "$integrity"
+          mkdir "$out/installed"
+          (cd "$out/installed"; npm install --offline --ignore-scripts --no-audit --no-fund --no-package-lock "$out/$file")
+          node -e 'if (require(process.argv[1]).private !== true) process.exit(1)' "$out/installed/node_modules/chvm-private-mac-lifetime-fixture/package.json"
+          python3 "$fixture/check.py" "$out/installed" "$out/diagnostic-store" "$hash"
