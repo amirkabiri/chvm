@@ -1,0 +1,30 @@
+name: macOS update feedback lifetime fixture
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/mac-update-feedback-lifetime.yml'
+      - 'scripts/research/mac-update-lifetime/**'
+      - 'src/cli.ts'
+      - 'src/commands/update.ts'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/research/mac-update-lifetime/check.mjs
