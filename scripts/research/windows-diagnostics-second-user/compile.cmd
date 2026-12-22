@@ -1,0 +1,8 @@
+@echo off
+setlocal
+if not defined CHVM_TEST_VCVARS exit /b 1
+if not defined CHVM_TEST_SLOT exit /b 1
+call "%CHVM_TEST_VCVARS%" >nul
+if errorlevel 1 exit /b 1
+cl.exe /nologo /std:c++17 /EHsc /W4 /WX /Fo"%CHVM_TEST_SLOT%\chvm-second-user.obj" /Fe"%CHVM_TEST_SLOT%\chvm-second-user.exe" "%~dp0probe.cpp" advapi32.lib bcrypt.lib netapi32.lib
+exit /b %errorlevel%
