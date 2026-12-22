@@ -1,0 +1,52 @@
+name: Windows standard token storage ownership fixture
+on:
+  pull_request:
+    paths:
+      - .github/workflows/windows-standard-token-storage-fixture.yml
+      - scripts/research/windows-standard-token-storage/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  standard-owner:
+    if: github.repository == 'amirkabiri/chvm' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Record exact tested source
+        run: git show -s --format='%H %P %T' HEAD
+      - name: Inspect owner and inheritance under a disposable verified standard token
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not [Environment]::Is64BitOperatingSystem) { throw 'Windows x64 required' }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $msvc = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $msvc) { throw 'MSVC not present' }
+          $env:CHVM_TEST_VCVARS = Join-Path $msvc 'VC\Auxiliary\Build\vcvars64.bat'
+          $slot = Join-Path $env:RUNNER_TEMP ('chvm-standard-token-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -Path $slot -ItemType Directory | Out-Null
+          $env:CHVM_TEST_SLOT = $slot
+          try {
+            cmd.exe /d /c scripts\research\windows-standard-token-storage\compile.cmd
+            if ($LASTEXITCODE -ne 0) { throw 'Standard-token fixture build failed' }
+            $env:TEMP = $slot
+            $env:TMP = $slot
+            & (Join-Path $slot 'chvm-standard-owner.exe')
+            if ($LASTEXITCODE -ne 0) { throw 'Standard-token fixture failed' }
+          } finally {
+            $env:TEMP = $env:RUNNER_TEMP
+            $env:TMP = $env:RUNNER_TEMP
+            # The native probe cleans its private fixture while using its
+            # temporary user. Don't take ownership if a fixture fails.
+            Get-ChildItem -LiteralPath $slot -File | Remove-Item -Force
+            if (@(Get-ChildItem -LiteralPath $slot -Force).Count -eq 0) {
+              Remove-Item -LiteralPath $slot
+            }
+          }
